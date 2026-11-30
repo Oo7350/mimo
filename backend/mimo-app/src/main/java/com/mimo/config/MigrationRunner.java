@@ -57,20 +57,34 @@ public class MigrationRunner implements ApplicationRunner {
                 .collect(Collectors.toList());
         if (scripts.isEmpty()) return;
 
+        int failed = 0;
         for (String s : scripts) {
             try (java.sql.Connection conn = dataSource.getConnection()) {
                 log.info("[MigrationRunner] 执行迁移: {}", s);
                 runScriptPerStatement(conn, s);
                 log.info("[MigrationRunner] 完成: {}", s);
             } catch (Exception e) {
+                failed++;
                 String msg = e.getMessage() == null ? "" : e.getMessage();
                 log.error("[MigrationRunner] 失败: {} -- {}", s, msg.split("\n")[0]);
             }
         }
-        // 这一行是"库建完了"的唯一证据，CI 的就绪判定就等它（BUG-134）。
+        // 这一行是"库建完了"的证据，CI 的就绪判定就等它（BUG-134）。
         // 别改成按文件名的"完成: V9…"来判：脚本按字典序执行，最后一个可能是 V9，
         // 中间插一个 V26 就又不准了。
-        log.info("[MigrationRunner] 全部迁移完成: {} 个脚本", scripts.size());
+        //
+        // 也**别在失败时还说"全部迁移完成"**（BUG-138）：MySQL 没起来那一次，25 个脚本全失败、
+        // 462 行 Communications link failure，收尾照样打"全部迁移完成: 25 个脚本"——
+        // 等于给了一个能直接骗过人眼的假信号。失败数必须进这句话里。
+        String summary = summary(scripts.size(), failed);
+        if (failed == 0) log.info("[MigrationRunner] {}", summary);
+        else log.error("[MigrationRunner] {}", summary);
+    }
+
+    /** 收尾那句话：成功才说"全部迁移完成"，有失败就把失败数摆出来。抽成静态方法便于单测。 */
+    static String summary(int total, int failed) {
+        if (failed <= 0) return "全部迁移完成: " + total + " 个脚本";
+        return "迁移结束但有 " + failed + " 个脚本失败（共 " + total + " 个）——库可能不完整，别当成就绪";
     }
 
     /**
