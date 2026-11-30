@@ -1014,4 +1014,111 @@ onMounted(async () => {
   border-radius: var(--border-radius-md) !important;
 }
 :global(.issue-card-dragging) { opacity: 0.35 !important; transform: scale(0.98); }
+
+/* ══════════════════════════════════════════════════════════════════
+   筛选条与 tab（v2.22.5 补上，之前**一条样式都没有**）
+
+   问题很具体：`.board__presets` / `.board__preset-btn` / `.board__type-filters` /
+   `.board__type-btn` / `.board__kanban-tabs` / `.board__tab` / `.board__toolbar-actions`
+   这些类在模板里只用 `:class` 拼出来，全仓库没有一条 CSS 命中它们，
+   于是这几个按钮一直是**浏览器原生按钮**：灰色 3D 斜面、UA 默认 13.33px 字、
+   上下内边距 1px（整排高度不到 24px）、彼此间距靠 HTML 换行产生的空白（4~6px 不等）。
+   这就是"按钮丑"和"按钮间隙过小"最直接的来源。
+
+   现在统一成"chip"：28px 高、8px 间距、1px 描边、选中态用品牌色淡底；
+   tab 用胶囊形，和 chip 区分开层级。所有数值走 token，别再各自手写。
+   ══════════════════════════════════════════════════════════════════ */
+.board__filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-bottom: var(--space-4);
+}
+
+.board__search { width: 260px; }
+.board__filter-select { width: 132px; }
+.board__filter-select--sm { width: 110px; }
+
+.board__presets,
+.board__type-filters,
+.board__kanban-tabs,
+.board__toolbar-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.board__toolbar-actions {
+  margin-left: auto;
+  gap: var(--space-2);
+}
+
+/* 共用的 chip 外形：preset / type / tab / 全员泳道 都套这一套 */
+.board__preset-btn,
+.board__type-btn,
+.board__tab,
+.board__admin-flow {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: var(--control-h-sm);
+  padding: 0 12px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  background: var(--bg-card);
+  color: var(--text-regular);
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.15s, border-color 0.15s, color 0.15s;
+
+  &:hover {
+    background: var(--bg-hover);
+    border-color: var(--border-color);
+    color: var(--text-primary);
+  }
+
+  &:active { transform: translateY(1px); }
+
+  &:focus-visible {
+    outline: none;
+    box-shadow: var(--focus-ring);
+  }
+}
+
+/* tab 用胶囊形 + 更宽的内边距，和筛选 chip 区分层级 */
+.board__tab {
+  height: var(--control-h);
+  padding: 0 14px;
+  border-radius: var(--radius-pill);
+  font-size: 13px;
+}
+
+/* 选中态：淡品牌底 + 品牌描边。不再用"只改字重"表示选中（对比度太低看不出来） */
+.board__preset-btn.is-active,
+.board__type-btn.is-active,
+.board__tab.is-active,
+.board__admin-flow.is-active {
+  background: var(--bg-subtle);
+  border-color: var(--color-primary-light);
+  color: var(--color-primary);
+}
+
+/* 类型筛选各自带一点类型色，选中时用它自己的颜色（故事绿 / 任务靛 / 缺陷红） */
+.board__type-btn--story.is-active { border-color: var(--type-story); color: var(--type-story); }
+.board__type-btn--task.is-active { border-color: var(--type-task); color: var(--type-task); }
+.board__type-btn--bug.is-active { border-color: var(--type-bug); color: var(--type-bug); }
+
+/* tab 上的计数：等宽数字，避免数字变化时按钮宽度跳动 */
+.board__tab-count {
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  opacity: 0.75;
+}
+
 </style>

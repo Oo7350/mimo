@@ -166,14 +166,68 @@ a:hover { color: var(--color-primary-dark); }
 .el-card__body { padding: 20px !important; }
 
 /* ═══ Button — flat, no glow ═══ */
-.el-button--primary {
-  border-radius: 8px !important;
-  font-weight: 600 !important;
-  transition: opacity 0.15s !important;
+/* v2.22.5 控件层：高度/圆角/间距统一到 token。
+   以前的问题很具体：`size="small"` 的按钮只有 24px 高（Element 默认），而 `link` 型更是 18px——
+   一排按钮点起来像在点文字；相邻按钮间距 0~6px（有的靠换行空白、有的被覆写成 4px）。
+   现在：xs 24 / sm 28 / default 32 / large 40，相邻按钮间距 8px，圆角一律 --radius-sm。 */
+.el-button {
+  min-height: var(--control-h);
+  border-radius: var(--radius-sm) !important;
+  font-weight: 600;
 }
-.el-button--primary:hover { opacity: 0.85; }
-.el-button--primary:active { transform: scale(0.97); }
-.el-button:not(.el-button--primary):not(.el-button--default) { border-radius: 8px !important; }
+
+.el-button--large { min-height: var(--control-h-lg); }
+
+.el-button--small {
+  min-height: var(--control-h-sm);
+  padding-left: 11px;
+  padding-right: 11px;
+}
+
+/* link / text 型按钮（"查看""通过""打回"这类表格行内按钮）：给足点击高度但保持轻盈 */
+.el-button.is-link,
+.el-button.is-text {
+  min-height: var(--control-h-xs);
+  padding: 0 6px;
+}
+
+/* 相邻按钮：Element 默认 12px，这里统一成 8px（8px 栅格），绝不贴边 */
+.el-button + .el-button { margin-left: var(--space-2); }
+
+.el-button--primary {
+  border-radius: var(--radius-sm) !important;
+  font-weight: 600 !important;
+  transition: background-color 0.15s, box-shadow 0.15s, transform 0.1s !important;
+}
+/* hover 用"底色加深 + 一圈柔光"，不再靠 opacity —— 整钮变半透明是廉价感的主要来源之一 */
+.el-button--primary:hover {
+  background-color: var(--color-primary-solid-hover);
+  box-shadow: 0 2px 8px rgba(79, 70, 229, 0.28);
+}
+.el-button--primary:active { transform: translateY(1px); background-color: var(--color-primary-solid-active); }
+.el-button:not(.el-button--primary):not(.el-button--default) { border-radius: var(--radius-sm) !important; }
+
+/* 键盘可达：全站统一焦点环（以前只有个别组件有，tab 走一遍看不出来在哪儿） */
+.el-button:focus-visible,
+.el-input__wrapper:focus-within,
+.el-select__wrapper:focus-within,
+.btn:focus-visible,
+.admin-badge:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring) !important;
+}
+
+/* ═══ 输入类控件：高度和按钮同一档，并排时不齐高是"廉价感"的第二大来源 ═══ */
+.el-input__wrapper,
+.el-select__wrapper,
+.el-date-editor.el-input__wrapper {
+  min-height: var(--control-h);
+  border-radius: var(--radius-sm);
+}
+.el-input--small .el-input__wrapper,
+.el-select--small .el-select__wrapper {
+  min-height: var(--control-h-sm);
+}
 
 /* ═══ Tag — pill ═══ */
 /* 12px 起：11.5px 的中文在本站可读性体检里被统一归为"小字"（<12px 计 1 处） */

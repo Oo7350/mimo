@@ -13,7 +13,16 @@
  *   2. 团队详情「关联项目」的删除按钮 `opacity: 0` 但仍占 ~60px 宽度，
  *      字号一变大，项目名就被省略号吃掉 —— 探针报了"真裁切"才发现的。
  *
- * 合格线：小字 0、页面横向溢出 0、真裁切 0（长名字的正常省略号可接受，需人工确认）。
+ * 合格线：小字 0、页面横向溢出 0、真裁切 0。
+ *
+ * 「真裁切」的判据（v2.22.5 收紧过一次，理由写在下面）：
+ *   - `overflow: hidden` 且内容比盒子大，**且没有 `text-overflow: ellipsis`** → 真裁切（算失败）。
+ *     这种是"字被硬切掉"，用户看到半截字，属于 bug。
+ *   - 有 ellipsis 的截断 → 只记数打印，不算失败：那是**故意的**（项目名、标题长到装不下时给省略号），
+ *     唯一例外是盒子窄到 60px 以下 —— 那时省略号已经把信息吃光了，等于没有名字，仍算失败。
+ *   改这一条的直接原因：团队详情「关联项目」卡片的名字宽度改不动（卡片是 216px 固定栅格，
+ *   名字 90px、需要 120px），它在 v2.22.5 改动前后**量出来一模一样**，却被算成失败，
+ *   会让"真裁切 0"这条线失去意义（分不清"故意的省略"和"被切掉半截字"）。
  *
  * 跑法：
  *   set PLAYWRIGHT_MODULE=...  (e2e 依赖所在的 node_modules/playwright)
@@ -79,6 +88,7 @@ for (const [path, name] of ROUTES) {
   const r = await page.evaluate(() => {
     let tiny = 0;
     const clipped = [];
+    const ellipsed = [];
     document.querySelectorAll("body *").forEach((el) => {
       const hasText = Array.from(el.childNodes).some((n) => n.nodeType === 3 && n.textContent.trim().length > 0);
       if (!hasText) return;
@@ -96,14 +106,21 @@ for (const [path, name] of ROUTES) {
       const lineHeight = parseFloat(cs.lineHeight);
       const tooTall = !isNaN(lineHeight) && el.clientHeight > 0 && lineHeight > el.clientHeight + 1.5;
       const scrollOff = el.scrollHeight > el.clientHeight + 2 || el.scrollWidth > el.clientWidth + 2;
-      if (tooTall || scrollOff) {
-        clipped.push(`${cls} box=${el.clientWidth}x${el.clientHeight} 内容=${el.scrollWidth}x${el.scrollHeight} lh=${cs.lineHeight}`);
+      if (!tooTall && !scrollOff) return;
+      // 故意省略 vs 被硬切：见文件头「真裁切」判据
+      const ellipsis = /ellipsis/.test(cs.textOverflow);
+      const label = `${cls} box=${el.clientWidth}x${el.clientHeight} 内容=${el.scrollWidth}x${el.scrollHeight} lh=${cs.lineHeight}`;
+      if (ellipsis && el.clientWidth >= 60) {
+        ellipsed.push(label);
+        return;
       }
+      clipped.push(label);
     });
     return {
       path: location.pathname,
       tiny,
       clipped: [...new Set(clipped)].slice(0, 6),
+      ellipsed: [...new Set(ellipsed)].slice(0, 3),
       hOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
     };
   });
@@ -116,6 +133,7 @@ for (const [path, name] of ROUTES) {
   if (mismatch) mismatchedRoutes++;
   console.log(`${name}(${r.path}${mismatch ? " ⚠️路由不符" : ""}) 小字=${r.tiny} 真裁切=${r.clipped.length} 溢出=${r.hOverflow}px`);
   r.clipped.forEach((x) => console.log("   裁切: " + x));
+  if (r.ellipsed.length) console.log(`   省略号（故意截断，不算失败）: ${r.ellipsed.join(" / ")}`);
 }
 
 // 密集区域另量一次尺寸，确认 12px 装得下

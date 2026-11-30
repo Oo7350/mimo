@@ -7,7 +7,7 @@
 
 ```bash
 node e2e/run-all.mjs                    # 15 套套件，约 10 分钟
-node e2e/run-all.mjs --probes           # 连 3 个探针（版面 / 布局 / 配色）一起
+node e2e/run-all.mjs --probes           # 连 3 个探针（版面 / 布局 / 配色）一起（控件探针 probe-ui 单独跑，见文末）
 node e2e/run-all.mjs --only admin-flow,review-matrix   # 只跑挑中的（改哪儿跑哪儿）
 node e2e/run-all.mjs --base http://localhost:5173 --api http://localhost:8080/api
 ```
@@ -27,7 +27,7 @@ node e2e/run-all.mjs --base http://localhost:5173 --api http://localhost:8080/ap
   `presence-source-label.mjs` 用拦截接口的方式覆盖两种口径，不依赖真实 Redis。
 - 跑完执行 `e2e/cleanup-residue.sql` 清临时账号（`run-all` 结束会提醒）。
 
-当前清单（**15 套 148 条 + 3 探针**）：
+当前清单（**15 套 148 条 + 3 探针**，另有 probe-ui.mjs / perf-probe.mjs 两个单独跑的探针）：
 
 | 套件 | 条数 | 覆盖 |
 |---|---|---|
@@ -562,7 +562,8 @@ node e2e/probe-text.mjs http://localhost:5173
 | 指标 | 判法 | 合格线 |
 |---|---|---|
 | 小字 | `font-size < 12px` 且有文字的元素 | 0 |
-| 真裁切 | 容器 `overflow: hidden` 且 `scrollHeight/scrollWidth` 超出 2px | 0（长名字的正常省略号除外） |
+| 真裁切 | `overflow: hidden` 且 `scrollHeight/scrollWidth` 超出 2px，**且没有 `text-overflow: ellipsis`** | 0 |
+| 省略号截断 | 同上但**有** `text-overflow: ellipsis`（且盒子 ≥ 60px） | 不算失败，只打印 |
 | 高度不足 | `overflow: hidden` 且 `line-height > clientHeight + 1.5` | 0 |
 | 页面横向溢出 | `documentElement.scrollWidth - clientWidth` | 0 |
 | 路由真实性 | 探测后核对 `location.pathname` | 必须与预期一致（不存在的一级路径会被兜底重定向到 `/`，会造成"这页没问题"的假象） |
@@ -570,8 +571,55 @@ node e2e/probe-text.mjs http://localhost:5173
 脚本对"小字 > 0 / 横向溢出 / 路由不符"三种情况**返回非 0**，可以直接进流水线；
 "真裁切"只打印不判失败（长名字的省略号是正常设计，需人工确认是哪一个）。
 
-最近一次结果（v2.19.9，抬高 106 处字号后）：13 个真实路由 **小字 0 / 真裁切 1（「示例项目：移动端改版」在 185px 卡片里的省略号）/ 横向溢出 0 / 路由不符 0**，
+**v2.22.5 改过一次判据（BUG-142）**：以前只要有 `overflow: hidden` + 内容超出就算"真裁切"，
+于是团队详情「关联项目」卡片的**故意省略号**每次都报红——那张卡在改动前后量出来**完全一样**
+（216px 固定栅格、名字框 90px、内容 120px）。分不清"故意的省略"和"被切掉半截字"，这条线就没有意义。
+现在 ellipsis 的截断单列"省略号档"打印，只有盒子窄到 **60px 以下**（省略号已经把信息吃光）才算真裁切。
+
+最近一次结果（v2.22.5，12 个真实路由）：**小字 0 / 真裁切 0（省略号档 1：团队详情「关联项目」卡片的名字）/ 横向溢出 0 / 路由不符 0**，
 `theme-audit` 亮暗均 **小于 12px 的文字 0 处**；`probe-layout` 15 页横向溢出 0、文字被裁 0。
+
+## 控件探针（`probe-ui.mjs`，v2.22.5 新增）
+
+版面探针量的是"字有没有被切"，量不到"按钮挤不挤、点得准不准"。用户那四句观感
+（字体超出按钮 / 按钮间隙过小 / 管理员标签渲染错误 / 按钮 ui 过于丑陋）需要另一把尺子：
+
+```bash
+node e2e/probe-ui.mjs http://localhost:5173              # 只出数字
+node e2e/probe-ui.mjs http://localhost:5173 C:\shots     # 顺便每页存一张截图（可省）
+```
+
+12 个页面、1440×900，admin 登录后逐页量四类：
+
+| 指标 | 判法 | 合格线 |
+|---|---|---|
+| 内容溢出控件 | 按钮/标签里内容比盒子宽（`scrollWidth - clientWidth > 1`） | 0 |
+| 相邻间距 < 8px | 同一行相邻的可点元素间距 | 0（连体控件除外，见下） |
+| 点击目标 < 28px | 可点元素高度；`is-link`/`is-text` 型按 24px（xs 档）单列 | 0 |
+| 徽标异常 | 截断 / 折行 / 图标压字 / 有文字却 < 20px 高 | 0 |
+
+三个判据必须排除，否则报的全是假的（第一版就这么翻车的：16 处"徽标被截 77px"全是 `::after` 微光撑大的
+`scrollWidth`）：
+① **装饰伪元素**（`::after`/`::before` 且 `position: absolute`）会把 `scrollWidth` 撑大，不算内容溢出；
+② **绝对定位的后代**是浮层（按钮右上角计数角标本来就该压在边框外），不算内容溢出；
+③ **连体控件**（`admin-scope`、`profile-tabs`、`el-button-group`、`el-radio-group`、`task-tabs` 等）
+0 间距是设计，单列"连体组"计数、不算缺陷。
+
+最近一次结果（v2.22.5，改前 → 改后）：**内容溢出 0 → 0**、**相邻间距 < 8px 14 → 0**、
+**点击目标 < 28px 95 → 0**（文字链按钮 11 处 24px 另计）、**徽标异常 12 → 0**。
+
+配套还有一把**静态**尺子（不用起浏览器）：
+
+```bash
+node tools/check-unstyled.mjs          # 扫"模板里用了、样式里从没写过"的交互类
+```
+
+它抓的是本轮的 BUG-139 那类问题——`.board__preset-btn` 这些类在模板里 `:class` 拼出来，
+全仓库没有一条 CSS 命中，页面上就是浏览器原生按钮（灰色 3D 斜面、UA 默认内边距），
+不溢出、不裁字、路由也对，任何运行时探针都测不出来。第一版报了 194 个，其中 150 个是假阳性
+（把 `:class` 里的 JS 表达式当类名、把 SCSS 的 `&__x` 嵌套当成没写）；修好判据后 23 个，
+补完看板那 6 个类之后 **20** 个。
+
 
 ## 管理员视角用例（`admin-flow.mjs`，v2.19.8 起，现 26 条）
 

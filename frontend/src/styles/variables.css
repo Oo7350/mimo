@@ -82,6 +82,40 @@
   --border-radius-lg: 22px;
   --border-radius-xl: 28px;
 
+  /* ═══ 尺寸与间距（v2.22.5：8px 栅格） ═══
+     以前间距全是各组件手写的 4/5/6/7/10/14px，结果就是"看着都不对齐"。
+     这一层只放**尺度**，具体用哪一档由组件选：钮间距一律 >= --space-2，卡片内边距用 3/4。 */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+
+  /* 控件高度梯度：点击目标 >= 28px（WCAG 2.2 的下限是 24px，触控板/触屏体验差）；
+     xs 只给"表格行内、文字链按钮"这类空间实在紧张的地方用。 */
+  --control-h-xs: 24px;
+  --control-h-sm: 28px;
+  --control-h: 32px;
+  --control-h-lg: 40px;
+
+  /* 圆角尺度：控件 8、卡片 12、弹层 16、胶囊 999。别再出现 7px/10px/11px 这类孤立值。 */
+  --radius-xs: 6px;
+  --radius-sm: 8px;
+  --radius-md: 10px;
+  --radius-lg: 12px;
+  --radius-xl: 16px;
+  --radius-pill: 999px;
+
+  --focus-ring: 0 0 0 3px rgba(79, 70, 229, 0.22);
+
+  /* 管理员徽标（琥珀"金标"）：浅色下是奶油底 + 深棕字，暗色下压亮度，两套都过 4.5:1 */
+  --badge-admin-bg: linear-gradient(180deg, #fff8e7 0%, #fde9b8 100%);
+  --badge-admin-fg: #92400e;
+  --badge-admin-border: #f0c97a;
+  --badge-admin-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.7);
+
   /* ═══ Shadows — dramatic, layered ═══ */
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.04), 0 1px 3px rgba(0, 0, 0, 0.02);
   --shadow-md: 0 4px 16px rgba(0, 0, 0, 0.08), 0 2px 4px rgba(0, 0, 0, 0.03);
@@ -183,6 +217,12 @@
 
   --border-color: #262b38;
   --border-color-light: #1b1f2a;
+
+  /* 暗色下的管理员徽标：奶油底会晃眼，压成半透明琥珀 + 浅金文字 */
+  --badge-admin-bg: linear-gradient(180deg, rgba(251, 191, 36, 0.22) 0%, rgba(245, 158, 11, 0.28) 100%);
+  --badge-admin-fg: #fcd34d;
+  --badge-admin-border: rgba(251, 191, 36, 0.45);
+  --badge-admin-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
 
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.5), 0 1px 3px rgba(0, 0, 0, 0.4);
   --shadow-md: 0 4px 16px rgba(0, 0, 0, 0.6), 0 2px 4px rgba(0, 0, 0, 0.45);

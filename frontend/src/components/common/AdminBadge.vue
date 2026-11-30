@@ -6,8 +6,9 @@
     管理员和普通成员长得一模一样，于是没人知道自己手里有哪些额外能力（全员任务流、验收、授权）。
     这里用一个可复用的小徽标把它标出来，尺寸可调，语言统一。
 
-    设计：盾牌 = 权限，渐变描边 = 与普通标签区分，微光扫过只在 hover/首次入场时出现一次，
-    不做常驻动画（满屏闪烁的管理界面属于噪音）。
+    设计：盾牌 = 权限；琥珀色是"金标"语义，和青蓝的品牌色区分开，一眼能认出"这人权限不一样"。
+    不做常驻动画（满屏闪烁的管理界面属于噪音），v2.22.5 把那道"入场微光"也去掉了——
+    它看起来像渲染出错，还会把父元素的 scrollWidth 撑大，让布局探针误报。
   -->
   <span
     :class="['admin-badge', `admin-badge--${size}`, { 'admin-badge--quiet': quiet }]"
@@ -50,75 +51,64 @@ const title = computed(() => `${label.value}：可以查看全员任务流、处
 </script>
 
 <style scoped lang="scss">
+/* v2.22.5 重做：
+   ① 以前 small 只有 16px 高（font 12 / line-height 12 + 上下各 1px 内边距），配 40px 的头像就是一张"贴纸"，
+      而且 `line-height` 比字号还小，中文的上下沿会被切掉一点——这就是用户说的"管理员标签渲染错误"。
+      现在三档都按 1.35 倍行高给足高度（22 / 25 / 28px）。
+   ② 去掉入场那道"微光扫过"（`::after` + translateX 动画）：满屏闪一下更像渲染出错，而且它会把
+      父元素的 `scrollWidth` 撑大 77px，让布局探针误报"徽标被截"。
+   ③ 颜色全部走 --badge-admin-* token，暗色主题不再靠"看起来还行"。
+   ④ `flex: 0 0 auto`：徽标在 flex 行里不容许被挤扁（顶栏、成员列都可能挤）。 */
 .admin-badge {
   display: inline-flex;
+  flex: 0 0 auto;
   align-items: center;
-  gap: 4px;
-  border-radius: 999px;
+  gap: var(--space-1);
+  border-radius: var(--radius-pill);
   font-weight: 700;
-  letter-spacing: 0.02em;
+  letter-spacing: 0.01em;
   white-space: nowrap;
-  color: #7c2d12;
-  background: linear-gradient(135deg, #fde68a, #fbbf24 55%, #f59e0b);
-  border: 1px solid rgba(180, 83, 9, 0.35);
-  box-shadow: 0 1px 2px rgba(180, 83, 9, 0.25);
-  position: relative;
-  overflow: hidden;
-
-  /* 入场时一道微光扫过，然后停住 —— 只提示一次，不常驻 */
-  &::after {
-    content: '';
-    position: absolute;
-    inset: 0;
-    background: linear-gradient(100deg, transparent 20%, rgba(255, 255, 255, 0.75) 50%, transparent 80%);
-    transform: translateX(-120%);
-    animation: admin-badge-sheen 1.1s ease-out 0.15s 1 forwards;
-    pointer-events: none;
-  }
+  color: var(--badge-admin-fg);
+  background: var(--badge-admin-bg);
+  border: 1px solid var(--badge-admin-border);
+  box-shadow: var(--badge-admin-shadow);
 
   &__icon {
     width: 1em;
     height: 1em;
-    flex-shrink: 0;
+    flex: 0 0 auto;
+  }
+
+  /* 以前只有 `&__icon`，文字节点没有任何规则，行高完全继承父级——父级一改 font-size 就露馅 */
+  &__text {
+    line-height: inherit;
+    letter-spacing: inherit;
   }
 
   &--small {
     font-size: 12px;
-    padding: 1px 7px 1px 5px;
+    line-height: 16px;
+    padding: 2px 8px 2px 6px;
   }
 
   &--medium {
-    font-size: 12px;
-    padding: 2px 9px 2px 6px;
+    font-size: 12.5px;
+    line-height: 17px;
+    padding: 3px 10px 3px 7px;
   }
 
   &--large {
     font-size: 13px;
+    line-height: 18px;
     padding: 4px 12px 4px 9px;
   }
 
-  /* 低调模式：只在浅底上给个金色描边，不抢正文注意力。
-     文字色用 --color-warning 而不是写死 #b45309 —— 暗色下那个值压在同色浅底上只有 2.6:1。 */
+  /* 低调模式：只留描边和浅底，适合列表里大量出现（文字色用 --color-warning，暗色下不会糊） */
   &--quiet {
     background: var(--bg-warning-soft);
-    border-color: rgba(180, 83, 9, 0.28);
+    border-color: var(--badge-admin-border);
     color: var(--color-warning);
     box-shadow: none;
-
-    &::after { display: none; }
-  }
-}
-
-@keyframes admin-badge-sheen {
-  to {
-    transform: translateX(120%);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .admin-badge::after {
-    animation: none;
-    display: none;
   }
 }
 </style>

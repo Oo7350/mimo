@@ -1,22 +1,29 @@
 # AGENTS.md
 
-> **当前状态（v2.22.4 · BUG-126~138 已收口）**
+> **当前状态（v2.22.5 · BUG-139~142 已收口）**
 >
-> - 后端单测 **237 项 / 33 套**全绿；e2e **15 套 148 检查点 + 3 探针**全绿，另有一个 `two-instance` 单独 job；空库启动自动建 **38 张表**。
-> - Bug 账 **138 条全修**（Critical 6 / High 52 / Medium 54 / Low 26），**KNOWN 0**。
-> - CI 在真实 runner 上：run #20 / #22 / #24 / #25 全绿（最近的整轮 10 分半左右）。
-> - 性能：全员任务流 606→28 条 SELECT（p95 540→125ms）、`/reports/stats` 40→8 条、`/workbench/team` p95 387→141ms、新建趋势 31.4→16.4ms、移动趋势 63.7→47.2ms。
+> - 后端单测 **237 项 / 33 套**全绿；e2e **15 套 148 检查点 + 3 探针**全绿（新增 `probe-ui.mjs` 量控件尺度），另有 `two-instance` 单独 job；空库启动自动建 **38 张表**。
+> - Bug 账 **142 条全修**（Critical 6 / High 53 / Medium 56 / Low 27），**KNOWN 0**。
+> - 前端尺子（`e2e/probe-ui.mjs`，12 页 / 1440×900）：点击目标 < 28px **95 → 0**、相邻间距 < 8px **14 → 0**、徽标异常 **12 → 0**；`tools/check-unstyled.mjs` 报"用了没样式"的类 23 → 20。
+> - CI 在真实 runner 上：run #26 / #27 全绿（整轮 10 分半左右）。
 >
-> **这一轮做了什么（v2.22.4，经过见 `bug-log.md` 同名小节）**
+> **这一轮做了什么（v2.22.5，经过见 `bug-log.md` 同名小节）**
 >
-> - **量级验证（BUG-126~129）**：以前"分页了、批量查了"都是读代码推的——开发库常年 3 用户 / 20 工作项。造 100 用户 / 500 工作项 / 5000 活动日志后立刻现形：全员任务流**逐人**判管理员（101 人 = 606 条 SELECT）、统计卡片 40 条 SELECT 只画 2KB 的图、近 7 天趋势把明细整批查进 JVM 再数、在线状态逐人问 Redis。修法都是"批量判定 + 库里聚合"，并配等价性用例。
-> - **索引层（BUG-132/133）**：SELECT 压到 28 条后还剩 125ms，`Com_select` 数不出来，靠 `EXPLAIN ANALYZE` + 加/删索引**双向** A/B。**量掉了一个"看着该建"的索引**（`issues(project_id, deleted)` 选择性 17%：扫描 6.45ms 比走索引 7.65ms 还快），留下 `(sprint_id, status)`（0.9%：6.47→0.33ms）。落在迁移 `V25__hot_query_indexes.sql`。
-> - **闸门自己（BUG-130/131/134/135/136/137）**：这一轮红的次数比绿的多，全红在"闸门自己有没有毛病"——步骤顺序、就绪信号、双实例并发跑迁移、红了读不到原因、拖完写死 sleep。**就绪信号**现在只认 `[MigrationRunner] 全部迁移完成` **且** 登录能过（`Started MimoApplication` 比迁移跑完早 7.6 秒）；多实例**串行启动**；CI 失败行用 `::error::` 打成注解——`gh` 装不上、日志要鉴权时，注解是**唯一**能读的通道。
-> - **日志诚实（BUG-138）**：MySQL 没起来时 25 个脚本全失败，收尾照样打"全部迁移完成"。现在是两句不同的话，带失败数。
+> - **控件尺度（BUG-141）**：`size="small"` 按钮 24px、`link/text` 型 18px、分段控件选项 22px，相邻间距 0/4/5/6/12px 混用——因为**整个项目没有一层管控件尺度的东西**（只有颜色/阴影/圆角 token）。现在补 `--space-1..8`（4/8/12/16/20/24/32）、`--control-h-xs/sm/default/lg`（24/28/**32**/40）、`--radius-*` 六档 + 全站统一焦点环，`.el-button + .el-button` 固定 8px，输入框与按钮同档 32px。
+> - **样式根本不存在（BUG-139）**：看板筛选栏 7 个类（`.board__presets` / `.board__preset-btn` / `.board__type-btn` / `.board__tab` …）在模板里用 `:class` 拼出来，**全仓库没有一条 CSS 命中**——一直是浏览器原生按钮（灰色 3D 斜面、UA 默认内边距、间距靠换行空白）。补齐 chip 样式（28px、8px、选中用淡品牌底），并写了把尺子 `tools/check-unstyled.mjs` 扫同类问题（第一版 194 个里 150 个假阳性，修好判据后 23）。
+> - **徽标渲染（BUG-140）**：管理员徽标 16px 高、`line-height` 12px 比字号还小（中文上下沿被切），外加一道入场微光把父元素 `scrollWidth` 撑大 77px。现在三档 22/25/28px、颜色走 `--badge-admin-*` token（暗色另有一套）、去掉动画。
+> - **尺子校自己（BUG-142）**：新探针第一版把装饰伪元素、绝对定位角标、连体分段控件全报成缺陷（16 处假阳性）；`probe-text` 又把"故意省略号"算成"真裁切"。三类判据修好后才敢说 95→0。
 >
-> **更早的版本**：往下每条一段（v2.22.3 → v2.19.6），不删。
+> **更早的版本**：往下每条一段（v2.22.4 → v2.19.6），不删。
 >
 > **写这一段的规矩**：「当前状态」只放当轮的数字与结论，条目化、别超过 10 行；完整经过写进 `bug-log.md` 版本段，原文塞进下面的 `<details>` 折叠起来——**不删**。这样新加一段不用重写上面全部内容。
+
+<details>
+<summary>v2.22.5 原始记录（当时一口气写下来的那段，保留不删）</summary>
+
+> **最新版本**：v2.22.5（2026-11-28）— 前端观感：把「丑」量成数字。起点是用户一句话：「字体超出按钮、按钮间隙过小、管理员标签渲染错误、按钮/ui 过于丑陋」。四句都不是 bug 报告，是**观感**，所以第一步是把它翻译成可测的判据——新写 `e2e/probe-ui.mjs`（12 个页面、1440×900，量四件事：内容溢出、相邻点击目标间距 < 8px、点击目标高 < 28px、徽标截断/折行/压字/太扁）。第一版探针报了 16 处"徽标被截 77px"全是假的：`AdminBadge` 的入场微光 `::after` 终点 `translateX(120%)` 会把 `scrollWidth` 从 65px 撑到 142.68px；补齐判据（排除装饰伪元素、排除绝对定位角标、连体分段控件单列一档）之后，真实基线是**间距 14 处、过矮 95 处、徽标异常 12 处**。② **BUG-141（High）**：过矮 95 处的大头是 `size="small"` 按钮只有 **24px**、`link/text` 型 **18px**（`padding: 2px`），相邻间距 0/4/5/6/12px 混着用，分段控件选项 22px——根因是项目里**没有一层管控件尺度的东西**。补 `--space-*`（4/8/12/16/20/24/32）、`--control-h-*`（24/28/32/40）、`--radius-*`（6/8/10/12/16/999）+ 统一焦点环，`.el-button` 32 / `--small` 28 / `is-link|is-text` 24，相邻按钮固定 8px，输入框同档 32px，`--primary:hover` 从 `opacity:.85` 改成底色加深 + 柔光。③ **BUG-139（Medium）**：顺着"看板那排按钮为什么 6px 间距"去查，`git grep board__preset-btn` 只有模板那一行——`.board__filters/.board__presets/.board__preset-btn/.board__type-filters/.board__type-btn/.board__kanban-tabs/.board__tab/.board__toolbar-actions` **全仓库一条样式都没有**，它们一直是浏览器原生按钮（灰色 3D 斜面、UA 默认 13.33px 字、上下内边距 1px、间距靠 HTML 换行空白）。补齐 chip 样式（28px 高、8px 间距、1px 描边、选中淡品牌底），顺手写 `tools/check-unstyled.mjs` 扫同类（第一版 194 个里 150 个假阳性：把 JS 表达式当类名、把 SCSS `&__x` 当没写；修好判据 23 个，补完看板 6 个类后 20）。④ **BUG-140（Medium）**：管理员徽标 16px 高而 `line-height: 12px` 比字号还小，中文上下沿被切，"管理员标签渲染错误"就是它；改三档 22/25/28px、颜色走 `--badge-admin-*`（浅色 `#7c2d12` 压暗底只有 2.6:1，所以暗色另给一套）、`flex: 0 0 auto` 不许被挤扁、去掉微光动画。⑤ **BUG-142（Low）**：尺子自己也会错——`probe-text` 把团队详情「关联项目」的**故意省略号**算成"真裁切"（那张卡改动前后量出来一模一样：216px 固定栅格、名字框 90px、内容 120px），现在 `text-overflow: ellipsis` 的截断单列"省略号档"不算失败，只有盒子窄到 60px 以下才算。**结果**（同一探针同一判据）：间距 < 8px **14 → 0**、过矮 **95 → 0**（文字链按钮 11 处 24px 另计，属 xs 档且过 WCAG 2.2 的 24px 下限）、徽标异常 **12 → 0**、内容溢出 0 → 0（唯一一处 6px 是「报告 1」的角标浮层，判据已排除）。**没做的事也写清**：没有引第三方主题包（Element Plus 主题是 CSS 变量驱动，第三方皮肤会和 `variables.css` 的 `--el-color-*` 覆写打架，换完一屏两套圆角、暗色直接失效；改 token 是同一件事的可回滚版本）；本地 `npm run build` 在这台机器上跑不通（路径含中文，rollup 把 `index.html` 相对化成 `../../../Users/小晟/...`），本轮验证组合是 `vue-tsc --noEmit` + 3 探针 + 15 套 e2e，生产构建交给 CI 的 Linux runner；侧边栏/命令面板/弹窗内部控件没进探针（要交互才出现），"没量过"就是没量过。
+
+</details>
 
 <details>
 <summary>v2.22.4 原始记录（当时一口气写下来的那段，保留不删）</summary>
@@ -125,6 +132,10 @@ Mimo is a lightweight Trello-like project management platform for small teams. I
 | **非管理员拿到 403 而不是空列表** | `BusinessException(FORBIDDEN, "只有管理员能查看全员任务流…")` | 空列表会被读成"大家都没任务"，界面先撒一次谎 | 本项目业务错误是**响应体 `code` + HTTP 200**（`GlobalExceptionHandler`），判错的人会以为成功了；e2e 一律断言 `body.code` |
 | **负载标签必须给依据** | `loadLevel` 永远配 `loadReason`（"有 1 项逾期，未完成 5 项"），阈值写在 `applyLoad` 一处 | 只给红黄绿灯等于让管理员猜；逾期权重高于数量，因为"逾期了手上几件都不重要" | 阈值是经验值，不是科学结论；团队规模变了要重新看 |
 | **颜色来自数据时算对比度** | `readableInk(bg)` 决定白字还是深字（日历事件条） | 写死 `color:#fff` 时，浅色数据必然看不清（BUG-108） | 计算在渲染时进行，极端渐变背景仍按主色判 |
+| **观感问题先翻译成判据，再动手** | "字体超出按钮 / 间隙过小 / 标签渲染错 / 太丑" → `probe-ui.mjs` 四项：内容溢出、相邻点击目标间距 < 8px、点击目标高 < 28px、徽标截断折行太扁。改完复测，数字归零才算完 | 这四句是观感不是 bug 报告，凭感觉改只能"这次看着顺眼"；量出来才知道 95 处点击目标比 28px 矮、14 处按钮黏在一起（BUG-141） | 探针只覆盖 12 个页面；弹窗/抽屉/命令面板要交互才出现，没进探针就是没量过 |
+| **控件尺度只准用 token** | 高度 `--control-h-xs/sm//lg`（24/28/32/40）、间距 `--space-1..8`（4/8/12/16/20/24/32）、圆角 `--radius-*`、焦点环 `--focus-ring`；相邻可点元素至少 `--space-2` | 之前只有颜色/阴影/圆角 token，高度间距全靠组件手写，于是 4/5/6/7/10/14px 混着用，"看着都不对齐"（BUG-141） | 表格行内的 `is-link/is-text` 走 24px 的 xs 档（WCAG 2.2 下限），要更高得先看行高代价 |
+| **"没有样式"也是一种 bug，而且探针测不出来** | `node tools/check-unstyled.mjs` 扫"模板用了但样式里没写过"的类；按钮/tab/chip 类命中就等于这个控件没样式 | 看板筛选栏 7 个类（`.board__preset-btn` 等）在模板里用 `:class` 拼出来，**全仓库没有一条 CSS 命中**，一直是浏览器原生按钮——它不溢出、不裁字、路由也对，任何运行时探针都测不到，但用户一眼看出"丑"（BUG-139） | 工具按类名字符串匹配，同名的跨文件类会漏报；`--modifier`（如 `board__tab--bug`）没有独立规则属正常 |
+| **尺子自己也要体检** | 新写的探针先拿已知正确的页面校准：装饰伪元素、绝对定位浮层、连体分段控件都要排除；`text-overflow: ellipsis` 的截断单列一档，不算失败 | 第一版 `probe-ui` 报 16 处"徽标被截 77px"全是假的（入场微光的 `::after` 把 `scrollWidth` 从 65px 撑到 142.68px）；`probe-text` 把团队详情卡片的故意省略号算成"真裁切"（那卡片改动前后量出来一模一样）（BUG-142） | 排除条件越多，真问题的漏报风险越大——排除项必须写清理由，别为了变绿而加 |
 
 ### 颜色变量怎么选（照这张表，别自创）
 
@@ -168,6 +179,20 @@ Mimo is a lightweight Trello-like project management platform for small teams. I
 **Important**: Docker is not installed on this machine. Always use the local MySQL and Redis services. Set `JAVA_HOME=D:\Java\jdk-21` before running Maven (the system default is Java 8).
 
 **GitHub SSH**: Configured to use `ssh.github.com:443` (port 22 blocked by GFW). Push via HTTPS instead.
+
+### 这台机器实际用的（v2.22.5 实测，以这一段为准）
+
+| 项 | 实际路径 / 命令 |
+|---|---|
+| JDK / Maven | `C:\mimo-env\toolchain\jdk`、`C:\mimo-env\toolchain\apache-maven-3.9.16\bin\mvn.cmd`（离线：`-o -q test`） |
+| 环境变量 | 先 `. C:\mimo-env\dev-env.ps1`（`JWT_SECRET` / `MIMO_DB_PASSWORD`） |
+| MySQL（开发库） | `C:\mimo-env\toolchain\mysql\bin\mysqld.exe --basedir=… --datadir=…\data --port=3306 --console`，账号 `mimo/mimo123` |
+| 前端 dev server | **必须从真实路径启动**：`cd C:\Users\小晟\Desktop\AItest\mimo\frontend; npx vite --host=127.0.0.1`。从符号链接 `C:\mimo-env\mimo` 启动会卡在 pre-transform，漏掉 `--host` 只绑 `::1` |
+| e2e 依赖 | `PLAYWRIGHT_MODULE=C:\mimo-env\toolchain\e2e\node_modules\playwright`、`PLAYWRIGHT_BROWSERS_PATH=C:\mimo-env\toolchain\ms-playwright`、`NO_PROXY=localhost,127.0.0.1` |
+
+**两个环境坑（别怀疑代码）**：
+1. **本地 `npm run build` 会失败**：`[vite:build-html] The "fileName" … received "../../../Users/小晟/Desktop/AItest/mimo/frontend/index.html"`——工作目录含中文，rollup 相对化算错。生产构建以 CI 的 Linux runner 为准；本机验收用 `npx vue-tsc --noEmit` + `node e2e/run-all.mjs --probes` + `node e2e/probe-ui.mjs` + `node tools/check-unstyled.mjs`。
+2. **PowerShell 5.1 的引号**：在 `"...（中文）..."` 里再出现中文引号会把字符串截断（构建/替换命令当场报 `UnexpectedToken`）。写含中文引号的文本一律用 `edit` 工具或单引号 here-string。
 
 ## Commands
 
@@ -420,6 +445,38 @@ All v2.15 AI roadmap items are implemented. Future work may replace the lexical 
   多实例部署需要共享 Redis，否则在线人数与实时消息各算各的（接口会如实下发 `presenceShared=false`，界面写「仅本实例」）。
 
 ## Version History
+
+### v2.22.5 — 前端观感：把"丑"量成数字（BUG-139~142）(2026-11-28)
+
+前四轮都在补"功能对不对"和"人多了还站不站得住"，这一轮处理用户的原话：
+**「字体超出按钮、按钮间隙过小、管理员标签渲染错误、按钮/ui 过于丑陋」**。
+四句都不是 bug 报告，是观感——所以第一步是造尺子，第二步才是改样式。
+
+1. **造尺子**：`e2e/probe-ui.mjs`，12 个页面 / 1440×900 / admin 登录，量四件事：
+   内容溢出控件、相邻点击目标间距 < 8px、点击目标高 < 28px、徽标（截断 / 折行 / 图标压字 / 有字却 < 20px）。
+   另加一把**静态**尺子 `tools/check-unstyled.mjs`：扫"模板里用了、样式里从没写过"的类。
+2. **先校尺子**（很重要）：第一版探针报 16 处"徽标被截 77px"全是假的——`AdminBadge` 的入场微光
+   `::after` 终点 `translateX(120%)` 把父元素 `scrollWidth` 从 65px 撑到 142.68px。
+   补三条排除：装饰伪元素、绝对定位后代（角标浮层）、连体分段控件。真实基线：**间距 14 / 过矮 95 / 徽标 12**。
+3. **BUG-141（High）尺度缺失**：`size="small"` 24px、`link/text` 18px、分段选项 22px、间距 0/4/5/6/12 混用。
+   补 `--space-1..8` / `--control-h-xs|sm||lg` / `--radius-*` / `--focus-ring`，`.el-button` 32、`--small` 28、
+   `is-link|is-text` 24、相邻按钮 8px、输入框同档 32px、`--primary:hover` 不再用 `opacity:.85`。
+4. **BUG-139（Medium）样式根本不存在**：`.board__presets/.board__preset-btn/.board__type-btn/.board__tab/
+   .board__toolbar-actions` 等 7 个类在模板里用 `:class` 拼出来，**全仓库没有一条 CSS 命中**——
+   一直是浏览器原生按钮。补 chip 样式（28px、8px、选中淡品牌底、类型筛选保留类型色）。
+   `check-unstyled` 第一版报 194 个，150 个假阳性（把 JS 表达式当类名、把 SCSS `&__x` 当没写）；修好判据 23 → 补完看板 20。
+5. **BUG-140（Medium）徽标**：`--small` 16px 高而 `line-height: 12px` 比字号还小（中文上下沿被切）→
+   三档 22/25/28px + `--badge-admin-*` token（暗色另有一套，浅色 `#7c2d12` 压暗底只有 2.6:1）、
+   `flex: 0 0 auto`、去掉微光动画。
+6. **BUG-142（Low）尺子自校**：`probe-text` 把团队详情「关联项目」的故意省略号算成"真裁切"
+   （那张卡改动前后量出来完全一样），现在 ellipsis 单列一档、只有盒子 < 60px 才算失败。
+
+**结果**（同一探针同一判据）：间距 < 8px **14 → 0**、点击目标 < 28px **95 → 0**（文字链 11 处 24px 另计）、
+徽标异常 **12 → 0**、内容溢出 0 → 0。e2e **15 套 148 条 + 3 探针全绿**，`vue-tsc` 通过。
+
+**没做的**：没有引第三方主题包（Element Plus 主题是 CSS 变量驱动，第三方皮肤会和 `variables.css` 的
+`--el-color-*` 覆写打架，换完一屏两套圆角、暗色失效；改 token 是同一件事的可回滚版本）；
+本地 `npm run build` 在这台机器上跑不通（路径含中文），生产构建交给 CI；弹窗/抽屉/命令面板没进探针。
 
 ### v2.22.4 — 量级验证：把「性能」从推理变成数字（BUG-126~135）(2026-11-27)
 

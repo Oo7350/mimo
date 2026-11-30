@@ -47,13 +47,22 @@ defineProps<{
   }
 
   &__action {
+    /* v2.22.5：这里原来是 `display: block`，两个按钮之间没有任何间距——
+       项目列表页「生成示例数据」和「创建项目」直接贴在一起（探针量到 0px）。
+       改成 flex + 8px 栅格，顺便让放两个以上按钮时也能自动折行。 */
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: var(--space-2);
     flex-shrink: 0;
 
+    /* 相邻 el-button 的 12px 默认外边距在这里会和 gap 叠加，抵掉 */
+    :deep(.el-button + .el-button) { margin-left: 0; }
+
     .el-button--primary {
-      border-radius: 8px;
+      border-radius: var(--radius-sm);
       font-weight: 600;
-      transition: opacity 0.15s;
-      &:hover { opacity: 0.85; }
     }
   }
 }

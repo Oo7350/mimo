@@ -1252,7 +1252,7 @@ onMounted(() => {
 /* --- 快捷操作 --- 纯文字，无背景色块 */
 .dash-shortcuts {
   display: flex;
-  gap: 4px;
+  gap: var(--space-2);
   margin-bottom: 24px;
   padding: 14px 18px;
   border: 1px solid var(--border-color);
@@ -1367,11 +1367,18 @@ onMounted(() => {
   border: 1px solid var(--border-light);
 }
 
+/* 分段控件（我的/全员）：原来整组 26px、单个选项 22px，比旁边的 tab 还矮一截，
+   一排控件高低不齐是"廉价感"的典型来源。这里抬到 32px 组 / 28px 选项。 */
 .admin-scope__option {
   position: relative;
   z-index: 1;
-  padding: 3px 14px;
-  font-size: 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--control-h-sm);
+  padding: 0 15px;
+  font-family: inherit;
+  font-size: 12.5px;
   font-weight: 600;
   color: var(--text-secondary);
   background: transparent;
@@ -1451,7 +1458,7 @@ onMounted(() => {
 
 .task-tabs {
   display: flex;
-  gap: 4px;
+  gap: var(--space-2);
   padding: 10px 20px 0;
 }
 
@@ -1459,12 +1466,14 @@ onMounted(() => {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 6px 10px;
+  min-height: var(--control-h-sm);
+  padding: 0 11px;
   border: 0;
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-muted);
-  font-size: 12px;
+  font-family: inherit;
+  font-size: 12.5px;
   font-weight: 600;
   cursor: pointer;
   transition: background 0.15s, color 0.15s;
