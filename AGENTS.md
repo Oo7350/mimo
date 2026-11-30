@@ -63,7 +63,7 @@ Mimo is a lightweight Trello-like project management platform for small teams. I
 
 | 发生了什么 | 必须写到哪 | 写到什么程度 |
 |---|---|---|
-| 任何 bug（含自己写出来的） | `bug-log.md` 顶部新增版本段 + `### BUG-NNN: 标题 [High]` | 现象 / 根因 / 修复 / 教训四段；末尾跑 `python tools/buglog_stats.py --check` 对账统计表 |
+| 任何 bug（含自己写出来的） | `bug-log.md` 顶部新增版本段 + `### BUG-NNN: 标题 [High]` | 现象 / 根因 / 修复 / 教训四段；末尾跑 `python tools/buglog_stats.py --check` 对账统计表。**版本段开头先放一张「这一轮一览」表**（编号 / 严重度 / 一句话 / 关键数字），小节顺序按**发现顺序**排，别按编号重排——因果链就是这么读出来的（`### BUG-NNN` 这个标题格式是统计脚本的解析口径，别改成 `####`） |
 | 已知隐患收口或判定 | `bug-log.md` 里那条 `KNOWN-NNN` 标题加「— 已解决（vX.Y.Z）」 | 补一行「收口（vX.Y.Z）」说明用什么验证的；不修也要写清为什么 |
 | 新功能 / 行为变化 | `操作手册.md`（用户视角怎么用）+ `接口文档.md`（接口契约、字段口径） | 手册写"点哪里、看到什么、边界在哪"；接口写清字段含义与限制，别让读者猜 |
 | 修了界面/配色 | `操作手册.md` FAQ 或对应章节 | 说明现在的判据和复查命令（如 `e2e/theme-audit.mjs`） |
