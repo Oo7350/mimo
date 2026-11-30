@@ -46,17 +46,26 @@
       </div>
 
       <div v-if="!isMinimized" class="ai-chat-panel__mode">
-        <button :class="{ active: mode === 'chat' }" @click.stop="mode = 'chat'">
-          通用对话
-        </button>
-        <button
-          :class="{ active: mode === 'knowledge' }"
-          :disabled="!projectId"
-          :title="projectId ? '使用当前项目 Wiki、Issue 和评论回答' : '进入项目页面后可用'"
-          @click.stop="mode = 'knowledge'"
-        >
-          项目知识库
-        </button>
+        <!-- v2.22.6：这两个按钮原来是裸 <button>，各 24px 高、间距 4px（探针量出来的）。
+             现在包成"分段控件"（淡底胶囊 + 28px 按钮），和全站其它切换控件一个手感。 -->
+        <div class="ai-chat-panel__mode-switch" role="group" aria-label="对话模式">
+          <button
+            :class="{ active: mode === 'chat' }"
+            :aria-pressed="mode === 'chat'"
+            @click.stop="mode = 'chat'"
+          >
+            通用对话
+          </button>
+          <button
+            :class="{ active: mode === 'knowledge' }"
+            :aria-pressed="mode === 'knowledge'"
+            :disabled="!projectId"
+            :title="projectId ? '使用当前项目 Wiki、Issue 和评论回答' : '进入项目页面后可用'"
+            @click.stop="mode = 'knowledge'"
+          >
+            项目知识库
+          </button>
+        </div>
         <button
           v-if="mode === 'knowledge'"
           class="ai-chat-panel__rebuild"
@@ -623,24 +632,51 @@ function renderMarkdown(text: string): string {
 .ai-chat-panel__mode {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-2);
   padding: 7px 12px;
   border-bottom: 1px solid var(--border-color, #f0f0f0);
   flex-shrink: 0;
 }
-.ai-chat-panel__mode button {
+/* 分段控件：淡底胶囊里放 28px 高的两个按钮。
+   以前是裸按钮（24px 高、间距 4px），点起来像在点文字。 */
+.ai-chat-panel__mode-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-color-light);
+}
+.ai-chat-panel__mode-switch button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--control-h-sm);
+  padding: 0 12px;
   border: 0;
-  border-radius: 6px;
-  padding: 4px 8px;
+  border-radius: var(--radius-pill);
   background: transparent;
   color: var(--text-secondary, #909399);
-  font-size: 12px;
-  cursor: pointer;
-}
-.ai-chat-panel__mode button.active {
-  background: rgba(99,102,241,0.1);
-  color: #6366f1;
+  font-family: inherit;
+  font-size: 12.5px;
   font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+  transition: background-color 0.15s, color 0.15s, box-shadow 0.15s;
+}
+.ai-chat-panel__mode-switch button:hover:not(:disabled):not(.active) {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+.ai-chat-panel__mode-switch button:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+.ai-chat-panel__mode-switch button.active {
+  background: var(--bg-card);
+  color: var(--color-primary);
+  box-shadow: var(--shadow-sm);
 }
 .ai-chat-panel__mode button:disabled {
   opacity: 0.45;
@@ -648,6 +684,13 @@ function renderMarkdown(text: string): string {
 }
 .ai-chat-panel__mode .ai-chat-panel__rebuild {
   margin-left: auto;
+  min-height: var(--control-h-xs);
+  padding: 0 6px;
+  border: 0;
+  background: transparent;
+  font-family: inherit;
+  font-size: 12px;
+  cursor: pointer;
   color: var(--text-muted, #94a3b8);
 }
 .ai-chat-panel__icon-btn {

@@ -357,10 +357,12 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown, true))
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 26px;
-    height: 26px;
+    /* v2.22.6：26px 的关闭按钮在触控板上难命中（探针量出来是全抽屉唯一 <28px 的目标），
+       统一到 --control-h-sm。圆角也跟着 token 走。 */
+    width: var(--control-h-sm);
+    height: var(--control-h-sm);
     border: none;
-    border-radius: 8px;
+    border-radius: var(--radius-sm);
     background: transparent;
     color: var(--text-secondary);
     cursor: pointer;
@@ -369,6 +371,11 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown, true))
     &:hover {
       background: var(--bg-hover);
       color: var(--text-primary);
+    }
+
+    &:focus-visible {
+      outline: none;
+      box-shadow: var(--focus-ring);
     }
   }
 

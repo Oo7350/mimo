@@ -94,11 +94,52 @@ const styledByNesting = (cls) => {
   return nestedByFile.some((n) => n.bases.has(base) && n.suffixes.has(suffix.replace(/^__/, "__").replace(/^--/, "--")));
 };
 
+/**
+ * 一个类算"有样式"，只要它自己或它的**主干**有样式。
+ * 为什么：`&__overview-num { &--bug { … } }` 这种两层嵌套在样式文本里只出现 `&__overview-num` 和 `&--bug`，
+ * 拼出来的 `board__overview-num--bug` 谁也匹配不到——不这么削的话，报出来的全是这种假阳性
+ * （第一版 194 个里有 150 个，第二版还剩 20 多个）。
+ * 代价是"父子同名不同源"时会漏报，所以它只用来**发现**问题，不当红线。
+ */
+const isStyled = (cls) => {
+  const candidates = [cls];
+  let cur = cls;
+  let m;
+  while ((m = cur.match(/^(.+)--[\w-]+$/))) {
+    cur = m[1];
+    candidates.push(cur);
+  }
+  while ((m = cur.match(/^(.+)__[\w-]+$/))) {
+    cur = m[1];
+    candidates.push(cur);
+  }
+  return candidates.some((c) => styled.has(c) || styledByNesting(c));
+};
+
+/**
+ * 已核实"确实不需要自己的样式"的类：写清理由，别直接删，也别默默忽略。
+ * 它们会被单独打印出来——**核实过**和**没查到**必须能区分，否则这个工具只会变成噪音源。
+ */
+const KNOWN_OK = {
+  "role-tabs": "Element 的 el-tabs 自带样式，这个类只是语义标记",
+  "role-table": "Element 的 el-table 自带样式，理由同上",
+  "td-chat-emoji-btn": "el-button（text + circle）自带样式，类名只用于语义",
+  "review-panel": "容器类，样式挂在 __header / __body / __why 上，根节点不需要规则",
+  "governance-panel": "容器类，同上",
+};
+
 const missing = [];
+const verified = [];
 for (const [cls, where] of usedIn) {
-  if (styled.has(cls) || styledByNesting(cls)) continue;
+  if (isStyled(cls)) continue;
   if (/^el-/.test(cls)) continue;
+  // 模板里字符串拼接的半个类名（如 `user-badge--${size}` 拼出来的 "user-badge--"），不是真类名
+  if (/[-_]{2}$/.test(cls)) continue;
   if (!SHOW_ALL && !INTERACTIVE.test(cls)) continue;
+  if (KNOWN_OK[cls]) {
+    verified.push({ cls, why: KNOWN_OK[cls], files: [...where] });
+    continue;
+  }
   missing.push({ cls, files: [...where] });
 }
 
@@ -106,6 +147,11 @@ missing.sort((a, b) => a.cls.localeCompare(b.cls));
 console.log(
   `扫描 ${files.length} 个文件：模板用了 ${usedIn.size} 个类名，样式里出现过 ${styled.size} 个（含 SCSS 嵌套拼装）。\n`
 );
+if (verified.length) {
+  console.log(`已核实「不需要自己的样式」的类：${verified.length} 个`);
+  for (const v of verified) console.log(`  .${v.cls.padEnd(24)} ${v.why}`);
+  console.log("");
+}
 if (!missing.length) {
   console.log("没有「用了但没样式」的交互类。");
 } else {
