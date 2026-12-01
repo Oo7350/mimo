@@ -81,22 +81,37 @@ async function login() {
   });
 }
 
-async function killTour() {
-  // 引导是延迟触发的，先给一点时间再判断
-  await page.waitForTimeout(600);
-  // 优先点应用提供的「跳过引导」
-  const skip = page.getByText("跳过引导").first();
-  if (await skip.count()) {
-    await skip.click({ force: true }).catch(() => {});
-    await page.waitForTimeout(300);
+/**
+ * 关掉新手引导（v2.22.9 加固，BUG-157）。
+ *
+ * 原来是"等 0.6 秒 → 杀一次"：引导若在这之后才出现（CI runner 慢，实测会很晚），
+ * 那一次杀空，随后引导弹出、`.driver-overlay` 盖住页面，后面所有点击都在等
+ * "元素可点"，30 秒后报一句看不出所以然的 Timeout（ai-degrade 就是这么红的）。
+ * 现在改成"杀掉之后再确认它没再出现"，最多等 8 秒；没有引导时约 0.6 秒返回。
+ */
+async function killTour({ timeout = 8000 } = {}) {
+  const deadline = Date.now() + timeout;
+  let goneSince = 0;
+  while (Date.now() < deadline) {
+    const shown = await page.locator(".driver-overlay, .driver-popover").count();
+    if (!shown) {
+      if (!goneSince) goneSince = Date.now();
+      if (Date.now() - goneSince >= 600) return true;
+    } else {
+      goneSince = 0;
+      // 优先点应用提供的「跳过引导」
+      const skip = page.getByText("跳过引导").first();
+      if (await skip.count()) await skip.click({ force: true }).catch(() => {});
+      // 兜底：driver.js 会在 body 上留 driver-active，它给全站加了 pointer-events: none，
+      // 只删遮罩 DOM 不清这个类的话，后面所有点击/拖拽都会被吞掉。
+      await page.evaluate(() => {
+        document.querySelectorAll(".driver-overlay, .driver-popover").forEach((el) => el.remove());
+        document.body.classList.remove("driver-active", "driver-fade");
+      });
+    }
+    await page.waitForTimeout(200);
   }
-  // 兜底：driver.js 会在 body 上留 driver-active，它给全站加了 pointer-events: none，
-  // 只删遮罩 DOM 不清这个类的话，后面所有点击/拖拽都会被吞掉。
-  await page.evaluate(() => {
-    document.querySelectorAll(".driver-overlay, .driver-popover").forEach((el) => el.remove());
-    document.body.classList.remove("driver-active", "driver-fade");
-  });
-  await page.waitForTimeout(200);
+  return false;
 }
 
 async function openBoard() {

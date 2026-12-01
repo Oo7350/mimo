@@ -784,6 +784,14 @@ Playwright 装在仓库外时靠 `PLAYWRIGHT_MODULE` 指过去；直接装在仓
 
 ## 两个坑（写在这里省得下次再踩）
 
+0. **"睡一会儿再杀引导"是竞态，不是等待**（v2.22.9，BUG-157）：引导由路由触发的时机不确定，
+   `await waitForTimeout(2500)` 之后再杀一次，在开发机上刚好赶上，CI runner 慢半拍就杀空，
+   随后引导自己弹出来盖住页面，点击一直等"元素可点"，30 秒后只报一句
+   `locator.click: Timeout 30000ms exceeded.`（连是哪个 click 都看不出来）。
+   现在的写法是 `killTour()` **循环确认**：看到 `.driver-overlay`/`.driver-popover` 就杀，
+   杀完再连续 0.6 秒确认没再出现（最多 8 秒）；点看板卡片前先 `waitBoardReady()`。
+   取证靠一句话：`document.elementFromPoint(卡片中心)` 到底命中了谁——
+   v2.22.9 那次命中的是遮罩里的 `<path>`，一眼就能看出是引导在挡。
 1. **driver.js 引导会锁死全站点击**：它给 `<body>` 加 `driver-active`，CSS 是 `* { pointer-events: none }`。
    只删遮罩 DOM 而不清这个类，后续所有点击/拖拽都会被吞掉（表现为 locator 明明解析到了却点不动）。
    用例里先点「跳过引导」，再兜底 `document.body.classList.remove("driver-active")`。

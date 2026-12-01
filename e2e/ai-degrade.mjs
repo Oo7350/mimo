@@ -5,6 +5,11 @@
  * 3) 任务详情「AI 润色」失败时只弹错误，不改写描述框里的正文。
  *
  * 用法: node e2e/ai-degrade.mjs [baseUrl]
+ *
+ * v2.22.9（BUG-157）：CI run #37 只报了一句 `locator.click: Timeout 30000ms exceeded.`，
+ * 而这条用例里有两处 click，读报告分不清是哪一处。改成 `clickStep(步骤名, locator)`，
+ * 并先 `waitBoardReady()` 等看板真渲染完（CI runner 比开发机慢，原来的 2.5 秒固定等待
+ * 正好卡在"卡片还没画出来"的边界上）。
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -46,16 +51,36 @@ const browser = await chromium.launch({ headless: true });
 const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
 const page = await context.newPage();
 
-async function killTour() {
-  const skip = page.getByText("跳过引导").first();
-  if (await skip.count()) {
-    await skip.click({ force: true }).catch(() => {});
-    await page.waitForTimeout(300);
+/**
+ * 关掉新手引导（v2.22.9 加固，BUG-157）。
+ *
+ * 原来的写法是"等一会儿 → 杀一次"：引导如果在等待之后才出现（CI runner 慢，实测量到的
+ * 就是这个），那一次就杀空了，随后引导自己弹出来，`.driver-overlay` 盖在页面上，
+ * 之后所有点击都在等"元素可点"，30 秒后报一句看不出所以然的 Timeout。
+ * 现在改成"杀掉之后再确认它没再出现"，最多等 8 秒；没有引导时约 0.6 秒返回。
+ */
+async function killTour({ timeout = 8000 } = {}) {
+  const deadline = Date.now() + timeout;
+  let goneSince = 0;
+  while (Date.now() < deadline) {
+    const shown = await page.locator(".driver-overlay, .driver-popover").count();
+    if (!shown) {
+      if (!goneSince) goneSince = Date.now();
+      if (Date.now() - goneSince >= 600) return true; // 连续 0.6 秒没出现，认为它不会来了
+    } else {
+      goneSince = 0;
+      const skip = page.getByText("跳过引导").first();
+      if (await skip.count()) await skip.click({ force: true }).catch(() => {});
+      // driver.js 会在 body 上留 driver-active，它给全站加了 pointer-events: none，
+      // 只删遮罩 DOM 不清这个类的话，后面所有点击都会被吞掉。
+      await page.evaluate(() => {
+        document.querySelectorAll(".driver-overlay, .driver-popover").forEach((el) => el.remove());
+        document.body.classList.remove("driver-active", "driver-fade");
+      });
+    }
+    await page.waitForTimeout(200);
   }
-  await page.evaluate(() => {
-    document.querySelectorAll(".driver-overlay, .driver-popover").forEach((el) => el.remove());
-    document.body.classList.remove("driver-active", "driver-fade");
-  });
+  return false;
 }
 
 /**
@@ -69,6 +94,40 @@ async function ctxNote() {
     .evaluate(() => document.body.innerText.replace(/\s+/g, " ").slice(0, 60))
     .catch(() => "(取不到页面文本)");
   return `url=${url} 页面="${text}"`;
+}
+
+/**
+ * 带步骤名的点击（v2.22.9，BUG-157）。
+ *
+ * 为什么需要它：CI run #37 只报了一句 `locator.click: Timeout 30000ms exceeded.`，
+ * 这条用例里有**两处** click（点看板卡片、点润色按钮），读报告的人根本分不清是哪一处、
+ * 也看不出当时点在哪个元素上。Playwright 的默认超时消息对"两处点击"是同一句话。
+ * 包一层之后消息里带步骤名与选择器，30 秒的等待也不会白等。
+ */
+async function clickStep(step, locator, opts = {}) {
+  const timeout = opts.timeout ?? 20000;
+  try {
+    await locator.click({ timeout, ...opts });
+  } catch (e) {
+    const shown = String(e.message || e).split("\n")[0];
+    throw new Error(`${step}点击失败（${timeout}ms）：${shown} ｜ ${await ctxNote()}`);
+  }
+}
+
+/**
+ * 等看板真的画出来（v2.22.9，BUG-157）。
+ *
+ * `/projects/1/board` 是异步拉数据后渲染的：`waitUntil: "load"` 只等文档，
+ * 数据还没回来时卡片在 DOM 里没影，`.el-loading-mask` 也可能盖在上面——
+ * 那时点卡片会被 Playwright 判成"元素不可点"并重试满 30 秒。
+ * CI 的 runner 比开发机慢，2.5 秒的固定等待正好卡在这条边界上。
+ */
+async function waitBoardReady() {
+  await page.waitForSelector(".issue-card-wrapper", { timeout: 20000 });
+  await page
+    .waitForFunction(() => !document.querySelector(".el-loading-mask"), null, { timeout: 20000 })
+    .catch(() => {}); // 没有遮罩也算满足；这里只排除"遮罩常驻挡住点击"
+  await page.waitForTimeout(300);
 }
 
 async function login() {
@@ -121,10 +180,10 @@ try {
   // ---- 用例 3：润色失败不改写描述 ----
   try {
     await page.goto(`${BASE}/projects/1/board`, { waitUntil: "load" });
-    await page.waitForTimeout(2500);
     await killTour();
+    await waitBoardReady();
     const card = page.locator(".issue-card-wrapper").first();
-    await card.click();
+    await clickStep("看板卡片", card);
     await page.waitForSelector(".el-dialog", { timeout: 8000 });
     await page.waitForTimeout(800);
 
@@ -140,7 +199,7 @@ try {
     // 点「AI 润色描述」——未配置 Key 时应只弹错误提示
     const polishBtn = page.locator(".el-dialog button", { hasText: "润色" }).first();
     if (!(await polishBtn.count())) throw new Error("找不到「润色」按钮");
-    await polishBtn.click();
+    await clickStep("润色按钮", polishBtn);
     await page.waitForTimeout(2500);
 
     const after = await desc.inputValue();
