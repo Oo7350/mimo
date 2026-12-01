@@ -340,6 +340,7 @@ mysql -u mimo -p mimo < tools/cleanup-load.sql
 `tools/bench-activity-index.sql`（四张影子表各插 2 万行比插入耗时）+
 `tools/bench-activity-read.sql`（同一批读查询在两种索引下逐条 `EXPLAIN ANALYZE`）+
 `tools/bench-activity-scale.sql`（顶到 20 万 / 100 万行，两档一起看——**小表上的"零损失"经常是假象**）
++ `tools/bench-activity-covering.sql`（假设验证：把两条索引换成覆盖索引前后各量一遍）
 + `tools/bench-activity-write-ab.sql`（换索引前后交替三轮插 2000 行，单次测量量到的是冷热不是代价）。
 **删/换索引前必须都跑**——只看写侧会漏掉读侧退化，只看 20 万行会把回表代价漏掉。
 
