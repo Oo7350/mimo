@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-> **当前状态（v2.22.9 · BUG-150~156 已收口）** — 后端 **244 项 / 35 套**测试全绿；e2e **15 套 148 检查点 + 3 探针**全绿（另有 `two-instance` 单独 job）；空库启动自动建 **38 张表**；Bug 账 **156 条全修**（Critical 6 / High 53 / Medium 62 / Low 35）、KNOWN **0**；写路径量到了：`activity_logs` 索引 **6 → 5**（删 `idx_project`，影子表 2 万行插入 1267.6 → 1126.3 ms，-11%；读侧 6 条查询零损失），**一次写落的日志 2 → 1**，`target_id` 指向对象本身、同请求共用一个 `request_id`；前端尺子 `probe-ui --gate` 四项全 0、`check-unstyled` 含 `--selftest` 报 0 缺失 + 8 已核实 + 12 前缀全中；CI 真实 runner **run #34 全绿**（v2.22.8，墙钟 12m17s）。
+> **当前状态（v2.22.9 · BUG-150~156 已收口）** — 后端 **244 项 / 35 套**测试全绿；e2e **15 套 148 检查点 + 3 探针**全绿（另有 `two-instance` 单独 job）；空库启动自动建 **38 张表**；Bug 账 **156 条全修**（Critical 6 / High 53 / Medium 62 / Low 35）、KNOWN **0**；写路径量到了：`activity_logs` 索引 **6 → 5**（删 `idx_project`，影子表 2 万行插入 1267.6 → 1126.3 ms，-11%；读侧 6 条查询零损失），**一次写落的日志 2 → 1**，`target_id` 指向对象本身、同请求共用一个 `request_id`；前端尺子 `probe-ui --gate` 四项全 0、`check-unstyled` 含 `--selftest` 报 0 缺失 + 8 已核实 + 12 前缀全中；CI 真实 runner **run #36 全绿**（v2.22.9，墙钟 12m16s：`e2e` 608 秒 / `two-instance` 123 秒）。
 >
 > **这一轮（v2.22.9）在干什么**：量写路径。上一轮留的下一步是「看 `activity_logs` 的索引要不要收敛」，结果新写的 `e2e/perf-write.mjs` 一量就露馅：一次写落**两行**日志——`@AuditLog` 切面一条、服务层 `insert` 又一条，而且切面那条的 `target_id` 填的是**父对象 id**（`ISSUE` 却填 `projectId`），`request_id` 还是每行各自随机。修法：新增 `service/ActivityLogService` 当**唯一写入口**（业务字段调用方给、审计字段统补、同请求共用一个 requestId），5 个重复注解去掉，其余注解的 `targetId` 改 `#result.data.id`。索引那层先量后删：影子表 A/B/C/D + 六条真实读查询的 `EXPLAIN ANALYZE`，`idx_project` 纯交税 → `V26` 删；`idx_request_id` 省得更多但保「串联同请求」→ 留。顺手记下三个「尺子自己撒谎」：迁移收尾说「全部迁移完成」而 V2 每次启动 `failed=2`、写探针时间窗用 UTC 把 8 小时算成「本轮」、写探针的删除是逻辑删除把下一轮读探针带偏 55ms。
 >
@@ -359,6 +359,8 @@ All v2.15 AI roadmap items are implemented; see `项目功能完善计划.md` §
 
 **没做的**：`MigrationRunner.summary()` 仍看不见语句级失败（先得修 `V2` 的 MariaDB 方言）；
 没做重压（并发写 / 百万行日志）。
+
+**CI**：run #36（`b9416cf`）两个 job 全绿，墙钟 **12m16s**（`e2e` 608 秒 / 30 step、`two-instance` 123 秒 / 17 step）。
 
 ### v2.22.4 — 量级验证：把「性能」从推理变成数字（BUG-126~135）(2026-11-27)
 
