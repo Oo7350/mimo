@@ -1,6 +1,9 @@
 name: e2e
 
 # 端到端回归：15 套套件 + 3 个探针，入口就是 e2e/run-all.mjs（本地同一条命令）。
+# v2.22.7 起，主 job 末尾多了两道**界面红线**：`probe-ui.mjs --gate`（四项必须全 0）和
+# `check-unstyled.mjs`（「模板用了但没样式」必须为 0）。它们放在灌量级数据之前，
+# 因为 5000 条活动日志会把页面撑成另一种形状，那时量的就不是用户平时的界面了。
 #
 # 实跑记录（v2.22.3 起，真实 GitHub runner）：
 # - run #8（手动 dispatch，5747663）8m36s 全绿；run #9（push，e9a1219）8m57s 全绿；
@@ -194,6 +197,9 @@ jobs:
 
       - name: 安装 Playwright
         run: |
+          # 中文字体：runner 默认只有 DejaVu/Liberation，中文会渲染成方框，
+          # 于是"文字有多宽"和开发机/用户机完全不同——控件探针量的是宽度，必须先把字体对齐。
+          sudo apt-get install -y fonts-noto-cjk
           mkdir -p "$RUNNER_TEMP/pw"
           cd "$RUNNER_TEMP/pw"
           npm init -y > /dev/null
@@ -205,6 +211,32 @@ jobs:
         run: |
           set -o pipefail
           node e2e/run-all.mjs --probes --base http://localhost:5173 --api http://localhost:8080/api 2>&1 | tee e2e-run.log
+
+      # ---------------------------------------------------------------- 界面尺子（v2.22.7 起算红线）
+      # 为什么放这里：得在"灌量级数据"之前跑——5000 条活动日志会把页面撑成另一种样子，
+      # 那时量出来的间距/高度已经不是用户平时看到的界面了。
+      #
+      # 为什么到 v2.22.7 才接进来：这两个探针先在开发机跑了几轮，把判据的假阳性清干净
+      # （194→23→6→0 那次）、又量过一轮浮层，才敢当红线——判据没校准就接 CI，
+      # 结果只会是"红灯天天亮，没人看"。
+      - name: 控件探针（四项全 0 才通过）
+        run: |
+          set -o pipefail
+          node e2e/probe-ui.mjs http://localhost:5173 --gate 2>&1 | tee probe-ui.log
+
+      - name: 静态体检（「用了但没样式」即红）
+        run: node tools/check-unstyled.mjs
+
+      - name: 界面尺子失败原因写进注解
+        if: failure()
+        run: |
+          f=probe-ui.log
+          if [ ! -f "$f" ]; then
+            echo "::error::probe-ui.log 不存在，控件探针在启动阶段就挂了"; exit 0
+          fi
+          grep -E "明细|｜|\[GATE\]|没量成" "$f" | tail -6 | while IFS= read -r line; do
+            echo "::error::${line:0:900}"
+          done
 
       # 红了要能看见原因（BUG-136）。Actions 的**日志下载要鉴权**，这个仓库没配 token，
       # 于是"e2e 步骤 exit 1"以前是条死胡同：注解只有一句 exit code，产物里也没存 e2e 输出。
@@ -253,6 +285,7 @@ jobs:
             backend.log
             frontend.log
             e2e-run.log
+            probe-ui.log
             e2e/xss-report.md
           if-no-files-found: ignore
 

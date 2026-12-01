@@ -233,6 +233,33 @@ a:hover { color: var(--color-primary-dark); }
 /* 12px 起：11.5px 的中文在本站可读性体检里被统一归为"小字"（<12px 计 1 处） */
 .el-tag { border-radius: 7px !important; font-weight: 600; font-size: 12px; }
 
+/* ═══ 日期面板 / 选择器里的图标按钮（v2.22.7）═══
+   Element Plus 默认给翻页箭头 16×16 的命中区，比全站 xs 档（24px）还小一半。
+   这不是"Element 的像素我们不管"——它就在用户每天点的日期面板里，
+   控件探针（probe-ui 的「日期选择面板」）量出来 4 个箭头全是 16px，是全站最矮的点击目标。
+   只放大**命中区**，图标本身尺寸不变，所以观感不动、手感变好。 */
+.el-picker-panel__icon-btn,
+.el-date-picker__prev-btn,
+.el-date-picker__next-btn,
+.el-date-range-picker__header button {
+  min-width: var(--control-h-xs);
+  min-height: var(--control-h-xs);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-xs);
+}
+/* 「2026 年」「12 月」这两个可点的标题（Element 给它们 role="button"）：
+   高度跟着行高走是文字的正常行为，这里只保证和箭头同一行时不被挤成两层 */
+.el-date-picker__header-label {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--control-h-xs);
+  padding: 0 4px;
+  border-radius: var(--radius-xs);
+}
+.el-date-picker__header-label:hover { background: var(--bg-hover); }
+
 /* info 浅 tag（"待开始 / 草稿"这类）：Element 默认 #909399 字压 #f4f4f5 底只有 2.8:1，
    抬到 #64748b（深石板灰）后约 4.3:1，浅色 tag 的可读性不再靠猜 */
 .el-tag--info.is-light .el-tag__content,

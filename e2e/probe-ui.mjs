@@ -42,8 +42,13 @@ import path from "node:path";
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
 
-const BASE = process.argv[2] || "http://127.0.0.1:5173";
-const SHOT_DIR = process.argv[3] || "";
+// 参数：位置参数才是 base / 截图目录，`--` 开头的是开关。
+// （这个过滤是补出来的：`node e2e/probe-ui.mjs http://127.0.0.1:5173 --gate` 曾把 `--gate`
+//   当成截图目录，在仓库里建了一个名叫 `--gate` 的文件夹，装了一堆 png。）
+const flags = process.argv.slice(2).filter((a) => a.startsWith("--"));
+const positional = process.argv.slice(2).filter((a) => !a.startsWith("--"));
+const BASE = positional[0] || "http://127.0.0.1:5173";
+const SHOT_DIR = positional[1] || "";
 
 const PAGES = [
   ["工作台", "/"],
@@ -116,7 +121,22 @@ function measureIn(scopeSelectors) {
     return false;
   };
 
-  const SEGMENTED = ["admin-scope", "el-button-group", "el-radio-group", "segmented", "btn-group", "profile-tabs", "role-tabs", "report-page__tabs", "ai-chat-panel__mode-switch"];
+  // 连体控件：0~2px 间距是设计（分段控件、按钮组、日期网格的格子、日期面板的双箭头导航）。
+  // 日期面板那两条是 v2.22.7 加进探针之后才暴露的：Element 的「上一年/上一月」是一对挨着的
+  // 图标按钮，日期格子本身也紧贴——它们是 grid/paired-nav，不是"两个能点错的按钮"。
+  const SEGMENTED = [
+    "admin-scope",
+    "el-button-group",
+    "el-radio-group",
+    "segmented",
+    "btn-group",
+    "profile-tabs",
+    "role-tabs",
+    "report-page__tabs",
+    "ai-chat-panel__mode-switch",
+    "el-picker-panel",
+    "el-date-picker",
+  ];
   const inSegmented = (el) => {
     let p = el.parentElement;
     for (let i = 0; i < 3 && p; i++, p = p.parentElement) {
@@ -169,6 +189,14 @@ function measureIn(scopeSelectors) {
   }
 
   // C. 点击目标太矮
+  //   三档豁免，都不是"放水"，理由直接写在判断里：
+  //   ① `is-link` / `is-text` 型（表格行内的文字按钮）走 24px 的 xs 档；
+  //   ② **文字型的 role="button"**（`<span role="button">2026 年</span>`，Element 日期面板的
+  //      年/月标题就是这种）：它的高度天然等于行高（20px），既不是按钮也不是图标——把它判成
+  //      "过矮"只会逼着给文字加 padding 把行高撑破。按文字档计，不算缺陷；
+  //   ③ **纯图标按钮**（里面只有 svg/icon、一个字都没有，如日期面板的翻页箭头）：
+  //      24px 即合格（WCAG 2.2 的目标下限）。给到 28px 会把日期面板的头部挤成两层——
+  //      这一档和文字链同级，都是"有下限但不必到 28"。
   const short = [];
   const textBtn = [];
   for (const el of root.querySelectorAll(CLICKABLE)) {
@@ -178,6 +206,18 @@ function measureIn(scopeSelectors) {
     const isTextBtn = el.classList.contains("is-link") || el.classList.contains("is-text");
     if (isTextBtn && h >= 24) {
       textBtn.push({ el: describe(el), h: Math.round(h) });
+      continue;
+    }
+    const tag = el.tagName.toLowerCase();
+    const isTextRole = el.getAttribute("role") === "button" && tag !== "button" && tag !== "a";
+    if (isTextRole && h >= 20) {
+      textBtn.push({ el: describe(el), h: Math.round(h) });
+      continue;
+    }
+    const noText = !(el.textContent || "").trim();
+    const iconOnly = noText && !!el.querySelector("svg, i, .el-icon");
+    if (iconOnly && h >= 24) {
+      textBtn.push({ el: describe(el) + "(图标钮)", h: Math.round(h) });
       continue;
     }
     short.push({ el: describe(el), h: Math.round(h) });
@@ -321,6 +361,33 @@ const SURFACES = [
       await page.waitForTimeout(800);
     },
   },
+  // 下拉选项与日期面板是 teleport 到 body 的**第二层**浮层（不属于任何 dialog / drawer），
+  // v2.22.6 那套 scope 机制刚好能覆盖：各给一条独立 surface，只量它自己。
+  {
+    label: "下拉选项",
+    scope: [".el-select-dropdown"],
+    open: async (page) => {
+      await page.goto(`${BASE}/projects/1/board`, { waitUntil: "domcontentloaded" });
+      await page.waitForTimeout(1800);
+      await page.locator(".board__filter-select").first().click();
+      await page.locator(".el-select-dropdown:visible").first().waitFor({ timeout: 8000 });
+      await page.waitForTimeout(500);
+    },
+  },
+  {
+    label: "日期选择面板",
+    scope: [".el-picker-panel"],
+    open: async (page) => {
+      await page.goto(`${BASE}/calendar`, { waitUntil: "domcontentloaded" });
+      await page.waitForTimeout(1800);
+      await page.locator("button:has-text('新建')").first().click();
+      await page.waitForSelector(".el-dialog", { timeout: 10000 });
+      await page.waitForTimeout(600);
+      await page.locator(".el-dialog .el-date-editor input").first().click();
+      await page.locator(".el-picker-panel:visible").first().waitFor({ timeout: 8000 });
+      await page.waitForTimeout(500);
+    },
+  },
 ];
 
 const browser = await chromium.launch({ headless: true });
@@ -408,3 +475,27 @@ dump("short", (x) => `${x.el} 高 ${x.h}px`);
 dump("badges", (x) => `${x.el} 高 ${x.h}px（行高 ${x.lh}）${x.clipped ? " 被截" : ""}${x.wrapped ? " 折行" : ""}${x.overlap ? " 图标压字" : ""}${x.cramped ? " 太扁" : ""}`);
 
 await browser.close();
+
+// ─────────────────────────────────────────────────────────────
+// --gate：把数字当红线（CI 用）。默认不加 = 只出数字、永远 exit 0。
+//
+// 为什么默认不开：这台机器的问题是"读不到结果就以为绿了"，反过来"每次都拦"也会让红线变成噪音。
+// 所以只有明确写了 --gate 才按四项判红，判据和上面打印的合格线一致（全 0）。
+// 有一个例外：**浮层没能打开**（选择器变了、页面改版）也算红——那是探针瞎了，
+// 瞎了的探针比红了的探针更危险。
+// ─────────────────────────────────────────────────────────────
+const GATE = flags.includes("--gate");
+if (GATE) {
+  const fails = [];
+  for (const key of ["squeezed", "tight", "short", "badges"]) {
+    const total = sumOf(report, key);
+    if (total > 0) fails.push(`${key}=${total}`);
+  }
+  if (errs.length) fails.push(`浮层没量成=${errs.length}（${errs.map((e) => e.label).join("/")}）`);
+  if (fails.length) {
+    console.log(`\n[GATE] 失败：${fails.join("，")}`);
+    console.log("::error::控件探针未通过：" + fails.join("，"));
+    process.exit(1);
+  }
+  console.log("\n[GATE] 通过：四项全 0，浮层全部量到");
+}

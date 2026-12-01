@@ -162,3 +162,16 @@ if (!missing.length) {
     );
   }
 }
+
+// CI 当红线用：有缺失就 exit 1。
+// 不打印 `::error::` 太多行——超过 10 条时只说总数，逐条在日志里看。
+if (missing.length) {
+  if (process.env.GITHUB_ACTIONS) {
+    console.log(
+      `::error::有 ${missing.length} 个交互类「用了但没样式」：` +
+        missing.slice(0, 6).map((m) => "." + m.cls).join("、") +
+        (missing.length > 6 ? ` 等 ${missing.length} 个` : "")
+    );
+  }
+  process.exit(1);
+}
