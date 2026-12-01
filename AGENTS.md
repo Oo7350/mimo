@@ -5,7 +5,7 @@
 > - 后端单测 **237 项 / 33 套**全绿；e2e **15 套 148 检查点 + 3 探针**全绿，另有 `two-instance` 单独 job；空库启动自动建 **38 张表**。
 > - Bug 账 **146 条全修**（Critical 6 / High 53 / Medium 58 / Low 29），**KNOWN 0**。
 > - 前端尺子 **进了 CI 当红线**：`probe-ui --gate` 覆盖 **12 页 + 11 浮层**，四项（溢出 / 间距 / 过矮 / 徽标）全 0；`check-unstyled` 报 **0 缺失 + 5 已核实**。runner 先装 `fonts-noto-cjk` 对齐字体。
-> - CI 在真实 runner 上：run #26 / #27 / #28 / #30 全绿（#30：墙钟 10m55s，`e2e` 9m16s、`two-instance` 1m34s）。#29 是被新推送按 concurrency 取消的，不是失败。
+> - CI 在真实 runner 上：run #26 / #27 / #28 / #30 / #31 / **#32** 全绿（#32 是带新红线的第一次实跑：墙钟 11m35s，比 #30 多 40 秒，多出来的是字体安装 + 控件探针 + 静态体检）。#29 是被新推送按 concurrency 取消的，不是失败。
 >
 > **这一轮做了什么（v2.22.7，经过见 `bug-log.md` 同名小节）**
 >
@@ -486,6 +486,8 @@ All v2.15 AI roadmap items are implemented. Future work may replace the lexical 
 
 **结果**：浮层段 过矮 **10 → 0**、间距 **4 → 0**、溢出 0、徽标 0；静态页段维持四项全 0；
 覆盖 12 页 + 11 浮层；两个尺子成为 CI 红线。e2e **15 套 148 条 + 3 探针全绿**，`vue-tsc` 通过。
+
+**真实 runner（run #32）**：第一次带新红线实跑就绿，墙钟 11m35s——判据在 Linux 上也站得住（字体那步是必要的）。
 
 **没做的**：`check-unstyled` 仍只扫 `frontend/src`（`components/` 的动态组合类没覆盖）；
 探针在 runner 上的稳定性只验证了一轮，若出现随机红要加容差并写清原因，不许默默降级；
