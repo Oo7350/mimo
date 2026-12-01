@@ -122,19 +122,8 @@ WHERE project_id IS NOT NULL
 
 SET FOREIGN_KEY_CHECKS = 1;
 
--- ---------- 结果 ----------
-SELECT (SELECT COUNT(*) FROM users)    AS users,
-       (SELECT COUNT(*) FROM teams)    AS teams,
-       (SELECT COUNT(*) FROM projects) AS projects,
-       (SELECT COUNT(*) FROM issues WHERE deleted = 0) AS issues_live,
-       (SELECT COUNT(*) FROM issues WHERE title LIKE 'E2E任务%') AS leftover_e2e,
-       -- v2.22.1：项目这一层也要有数。e2e 删项目走的是逻辑删除（deleted=1），
-       -- 行还留在表里；只数 issue 会得到"0 残留"的假干净。
-       (SELECT COUNT(*) FROM projects WHERE name LIKE 'e2e%') AS leftover_e2e_projects,
-       (SELECT COUNT(*) FROM notifications WHERE related_type = 'ISSUE'
-          AND related_id NOT IN (SELECT id FROM issues)) AS orphan_notifications,
-       (SELECT COUNT(*) FROM burndown_snapshots
-          WHERE sprint_id NOT IN (SELECT id FROM sprints)) AS orphan_burndown;
+-- 结果表在文件末尾（§8/§9 之后）——放中间的话，它们删掉的行不会体现在数字里，
+-- 打印出来就是"清了 52 个却说还剩 52 个"的假报告。
 -- ═══════════════════════════════════════════════════════════════════
 -- §8 通用孤儿清理（v2.19.7）
 -- 起因：跑完 e2e 后用 tools/integrity-check.sql 体检，发现 6 行 project_members
@@ -147,3 +136,37 @@ WHERE NOT EXISTS (SELECT 1 FROM projects p WHERE p.id = pm.project_id AND p.dele
 DELETE tm FROM team_members tm
 WHERE NOT EXISTS (SELECT 1 FROM users u WHERE u.id = tm.user_id AND u.deleted = 0)
    OR NOT EXISTS (SELECT 1 FROM teams t WHERE t.id = tm.team_id AND t.deleted = 0);
+
+-- ═══════════════════════════════════════════════════════════════════
+-- §9 迭代残骸清理（v2.22.9 / BUG-162）
+-- 起因：`core-flows` 的第 6 步每跑一次就新建一个 `E2E迭代<随机>`，
+-- 而这个脚本从头到尾没碰过 sprints —— 本机连跑几十次之后，演示项目里堆了 56 个迭代，
+-- 其中 54 个是 e2e 造的。后果不是"难看"：
+--   ① 迭代页首屏把它们全画出来，读探针的"迭代列表"数字里混进了测试数据；
+--   ② 概览/燃尽这类用例取 `sprints[0]`，取到哪个取决于 id 顺序，随时可能换成空的测试迭代；
+--   ③ 它们各有 burndown_snapshots，跟着一起长。
+-- 判据用真实迭代名以外的 e2e 前缀（`E2E迭代%`），配合上面的孤儿清理把快照带走。
+-- ═══════════════════════════════════════════════════════════════════
+DELETE FROM burndown_snapshots
+WHERE sprint_id IN (SELECT id FROM (
+  SELECT id FROM sprints WHERE name LIKE 'E2E迭代%' OR name LIKE 'E2E-%'
+) t);
+
+DELETE FROM sprints WHERE name LIKE 'E2E迭代%' OR name LIKE 'E2E-%';
+
+-- ---------- 结果（放在最后，§8/§9 删完再数） ----------
+SELECT (SELECT COUNT(*) FROM users)    AS users,
+       (SELECT COUNT(*) FROM teams)    AS teams,
+       (SELECT COUNT(*) FROM projects) AS projects,
+       (SELECT COUNT(*) FROM issues WHERE deleted = 0) AS issues_live,
+       (SELECT COUNT(*) FROM issues WHERE title LIKE 'E2E任务%') AS leftover_e2e,
+       -- v2.22.1：项目这一层也要有数。e2e 删项目走的是逻辑删除（deleted=1），
+       -- 行还留在表里；只数 issue 会得到"0 残留"的假干净。
+       (SELECT COUNT(*) FROM projects WHERE name LIKE 'e2e%') AS leftover_e2e_projects,
+       -- v2.22.9：迭代这一层同样要有数（原来只数 issue / project，sprint 一直裸奔）
+       (SELECT COUNT(*) FROM sprints WHERE name LIKE 'E2E迭代%' OR name LIKE 'E2E-%') AS leftover_e2e_sprints,
+       (SELECT COUNT(*) FROM notifications WHERE related_type = 'ISSUE'
+          AND related_id NOT IN (SELECT id FROM issues)) AS orphan_notifications,
+       (SELECT COUNT(*) FROM burndown_snapshots
+          WHERE sprint_id NOT IN (SELECT id FROM sprints)) AS orphan_burndown;
+

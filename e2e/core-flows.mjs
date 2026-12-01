@@ -293,16 +293,36 @@ try {
   await newBtn.click({ force: true });
   const dialog = page.locator(".el-dialog:visible").last();
   await dialog.waitFor({ state: "visible", timeout: 15000 });
-  await dialog.locator('input[placeholder*="名称"], input[type="text"]').first().fill(`E2E迭代${stamp}`);
+  const nameInput = dialog.locator('input[placeholder*="名称"], input[type="text"]').first();
+  await nameInput.fill(`E2E迭代${stamp}`);
   // 起止日期
   const dates = dialog.locator('input[placeholder*="日期"], input[placeholder*="开始"], input[placeholder*="结束"]');
   const dateCount = await dates.count();
-  if (dateCount >= 2) {
+  /**
+   * 填进去之后**回读一遍**再决定要不要提交。
+   * 为什么：冷启动的 Vite 第一次编译这条路由时，弹窗里的日期控件还没挂上，
+   * `fill()` 落在旧节点上就静默丢了 —— 于是点「确定」什么都不发，
+   * 而页面既没报错也没有校验提示，最后只看到一句 `POST /sprints=null 校验提示=无`。
+   * （搬仓库后第一次跑全量 e2e 就是这么红的：冷启动必红、预热后两次 6/6。）
+   */
+  const fillDates = async () => {
+    if (dateCount < 2) return { d0: "", d1: "" };
     await dates.nth(0).fill("2026-11-20");
     await page.keyboard.press("Enter");
     await dates.nth(1).fill("2026-12-04");
     await page.keyboard.press("Enter");
+    return {
+      d0: await dates.nth(0).inputValue().catch(() => ""),
+      d1: await dates.nth(1).inputValue().catch(() => ""),
+    };
+  };
+  let filled = await fillDates();
+  if (dateCount >= 2 && (!filled.d0 || !filled.d1)) {
+    // 只重试一次：真丢两次说明是产品问题，不该被重试掩盖
+    await page.waitForTimeout(800);
+    filled = await fillDates();
   }
+  const nameVal = await nameInput.inputValue().catch(() => "");
   // 等真正的那个请求，而不是等 2200ms 再看记录
   await Promise.all([
     page
@@ -315,7 +335,7 @@ try {
   const fails = newFails(from);
   let detail = `POST /sprints=${st} 4xx=${fails.length}`;
   if (!(st === 200 || st === 201)) {
-    // 失败时把"卡在哪儿"说清楚：弹窗还开着多半是表单校验没过
+    // 失败时把"卡在哪儿"说清楚：弹窗还开着多半是表单没填进去或校验没过
     const stillOpen = (await page.locator(".el-dialog:visible").count()) > 0;
     const tips = await page.evaluate(() =>
       Array.from(document.querySelectorAll(".el-form-item__error"))
@@ -323,7 +343,9 @@ try {
         .filter(Boolean)
         .slice(0, 3),
     );
-    detail += ` 弹窗还开着=${stillOpen} 校验提示=${tips.join("；") || "无"}`;
+    detail +=
+      ` 弹窗还开着=${stillOpen} 校验提示=${tips.join("；") || "无"}` +
+      ` 名称="${nameVal}" 日期="${filled.d0}~${filled.d1}"`;
   }
   rec("6.新建 Sprint", (st === 200 || st === 201) && fails.length === 0, detail);
 } catch (e) {
