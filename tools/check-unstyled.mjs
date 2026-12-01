@@ -11,16 +11,71 @@
  *   ② SCSS 嵌套 `&__b` / `&--b` 不算"没写样式"——它拼出来就是 `.a__b`；
  *   ③ Element Plus 的 `el-*` 类不归我们管。
  *
- * 跑法：node tools/check-unstyled.mjs [根目录] [--all]
- *   --all  连"不像控件"的类也报（默认只看 btn/tab/chip/filter/panel 这类）
+ * v2.22.8 扩的两处（用户要求"扩到 components/"后，先量清楚到底缺什么）：
+ *   `frontend/src` 一直是**递归**扫的，`components/` 早就在里面；真正漏掉的是**动态拼出来的类名**：
+ *   - ④ 模板字符串前缀 `` `a--${x}` ``：以前因为拼出来是 `a--` 这种半截名字被直接丢弃，
+ *        于是 `team-flow__stat--${tone}` 这类"变体样式根本没写"永远查不出来；
+ *        现在按前缀反查样式，查不到就报；
+ *   - ⑤ `<script>` 段里的类名字符串（`:class` 之外的地方，如常量数组里写的类名）。
+ *
+ * 跑法：node tools/check-unstyled.mjs [根目录] [--all] [--selftest]
+ *   --all       连"不像控件"的类也报（默认只看 btn/tab/chip/filter/panel 这类）
+ *   --selftest  用临时夹具验证"这把尺子还量得准"（见文件末尾）
  */
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
+import { spawnSync } from "node:child_process";
 
 const args = process.argv.slice(2);
 const SHOW_ALL = args.includes("--all");
+const SELFTEST = args.includes("--selftest");
 const ROOT = path.resolve(args.find((a) => !a.startsWith("--")) || ".");
 const SRC = path.join(ROOT, "frontend", "src");
+
+// `--selftest` 走另一条路：造夹具 → 跑两次 → 断言，然后退出。别把两种模式混在一起。
+if (SELFTEST) {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "unstyled-selftest-"));
+  const src = path.join(tmp, "frontend", "src", "components");
+  fs.mkdirSync(src, { recursive: true });
+  fs.writeFileSync(
+    path.join(src, "Fixture.vue"),
+    `<template>
+  <div class="fx-panel">
+    <button class="fx-btn" :class="\`fx-btn--\${kind}\`">按我</button>
+    <span class="fx-badge">徽标</span>
+    <i class="fx-ok" />
+  </div>
+</template>
+<script setup>
+const kind = "primary";
+</script>
+<style scoped lang="scss">
+.fx-panel { display: block; }
+.fx-btn { &--primary { color: red; } &--danger { color: blue; } }
+.fx-ok { &__dot { color: green; } }
+</style>
+`
+  );
+  const run = () => spawnSync(process.execPath, [import.meta.filename, tmp], { encoding: "utf8" });
+  const r = run();
+  const out = (r.stdout || "") + (r.stderr || "");
+  const cases = [
+    ["报出没样式的按钮", /\.fx-badge\b/.test(out)],
+    ["不误报有嵌套变体的按钮", !/^\s+\.fx-btn\b/m.test(out)],
+    ["不误报已写样式的基础类", !/^\s+\.fx-panel\b/m.test(out)],
+    ["动态前缀能匹配到变体", !/fx-btn--/.test(out.split("动态拼出来")[1] || "")],
+    ["有发现时 exit 1", r.status === 1],
+  ];
+  fs.rmSync(tmp, { recursive: true, force: true });
+  let bad = 0;
+  for (const [name, ok] of cases) {
+    console.log(`  ${ok ? "✅" : "❌"} ${name}`);
+    if (!ok) bad++;
+  }
+  console.log(bad ? `\n[自测] ${bad} 项不通过——尺子坏了，先修尺子` : "\n[自测] 通过：报得准、不误报、有发现就 exit 1");
+  process.exit(bad ? 1 : 0);
+}
 
 const INTERACTIVE = /(btn|button|tab|chip|pill|filter|toggle|switch|badge|nav|menu|action|card|panel|toolbar|ctrl|seg|select|option|preset)/i;
 const VALID = /^[a-zA-Z][\w-]*$/;
@@ -69,37 +124,101 @@ for (const { file, text } of templates) {
   }
 }
 
-// ② 样式里作为选择器出现过的类名（含 `&__x` / `&--x` 的拼装结果）
-const styled = new Set();
-const nestedByFile = []; // { file, bases:Set<string>, suffixes:Set<string> }
-
-for (const { file, text } of styles) {
-  const bases = new Set();
-  const suffixes = new Set();
-  for (const m of text.matchAll(/\.([a-zA-Z][\w-]*)/g)) {
-    styled.add(m[1]);
-    bases.add(m[1]);
+// ④ 动态前缀：模板字符串里 `a--${x}` / `a__b--${x}` 这种拼出来的变体类名。
+// 以前它们拼出来是 `a--` 这种半截名字，被当成"不是类名"丢掉了——于是
+// `team-flow__stat--${tone}` 这类"变体样式根本没写"永远查不出来（v2.22.8 补）。
+const dynamicPrefixes = new Map(); // prefix -> Set<relative file>
+for (const { file, text } of templates) {
+  for (const m of text.matchAll(/`([^`]*)\$\{[^`]*`/g)) {
+    const literalPart = m[1];
+    // 只看"前缀 + 连接符"那一段：`admin-badge--` 或 `skeleton`
+    const cut = Math.max(literalPart.lastIndexOf("--"), literalPart.lastIndexOf("__"));
+    if (cut <= 0) continue;
+    const prefix = literalPart.slice(0, cut + 2);
+    if (!VALID.test(prefix.slice(0, -2))) continue;
+    if (!dynamicPrefixes.has(prefix)) dynamicPrefixes.set(prefix, new Set());
+    dynamicPrefixes.get(prefix).add(path.relative(ROOT, file));
   }
-  for (const m of text.matchAll(/&(__|--)([\w-]+)/g)) suffixes.add(m[1] + m[2]);
-  nestedByFile.push({ file, bases, suffixes });
 }
 
-const styledByNesting = (cls) => {
-  const at = cls.indexOf("__");
-  const dash = cls.indexOf("--");
-  const cut = at >= 0 ? at : dash >= 0 ? dash : -1;
-  if (cut <= 0) return false;
-  const base = cls.slice(0, cut);
-  const suffix = cls.slice(cut);
-  return nestedByFile.some((n) => n.bases.has(base) && n.suffixes.has(suffix.replace(/^__/, "__").replace(/^--/, "--")));
-};
+// ⑤ `<script>` 段里的类名字符串（`:class` 之外，比如常量数组里写死的类名）
+for (const { file, text } of templates) {
+  const m = text.match(/<script[^>]*>([\s\S]*?)<\/script>/);
+  if (!m) continue;
+  for (const s of m[1].matchAll(/['"`]([a-zA-Z][\w-]*(?:__|--)[\w-]+)['"`]/g)) {
+    add(s[1], file);
+  }
+}
+
+// ② 样式里作为选择器出现过的类名。两套口径都要：
+//    · styled   —— 文本里出现过 `.xxx`（快、粗，兜底）
+//    · resolved —— 把 `&` 按花括号嵌套**真拼出来**的最终类名（v2.22.8 才做对）
+const styled = new Set();
+const resolved = new Set();
 
 /**
- * 一个类算"有样式"，只要它自己或它的**主干**有样式。
- * 为什么：`&__overview-num { &--bug { … } }` 这种两层嵌套在样式文本里只出现 `&__overview-num` 和 `&--bug`，
- * 拼出来的 `board__overview-num--bug` 谁也匹配不到——不这么削的话，报出来的全是这种假阳性
- * （第一版 194 个里有 150 个，第二版还剩 20 多个）。
- * 代价是"父子同名不同源"时会漏报，所以它只用来**发现**问题，不当红线。
+ * 把 SCSS 嵌套按 `&` 真拼出来，得到"用户最终看到的类名"。
+ *
+ * 为什么非做不可：`.flow-task { &__type { &--story { … } } }` 是**三层嵌套**，
+ * 文本里只有 `.flow-task`、`&__type`、`&--story` 三个碎片，任何"取前缀 + 配后缀"的近似都会漏，
+ * 于是 `flow-task__type--story` 被误报成"没写样式"——v2.22.8 第一次跑就吃到了这个假阳性
+ * （报 3 条，其中 2 条就是这么来的）。既然要当 CI 红线，就不能靠近似。
+ *
+ * 规则：`&` 换成父选择器；不带 `&` 的嵌套按 CSS Nesting 拼（空格分隔）；
+ * `@media` 之类不改变选择器上下文，直接透传。字符串/注释先清掉，否则里面的花括号会把深度算错。
+ */
+const resolveClasses = (text) => {
+  const out = new Set();
+  const clean = text
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/(^|[^:])\/\/[^\n]*/g, "$1")
+    .replace(/"[^"\n]*"/g, '""')
+    .replace(/'[^'\n]*'/g, "''");
+  const stack = [];
+  let buf = "";
+  for (const ch of clean) {
+    if (ch === "{") {
+      const prelude = buf.trim();
+      buf = "";
+      const parent = stack.length ? stack[stack.length - 1] : [""];
+      if (!prelude || prelude.startsWith("@")) {
+        stack.push(parent);
+        continue;
+      }
+      const parts = prelude.split(",").map((s) => s.trim()).filter(Boolean);
+      const next = [];
+      for (const p of parts) {
+        for (const par of parent) {
+          next.push(p.includes("&") ? p.replace(/&/g, par) : par ? `${par} ${p}` : p);
+        }
+      }
+      for (const sel of next) for (const m of sel.matchAll(/\.([a-zA-Z][\w-]*)/g)) out.add(m[1]);
+      stack.push(next);
+      continue;
+    }
+    if (ch === "}") {
+      stack.pop();
+      buf = "";
+      continue;
+    }
+    buf += ch;
+  }
+  return out;
+};
+
+for (const { text } of styles) {
+  for (const m of text.matchAll(/\.([a-zA-Z][\w-]*)/g)) styled.add(m[1]);
+  for (const c of resolveClasses(text)) resolved.add(c);
+}
+/**
+ * 一个类算"有样式"：它自己出现在规则里，或它的**变体主干**有样式。
+ *
+ * v2.22.8 的自测抓到一个致命问题：原来的兜底会把 `a__b` 也退成 `a`，
+ * 于是 `.board__preset-btn` 只要 `.board` 有样式就算"有样式"——
+ * **那正好是这个工具要抓的 BUG-139**（改名自测：把 `&__preset-btn` 改成 `&__preset-btnXX`
+ * 后工具仍然报"干净"，等于瞎）。现在只退 `--modifier`，不退 `__element`：
+ * 变体继承主干样式是常见写法，而"元素类没写规则"就是缺样式本身。
+ * （`&__x { &--y }` 这种三层嵌套现在由 resolveClasses 真拼，不再需要近似。）
  */
 const isStyled = (cls) => {
   const candidates = [cls];
@@ -109,11 +228,7 @@ const isStyled = (cls) => {
     cur = m[1];
     candidates.push(cur);
   }
-  while ((m = cur.match(/^(.+)__[\w-]+$/))) {
-    cur = m[1];
-    candidates.push(cur);
-  }
-  return candidates.some((c) => styled.has(c) || styledByNesting(c));
+  return candidates.some((c) => resolved.has(c) || styled.has(c));
 };
 
 /**
@@ -126,6 +241,10 @@ const KNOWN_OK = {
   "td-chat-emoji-btn": "el-button（text + circle）自带样式，类名只用于语义",
   "review-panel": "容器类，样式挂在 __header / __body / __why 上，根节点不需要规则",
   "governance-panel": "容器类，同上",
+  // v2.22.8 收紧判据后新报出来的三条，逐条核实过：
+  "report-page__tabs": "Element 的 el-tabs 自带样式，类名只是语义标记（同 role-tabs）",
+  "perm-toolbar__count": "纯文字计数标签（「共 N 个权限点」），字号颜色继承父级，不需要独立规则",
+  "user-badge__text": "徽标里包等级名的文字 span，尺寸/配色由外层 .user-badge 给，本身无规则是正常的",
 };
 
 const missing = [];
@@ -143,9 +262,23 @@ for (const [cls, where] of usedIn) {
   missing.push({ cls, files: [...where] });
 }
 
+/**
+ * ④ 动态前缀的反查：`team-flow__stat--${tone}` 这种，样式里必须至少有一个以它开头的
+ * 真实类名（`.team-flow__stat--ok`，或 `&--#{$tone}` 拼出来的 `team-flow__stat--`）。
+ * 一条都没有 = 这个变体根本没人写样式，页面上就是"该有颜色的地方没颜色"——
+ * 它既不溢出也不裁字，运行时探针看不见。
+ */
+const dynamicMiss = [];
+for (const [prefix, where] of dynamicPrefixes) {
+  const hit = [...resolved, ...styled].some((c) => c.startsWith(prefix));
+  if (hit) continue;
+  dynamicMiss.push({ prefix, files: [...where] });
+}
+
 missing.sort((a, b) => a.cls.localeCompare(b.cls));
+dynamicMiss.sort((a, b) => a.prefix.localeCompare(b.prefix));
 console.log(
-  `扫描 ${files.length} 个文件：模板用了 ${usedIn.size} 个类名，样式里出现过 ${styled.size} 个（含 SCSS 嵌套拼装）。\n`
+  `扫描 ${files.length} 个文件：模板用了 ${usedIn.size} 个类名（含脚本里写死的），样式里出现过 ${styled.size} 个（含 SCSS 嵌套拼装）；动态拼接前缀 ${dynamicPrefixes.size} 个。\n`
 );
 if (verified.length) {
   console.log(`已核实「不需要自己的样式」的类：${verified.length} 个`);
@@ -162,15 +295,24 @@ if (!missing.length) {
     );
   }
 }
+if (dynamicMiss.length) {
+  console.log(`\n「动态拼出来的类名，样式里没有任何变体」：${dynamicMiss.length} 个\n`);
+  for (const d of dynamicMiss) {
+    console.log(`  .${d.prefix.padEnd(34)}+变量   ${d.files.slice(0, 2).join(", ")}`);
+  }
+} else {
+  console.log("\n动态拼接的类名都找到了对应的变体样式。");
+}
 
 // CI 当红线用：有缺失就 exit 1。
 // 不打印 `::error::` 太多行——超过 10 条时只说总数，逐条在日志里看。
-if (missing.length) {
+const total = missing.length + dynamicMiss.length;
+if (total) {
   if (process.env.GITHUB_ACTIONS) {
     console.log(
-      `::error::有 ${missing.length} 个交互类「用了但没样式」：` +
-        missing.slice(0, 6).map((m) => "." + m.cls).join("、") +
-        (missing.length > 6 ? ` 等 ${missing.length} 个` : "")
+      `::error::有 ${total} 处「用了但没样式」：` +
+        [...missing.map((m) => "." + m.cls), ...dynamicMiss.map((d) => "." + d.prefix + "…")].slice(0, 6).join("、") +
+        (total > 6 ? ` 等 ${total} 处` : "")
     );
   }
   process.exit(1);

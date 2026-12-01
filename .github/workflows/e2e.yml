@@ -225,7 +225,12 @@ jobs:
           node e2e/probe-ui.mjs http://localhost:5173 --gate 2>&1 | tee probe-ui.log
 
       - name: 静态体检（「用了但没样式」即红）
-        run: node tools/check-unstyled.mjs
+        run: |
+          # 先自测这把尺子（v2.22.8）：它能报出夹具里故意漏写的类、也不误报
+          # 有嵌套变体的类，才拿真代码去判红——尺子坏了比代码坏了更吓人，
+          # 因为它会安静地说"干净"。
+          node tools/check-unstyled.mjs --selftest
+          node tools/check-unstyled.mjs
 
       - name: 界面尺子失败原因写进注解
         if: failure()

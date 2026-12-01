@@ -780,6 +780,24 @@ function renderMarkdown(text: string): string {
   font-weight: 700;
   flex-shrink: 0;
 }
+
+/* v2.22.8：欢迎卡片里的那个 "AI" 头像一直没有样式（静态体检报出来的），
+   就是一个裸 div 里的两个字母。这里复用消息头像的观感，只是大一号。 */
+.ai-chat-panel__avatar {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 14px;
+  font-weight: 700;
+  color: #fff;
+  background: linear-gradient(135deg, #6366f1, #8b5cf6);
+  box-shadow: 0 4px 12px rgba(99, 102, 241, 0.28);
+  margin-bottom: var(--space-2);
+  flex-shrink: 0;
+}
 .ai-chat-panel__msg--assistant .ai-chat-panel__msg-avatar {
   background: linear-gradient(135deg, #6366f1, #8b5cf6);
   color: white;

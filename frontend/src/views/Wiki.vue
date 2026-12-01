@@ -707,6 +707,29 @@ onMounted(async () => {
   color: var(--el-text-color-secondary);
 }
 
+/* v2.22.8：静态体检（tools/check-unstyled.mjs）报这两个类"用了但没样式"。
+   以前靠 `.el-button + .el-button` 的 8px 外边距勉强排开，窗口一窄就换行乱掉。 */
+.wiki__page-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  flex-shrink: 0;
+}
+
+.wiki__attachment-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  flex-shrink: 0;
+}
+
+.wiki__page-actions .el-button + .el-button,
+.wiki__attachment-actions .el-button + .el-button {
+  margin-left: 0;
+}
+
 .wiki__page-body {
   line-height: 1.75;
   color: var(--el-text-color-primary);

@@ -275,6 +275,14 @@ onMounted(() => load())
   align-items: baseline;
   gap: 8px;
 }
+/* v2.22.8：静态体检报「用了但没样式」——它靠 `.worklog__header` 的 space-between 定位，
+   自己没有任何规则，按钮和计时器挤在一起。现在显式靠右 + 统一 8px 间距。 */
+.worklog__actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-left: auto;
+}
 .worklog__summary-num {
   font-size: 24px;
   font-weight: 700;

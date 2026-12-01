@@ -657,6 +657,7 @@ CI 里这两步排在「灌量级数据」之前——5000 条活动日志会把
 ```bash
 node tools/check-unstyled.mjs          # 扫"模板里用了、样式里从没写过"的交互类
 node tools/check-unstyled.mjs --all    # 连非交互类一起看（容器/修饰类）
+node tools/check-unstyled.mjs --selftest  # 自测这把尺子（临时夹具，5 项断言）
 ```
 
 它抓的是本轮 BUG-139 那类问题——`.board__preset-btn` 这些类在模板里 `:class` 拼出来，
