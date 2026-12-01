@@ -237,11 +237,11 @@ Mimo is a lightweight Trello-like project management platform for small teams. I
 | JDK / Maven | `C:\mimo-env\toolchain\jdk`、`C:\mimo-env\toolchain\apache-maven-3.9.16\bin\mvn.cmd`（离线：`-o -q test`） |
 | 环境变量 | 先 `. C:\mimo-env\dev-env.ps1`（`JWT_SECRET` / `MIMO_DB_PASSWORD`） |
 | MySQL（开发库） | `C:\mimo-env\toolchain\mysql\bin\mysqld.exe --basedir=… --datadir=…\data --port=3306 --console`，账号 `mimo/mimo123` |
-| 前端 dev server | **必须从真实路径启动**：`cd C:\Users\小晟\Desktop\AItest\mimo\frontend; npx vite --host=127.0.0.1`。从符号链接 `C:\mimo-env\mimo` 启动会卡在 pre-transform，漏掉 `--host` 只绑 `::1` |
+| 前端 dev server | **必须从真实路径启动**：`cd C:\Users\小晟\Desktop\MIMO\mimo\frontend; npx vite --host=127.0.0.1`。从符号链接 `C:\mimo-env\mimo` 启动会卡在 pre-transform，漏掉 `--host` 只绑 `::1` |
 | e2e 依赖 | `PLAYWRIGHT_MODULE=C:\mimo-env\toolchain\e2e\node_modules\playwright`、`PLAYWRIGHT_BROWSERS_PATH=C:\mimo-env\toolchain\ms-playwright`、`NO_PROXY=localhost,127.0.0.1` |
 
 **两个环境坑（别怀疑代码）**：
-1. **本地 `npm run build` 会失败**：`[vite:build-html] The "fileName" … received "../../../Users/小晟/Desktop/AItest/mimo/frontend/index.html"`——工作目录含中文，rollup 相对化算错。生产构建以 CI 的 Linux runner 为准；本机验收用 `npx vue-tsc --noEmit` + `node e2e/run-all.mjs --probes` + `node e2e/probe-ui.mjs` + `node tools/check-unstyled.mjs`。
+1. **本地 `npm run build` 会失败**：`[vite:build-html] The "fileName" … received "../../../Users/小晟/Desktop/MIMO/mimo/frontend/index.html"`——工作目录含中文（`C:\Users\小晟`），rollup 相对化算错。生产构建以 CI 的 Linux runner 为准；本机验收用 `npx vue-tsc --noEmit` + `node e2e/run-all.mjs --probes` + `node e2e/probe-ui.mjs` + `node tools/check-unstyled.mjs`。
 2. **PowerShell 5.1 的引号**：在 `"...（中文）..."` 里再出现中文引号会把字符串截断（构建/替换命令当场报 `UnexpectedToken`）。写含中文引号的文本一律用 `edit` 工具或单引号 here-string。
 
 ## Commands
@@ -273,8 +273,10 @@ java -jar target/mimo-backend-1.0.0-SNAPSHOT.jar
 这套坑是 v2.19.7 重启后端时踩到的：jar 明明打好了，却报 `WeakKeyException` / `Access denied`，
 看起来像"构建坏了"，其实只是环境变量没带。
 
-**路径注意（本机）**：`C:\mimo-env\mimo` 是指向 `C:\Users\小晟\Desktop\AItest\mimo` 的 junction。
-**前端构建要走真实路径**（`cd C:\Users\小晟\Desktop\AItest\mimo\frontend`）——从 junction 路径跑
+**路径注意（本机）**：`C:\mimo-env\mimo` 是指向 `C:\Users\小晟\Desktop\MIMO\mimo` 的 junction
+（仓库 2026-12-01 从 `Desktop\AItest\mimo` 搬到了 `Desktop\MIMO\mimo`；`C:\mimo-env` 本身是指向
+`Desktop\AItest` 的 junction，工具链 `toolchain\` 仍留在那儿）。
+**前端构建要走真实路径**（`cd C:\Users\小晟\Desktop\MIMO\mimo\frontend`）——从 junction 路径跑
 `npm run build` 会报 `[vite:build-html] The "fileName" ... must be strings that are neither absolute
 nor relative paths, received "../../../Users/..."`（v2.20.1 踩到，白查了一轮）。
 后端 `mvn` 用哪条路径都行。
