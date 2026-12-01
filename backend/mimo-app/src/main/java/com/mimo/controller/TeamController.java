@@ -24,7 +24,7 @@ public class TeamController {
     private final ProjectAccessService projectAccessService;
 
     @PostMapping
-    @AuditLog(targetType = "'TEAM'", action = "'CREATE'", detail = "'创建团队: ' + #request.name")
+    @AuditLog(targetType = "'TEAM'", targetId = "#result.data.id", action = "'CREATE'", detail = "'创建团队: ' + #request.name")
     public Result<TeamVO> create(@Valid @RequestBody CreateRequest request, Authentication auth) {
         Long userId = getLongPrincipal(auth);
         return Result.success(teamService.create(request, userId));

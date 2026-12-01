@@ -40,6 +40,7 @@ class TeamServiceTest {
     @Mock private TeamMemberMapper teamMemberMapper;
     @Mock private UserMapper userMapper;
     @Mock private ActivityLogMapper activityLogMapper;
+    @Mock private ActivityLogService activityLogService;
     @Mock private UserLevelMapper userLevelMapper;
     @Mock private ProjectMapper projectMapper;
     @Mock private ProjectService projectService;
@@ -49,7 +50,7 @@ class TeamServiceTest {
 
     private TeamService service() {
         return new TeamService(teamMapper, teamMemberMapper, userMapper, activityLogMapper,
-                userLevelMapper, projectMapper, projectService,
+                activityLogService, userLevelMapper, projectMapper, projectService,
                 new AccessControlService(roleService, userMapper, teamMemberMapper),
                 presenceService);
     }

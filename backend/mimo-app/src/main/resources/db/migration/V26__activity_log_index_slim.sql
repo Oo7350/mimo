@@ -1,0 +1,28 @@
+-- V26: activity_logs 去掉「纯交税」的单列索引 idx_project（v2.22.9）
+--
+-- 背景：写路径压测发现一次写要落多条日志，而这张表挂着 6 个索引——
+-- 每条日志都要维护 6 棵 B+ 树。于是把「多一个索引到底贵多少」量了一遍：
+-- tools/bench-activity-index.sql 用同样的建表语句铺 4 张影子表，各插 20000 行，计时：
+--
+--   A 全部 6 个索引              1267.6 ms
+--   B 去掉 idx_project（5 个）   1126.3 ms   → 省 141 ms（-11%）
+--   C 再去掉 idx_request_id（4） 1010.5 ms   → 再省 116 ms
+--   D 只留复合索引（1 个）        711.9 ms   → 索引总税约 556 ms（-44%）
+--
+-- 读侧不能用"省了就一定好"来拍板，所以逐条对照过（tools/bench-activity-read.sql）：
+--
+--   查询                                  有 idx_project      没有
+--   审计页默认 ORDER BY created_at LIMIT   0.028 ms            0.017 ms   同样走 idx_created_at
+--   只按项目 COUNT(4000 行)                0.916 ms            1.040 ms   改走复合索引前缀
+--   只按项目 + 时间倒序第一页               0.114 ms            0.075 ms   同样走 idx_created_at
+--   工作台趋势（项目+动作+时间窗）          3.32 ms             2.98 ms    同样走覆盖索引
+--   工作台最近动态（项目 IN + 倒序 LIMIT） 0.064 ms            0.118 ms   同样走 idx_created_at
+--
+-- 结论：idx_project 服务的每一条查询都能被 idx_activity_project_action_time 的**最左前缀**
+-- （project_id）顶住，实测最差一条多 0.05 ms 级别，属于噪声；而每条日志省一棵 B+ 树是实打实的。
+-- 所以删它。
+--
+-- 为什么**不**顺手把 idx_request_id 一起删：那个省得更多，但它是「串联同请求」筛选的唯一支撑，
+-- 删掉后按 request_id 查会退化成全表扫（实测 20000 行时 0.007 ms → 6.17 ms，且随行数线性变差）。
+-- 功能在用，就不拿功能换写性能。
+ALTER TABLE `activity_logs` DROP INDEX `idx_project`;

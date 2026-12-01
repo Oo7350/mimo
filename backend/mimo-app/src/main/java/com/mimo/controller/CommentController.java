@@ -26,7 +26,7 @@ public class CommentController {
     private final ProjectAccessService projectAccessService;
 
     @PostMapping
-    @AuditLog(targetType = "'COMMENT'", targetId = "#request.issueId", action = "'CREATE'", detail = "'添加评论到任务#' + #request.issueId")
+    @AuditLog(targetType = "'COMMENT'", targetId = "#result.data.id", action = "'CREATE'", detail = "'添加评论到任务#' + #request.issueId")
     public Result<CommentVO> create(@Valid @RequestBody CreateRequest request, Authentication auth) {
         Long userId = getLongPrincipal(auth);
         return Result.success(commentService.create(request, userId));

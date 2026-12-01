@@ -38,6 +38,7 @@ public class TeamService {
     private final TeamMemberMapper teamMemberMapper;
     private final UserMapper userMapper;
     private final ActivityLogMapper activityLogMapper;
+    private final ActivityLogService activityLogService;
     private final UserLevelMapper userLevelMapper;
     private final ProjectMapper projectMapper;
     private final ProjectService projectService;
@@ -204,7 +205,7 @@ public class TeamService {
         log.setTargetId(teamId);
         log.setAction("DELETE");
         log.setDetail("删除团队: " + team.getName());
-        activityLogMapper.insert(log);
+        activityLogService.save(log);
         // 先删除团队下的所有项目（连带看板列/任务/成员关系/报告/Sprint）。
         // 以前只删团队，项目会变成「没有团队的项目」：用户的项目列表按团队过滤，
         // 这些项目从此谁都看不到，也删不掉，成了孤儿数据（KNOWN-005）。

@@ -38,7 +38,6 @@ public class IssueController {
     private final IssueClaimService issueClaimService;
 
     @PostMapping
-    @AuditLog(targetType = "'ISSUE'", targetId = "#request.projectId", action = "'CREATE'", detail = "'创建任务: ' + #request.title")
     public Result<IssueVO> create(@Valid @RequestBody CreateRequest request, Authentication auth) {
         Long userId = getLongPrincipal(auth);
         projectAccessService.requireProject(request.getProjectId(), userId);
@@ -56,7 +55,6 @@ public class IssueController {
     }
 
     @PutMapping
-    @AuditLog(targetType = "'ISSUE'", targetId = "#request.id", action = "'UPDATE'", detail = "'更新任务#' + #request.id")
     public Result<Void> update(@Valid @RequestBody UpdateRequest request, Authentication auth) {
         Long userId = getLongPrincipal(auth);
         projectAccessService.requireIssue(request.getId(), userId);
@@ -71,7 +69,6 @@ public class IssueController {
     }
 
     @DeleteMapping("/{id}")
-    @AuditLog(targetType = "'ISSUE'", targetId = "#id", action = "'DELETE'", detail = "'删除任务#' + #id")
     public Result<Void> delete(@PathVariable Long id, Authentication auth) {
         Long userId = getLongPrincipal(auth);
         projectAccessService.requireIssue(id, userId);

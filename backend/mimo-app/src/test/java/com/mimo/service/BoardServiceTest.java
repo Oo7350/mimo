@@ -47,6 +47,8 @@ class BoardServiceTest {
     @Mock
     private ActivityLogMapper activityLogMapper;
     @Mock
+    private ActivityLogService activityLogService;
+    @Mock
     private NotificationService notificationService;
     @Mock
     private WebSocketService webSocketService;
@@ -77,7 +79,7 @@ class BoardServiceTest {
         verify(webSocketService).sendBoardUpdate(eq(3L), any());
 
         ArgumentCaptor<ActivityLog> log = ArgumentCaptor.forClass(ActivityLog.class);
-        verify(activityLogMapper).insert(log.capture());
+        verify(activityLogService).save(log.capture());
         assertThat(log.getValue().getAction()).isEqualTo("MOVE");
         assertThat(log.getValue().getDetail()).contains("待办").contains("进行中");
     }
@@ -97,7 +99,7 @@ class BoardServiceTest {
                 .hasMessageContaining("验收");
 
         verify(issueMapper, never()).updateById(any());
-        verify(activityLogMapper, never()).insert(any());
+        verify(activityLogService, never()).save(any());
     }
 
     @Test
@@ -245,7 +247,7 @@ class BoardServiceTest {
 
     private BoardService service() {
         return new BoardService(boardColumnMapper, issueMapper, issueLabelMapper, userMapper,
-                activityLogMapper, notificationService, webSocketService, workflowService,
+                activityLogMapper, activityLogService, notificationService, webSocketService, workflowService,
                 issueReviewService, deliveryAnalyticsService);
     }
 

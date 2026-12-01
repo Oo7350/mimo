@@ -27,7 +27,7 @@ node e2e/run-all.mjs --base http://localhost:5173 --api http://localhost:8080/ap
   `presence-source-label.mjs` 用拦截接口的方式覆盖两种口径，不依赖真实 Redis。
 - 跑完执行 `e2e/cleanup-residue.sql` 清临时账号（`run-all` 结束会提醒）。
 
-当前清单（**15 套 148 条 + 3 探针**，另有 probe-ui.mjs / perf-probe.mjs 两个单独跑的探针）：
+当前清单（**15 套 148 条 + 3 探针**，另有 probe-ui.mjs / perf-probe.mjs / perf-write.mjs 三个单独跑的探针）：
 
 | 套件 | 条数 | 覆盖 |
 |---|---|---|
@@ -230,6 +230,29 @@ mysql -u mimo -p mimo < tools/cleanup-load.sql   # 清干净（跑全量 e2e 前
 
 > 一条踩过的认知：**"分页了"不等于"没白干"**。全员任务流早分了页（每页 8 人），
 > 但它仍然把所有成员 × 所有工作项算了一遍——分页只省带宽，不省查询。
+
+### 写路径：`perf-write.mjs`（v2.22.9 新增）
+
+读探针可以随便乱打（幂等、不改库），写探针不行——它**真的改库**，所以单独一个文件：
+
+```bash
+mysql -u mimo -p mimo < tools/seed-load.sql              # 前置：要有「压测团队」
+node e2e/perf-write.mjs --iters 20                       # 6 个写接口 + 写放大
+node e2e/perf-write.mjs --iters 5 --keep                 # 保留造出来的工作项（默认删掉）
+mysql -u mimo -p mimo < tools/perf-cleanup-write.sql     # 物理清（接口删除只是逻辑删除）
+mysql -u mimo -p mimo < tools/cleanup-load.sql           # 再清量级数据
+```
+
+- **第一纪律**：库里没有「压测团队」就 `exit 2`，绝不往演示库写脏数据。
+- 量 6 个接口：新建 / 更新 / 移动 / 评论 / 记工时 / 删除，各取 p50 / p95 / max；
+  另量「本轮 100 次写 → 新增多少条活动日志」。
+- 写放大的判据写在输出里：`> 2` 值得查（同一件事被记了两遍），`1～2` 正常，`< 1` 正常
+  （记工时本来就不写活动日志，删除又排在统计之后）。
+- **删除 ≠ 清场**：`DELETE /issues/{id}` 是逻辑删除（`deleted = 1`，行还在）。跑完必须用
+  `tools/perf-cleanup-write.sql` 物理清——v2.22.9 第一次就栽在这上面：三轮之后 issues 619→689 行，
+  下一轮读探针 85→140→155ms，差一点误判成"删索引把读搞慢了"（BUG-156）。
+- **时间窗不能用 UTC**：库里 `created_at` 是本地时间，探针若用 `toISOString()`，
+  在中国机器上等于把窗口往前挪 8 小时，"本轮 629 条"其实是"最近 8 小时 629 条"（BUG-155）。
 
 ### 索引这一层：条数降下来之后，要改看执行计划（v2.22.4）
 

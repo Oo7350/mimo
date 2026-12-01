@@ -32,7 +32,7 @@ public class ApprovalController {
     private int expireDays;
 
     @PostMapping
-    @AuditLog(targetType = "'APPROVAL'", targetId = "#dto.teamId", action = "'CREATE'", detail = "'提交审批申请: ' + #dto.requestType")
+    @AuditLog(targetType = "'APPROVAL'", targetId = "#result.data.id", action = "'CREATE'", detail = "'提交审批申请: ' + #dto.requestType")
     public Result<ApprovalRequestVO> create(@Valid @RequestBody ApprovalRequestDTO dto, Authentication auth) {
         Long userId = getLongPrincipal(auth);
         return Result.success(approvalService.create(dto, userId));

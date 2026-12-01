@@ -42,6 +42,7 @@ public class IssueReviewService {
     private final ProjectMapper projectMapper;
     private final UserMapper userMapper;
     private final ActivityLogMapper activityLogMapper;
+    private final ActivityLogService activityLogService;
     private final BoardColumnMapper boardColumnMapper;
     private final NotificationService notificationService;
     private final WebSocketService webSocketService;
@@ -295,7 +296,7 @@ public class IssueReviewService {
         log.setTargetId(issue.getId());
         log.setAction(action);
         log.setDetail(detail);
-        activityLogMapper.insert(log);
+        activityLogService.save(log);
     }
 
     private void refreshDeliverySnapshot(Issue issue) {

@@ -28,7 +28,7 @@ public class ProjectController {
     private final ProjectAccessService projectAccessService;
 
     @PostMapping
-    @AuditLog(targetType = "'PROJECT'", targetId = "#request.teamId", action = "'CREATE'", detail = "'创建项目: ' + #request.name")
+    @AuditLog(targetType = "'PROJECT'", targetId = "#result.data.id", action = "'CREATE'", detail = "'创建项目: ' + #request.name")
     public Result<ProjectVO> create(@Valid @RequestBody CreateRequest request, Authentication auth) {
         Long userId = getLongPrincipal(auth);
         // 非管理员需要走审批流程，后端直接拒绝
@@ -74,7 +74,6 @@ public class ProjectController {
      * 更新项目名称/描述（仅团队管理员）
      */
     @PutMapping("/{projectId}")
-    @AuditLog(targetType = "'PROJECT'", targetId = "#projectId", action = "'UPDATE'", detail = "'更新项目#' + #projectId")
     public Result<ProjectVO> updateProject(@PathVariable Long projectId,
                                            @Valid @RequestBody UpdateRequest request,
                                            Authentication auth) {
@@ -90,7 +89,6 @@ public class ProjectController {
     }
 
     @DeleteMapping("/{projectId}")
-    @AuditLog(targetType = "'PROJECT'", targetId = "#projectId", action = "'DELETE'", detail = "'删除项目#' + #projectId")
     public Result<Void> deleteProject(@PathVariable Long projectId, Authentication auth) {
         Long userId = getLongPrincipal(auth);
         // 非管理员需要走审批流程，后端直接拒绝

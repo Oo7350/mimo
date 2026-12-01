@@ -1,22 +1,32 @@
 # AGENTS.md
 
-> **当前状态（v2.22.8 · BUG-147~149 已收口）**
+> **当前状态（v2.22.9 · BUG-150~156 已收口）**
 >
-> - 后端单测 **237 项 / 33 套**全绿；e2e **15 套 148 检查点 + 3 探针**全绿，另有 `two-instance` 单独 job；空库启动自动建 **38 张表**。
-> - Bug 账 **149 条全修**（Critical 6 / High 53 / Medium 60 / Low 30），**KNOWN 0**。
-> - 前端尺子 **进了 CI 当红线**：`probe-ui --gate` 覆盖 **12 页 + 11 浮层**，四项（溢出 / 间距 / 过矮 / 徽标）全 0；`check-unstyled` 现在也量**动态拼出来的类名**（12 个前缀 + 脚本里 6 个字面量），报 **0 缺失 + 8 已核实 + 12 个前缀全找到变体**，且**自带 `--selftest`**（5 项断言，CI 先自测尺子再判红）。runner 先装 `fonts-noto-cjk` 对齐字体。
-> - CI 在真实 runner 上：run #26 / #27 / #28 / #30 / #31 / #32 / #33 / **#34** 全绿（#34 = v2.22.8，墙钟 12m17s；比 #32 多的 42 秒就是 `--selftest` 那一步）。#29 是被新推送按 concurrency 取消的，不是失败。
+> - 后端单测 **244 项 / 35 套**全绿；e2e **15 套 148 检查点 + 3 探针**全绿，另有 `two-instance` 单独 job；空库启动自动建 **38 张表**。
+> - Bug 账 **156 条全修**（Critical 6 / High 53 / Medium 62 / Low 35），**KNOWN 0**。
+> - 写路径量到了：`activity_logs` 索引 **6 → 5**（删 `idx_project`；影子表 2 万行插入 1267.6 → 1126.3 ms，读侧 6 条查询零损失）；**一次写落的日志 2 → 1**；`target_id` 指向对象本身、同请求共用一个 `request_id`。
+> - 新探针 `e2e/perf-write.mjs` 量 6 个写接口 p50/p95 + 写放大；配套 `tools/perf-cleanup-write.sql` 物理清场（逻辑删除的残骸会污染下一轮读数）。
+> - 前端尺子（v2.22.8 起）：`probe-ui --gate` 覆盖 **12 页 + 11 浮层**四项全 0；`check-unstyled` 含 `--selftest`，报 **0 缺失 + 8 已核实 + 12 动态前缀全中**。
+> - CI 在真实 runner 上：run #26 / #27 / #28 / #30 / #31 / #32 / #33 / **#34** 全绿（#34 = v2.22.8，墙钟 12m17s）。#29 是被新推送按 concurrency 取消的，不是失败。
 >
-> **这一轮做了什么（v2.22.8，经过见 `bug-log.md` 同名小节）**
+> **这一轮做了什么（v2.22.9，经过见 `bug-log.md` 同名小节）**
 >
-> - **先纠正口径（BUG-147）**：`frontend/src` 一直是递归扫的，`components/` 早就在里面；真正没覆盖的是**动态拼出来的类名**——`team-flow__stat--${tone}` 这类拼出来是半截名字，旧代码直接丢掉，于是"变体样式根本没写"永远查不出来。现在从模板字符串提取 **12 个前缀**反查变体样式，并把 `<script>` 里 6 个类名字面量也收进来；查不到即报。
-> - **尺子自己瞎（BUG-148，自测抓到的）**：判据把 `a__b` 也退成 `a` 再判，于是 `.board__preset-btn` 只要 `.board` 有样式就算过——**正好是 BUG-139 那一类**。收紧成只退 `--modifier`；同时把 SCSS 嵌套从"取前缀配后缀"的近似换成**按花括号真解析 `&`**（三层 `&__type { &--story }` 才拼得对）。收紧后一次报出 7 条。
-> - **7 条里 4 条是真缺陷（BUG-149）**：Wiki 页头按钮区 / 附件操作区、工时操作区、AI 欢迎卡片的「AI」头像（裸 div 里两个字母）**一条规则都没有**，补齐 flex + `--space-*` 间距 + 主题色；另 3 条（`el-tabs` 语义类、纯文字计数、徽标内文字）进 `KNOWN_OK` 并写理由。
-> - **给尺子加自测**：`--selftest` 造临时夹具断言"报得出漏写的、不误报带变体的、有发现就 exit 1"，已进 CI——**尺子坏了会安静地说"干净"，比代码坏了更危险**。
+> - **BUG-150**：一次写落**两条**活动日志——`@AuditLog` 切面一条、服务层 `new ActivityLog()` 又一条（工作项新建/更新/删除、项目更新/删除 共 5 条路径）。新增 `service/ActivityLogService` 作为唯一写入口，切面与业务都走它，5 个控制器上的重复注解去掉。
+> - **BUG-151**：切面 `targetId` 填的是**父对象** id（ISSUE 填 projectId、PROJECT 填 teamId、COMMENT 填 issueId、APPROVAL 填 teamId）→ 按对象查「历史动态」永远查不到；新对象的 id 只有返回值里有，统一改 `#result.data.id`。
+> - **BUG-152**：`request_id` 每行各自 `UUID.randomUUID()`，审计页「串联同请求」串的是空气，MOVE 干脆没填；改成一个 HTTP 请求内共享（优先 `X-Request-Id` 头）。
+> - **BUG-153**：`activity_logs.idx_project` 纯交税——先量再删（`tools/bench-activity-index.sql` A/B/C/D 四张影子表 + `tools/bench-activity-read.sql` 六条读查询对照），`V26` 删掉它；`idx_request_id` 省得更多但保功能，**不删**。
+> - **尺子自己撒谎（BUG-154/155/156）**：迁移收尾说"全部迁移完成"而 V2 每次启动失败两条语句；写探针时间窗用了 UTC（把 8 小时算成"本轮"）；写探针的"删除"是逻辑删除，残骸让读探针看起来退步 55ms。
 >
-> **更早的版本**：往下每条一段（v2.22.7 → v2.19.6），不删。
+> **更早的版本**：往下每条一段（v2.22.8 → v2.19.6），不删。
 >
 > **写这一段的规矩**：「当前状态」只放当轮的数字与结论，条目化、别超过 10 行；完整经过写进 `bug-log.md` 版本段，原文塞进下面的 `<details>` 折叠起来——**不删**。这样新加一段不用重写上面全部内容。
+
+<details>
+<summary>v2.22.9 原始记录（当时一口气写下来的那段，保留不删）</summary>
+
+> **最新版本**：v2.22.9（2026-12-01）— 写路径：一条写记了两条日志，一个索引纯交税（BUG-150~156）。起点是上一轮留下的下一步："把写路径量一遍、看 `activity_logs` 的索引要不要收敛"。先写 `e2e/perf-write.mjs`（6 个写接口，默认 10 轮，标题前缀 `PERF-W-<时间戳>`，**库里没有「压测团队」就直接退出 2**——绝不往演示库写脏数据），再量"每条写产生几条活动日志"。结果第一版就露馅：一次「新建工作项」在 `activity_logs` 里是**两行**，一行 `request_id=9518edb2… target_id=151`（项目 id！）、一行 `request_id=NULL target_id=2631`（工作项 id）。**BUG-150**：`@AuditLog` 切面记一条、服务层再 `insert` 一条，两条互不知道对方存在（范围：工作项新建/更新/删除、项目更新/删除）。**BUG-151**：切面里 `targetId` 填的是父对象 id——`IssueController.create` 填 `#request.projectId`、`ProjectController.create` 填 `#request.teamId`、`CommentController.create` 填 `#request.issueId`、`ApprovalController.create` 填 `#dto.teamId`；SpEL 解出"别人的 id"是静默的，于是这一行看着有值、能入库、能翻页，只是按对象查永远查不到。修法：新增 `service/ActivityLogService`（唯一写入口，业务字段由调用方给、审计字段统一补齐），切面与 5 处服务层都走它；5 个重复注解去掉（服务层那条 `target_id` 才对、描述更具体），剩下的注解把 `targetId` 改成 `#result.data.id`，`TeamController.create` 原来干脆不填也一并补上。**BUG-152**：`request_id` 每行 `UUID.randomUUID()`，审计页「串联同请求」只能查到自己；现在同请求共享（请求属性缓存 + `X-Request-Id` 优先），MOVE 也有 id 了。**BUG-153**：`tools/bench-activity-index.sql` 用 `CREATE TABLE … LIKE` 铺 A/B/C/D 四张影子表各插 2 万行：6 索引 1267.6 ms / 5 索引 1126.3 ms / 4 索引 1010.5 ms / 1 索引 711.9 ms；再 `tools/bench-activity-read.sql` 逐条对照六条真实查询（审计页默认翻页、只按项目计数、只按项目+倒序首页、工作台趋势、工作台最近动态、按对象查历史），全部走复合索引前缀或 `idx_created_at`，最差一条差 0.05 ms 量级 → `V26__activity_log_index_slim.sql` 删 `idx_project`。`idx_request_id` 再省 116 ms 但保「串联同请求」，删了之后按 request_id 查从 0.007 ms 退化到全表扫 6.17 ms，**留着**。过程里三个"尺子自己撒谎"全记下来：**BUG-154** 迁移收尾说"全部迁移完成"而 `V2__issue_type_specialization.sql` 每次启动 `failed=2`（MariaDB 方言 `ADD COLUMN IF NOT EXISTS`，MySQL 8 不认；它要的 5 个列其实 `V0` 就建好了）——`summary()` 只看脚本级异常，看不见语句级失败，和 BUG-138 同一个病；**BUG-155** 写探针时间窗用了 `toISOString()`（UTC），机器在 +8 区等于把窗口往前挪 8 小时，"本轮 629 条"其实是"最近 8 小时 629 条"，按本地时间重算同口径是 80 条（20 次记工时本来就不写日志 + 20 次删除排在统计之后）；**BUG-156** 写探针的"删除"走业务删除（`deleted=1`，行还在），三轮之后 `issues` 619→689 行，读探针「全员任务流」85ms→140ms→155ms，差一点得出"删索引把读搞慢了"的错误结论——补 `tools/perf-cleanup-write.sql` 按前缀物理清。**结果**：写路径 p50 31/26/30/18/17/29 → 33/27/38/25/18/26 ms（**噪声范围内，不宣称变快**），但每次写落日志 2 → 1、索引 6 → 5 是确定的两件事；同一脚本验审计语义：改一次缺陷状态后按对象查历史返回 3 条（改前 5 条）、两条日志共用一个 requestId（改前两条不相关的 UUID）、按新项目/新评论/新团队的 id 查 `/audit-logs/target` 各命中 1 条（改前 0 条）。后端 **244 项**测试（新增 `ActivityLogServiceTest` 7 条）、e2e **15/15 套 148/148 条 3/3 探针**、`check-unstyled --selftest` 5/5、`probe-ui --gate` 四项全 0。**没做的**：`summary()` 仍看不见语句级失败（先得修 V2 才敢改口径）；没做重压（并发写、日志表百万行），结论只在这个量级成立；本地 `npm run build` 跑不通（非 ASCII 路径），产物只在 CI 上验。
+
+</details>
 
 <details>
 <summary>v2.22.8 原始记录（当时一口气写下来的那段，保留不删）</summary>
@@ -162,6 +172,11 @@ Mimo is a lightweight Trello-like project management platform for small teams. I
 | **探针不进 CI 就等于没量** | 界面尺子（`probe-ui --gate`、`check-unstyled`）必须是 CI 的一步，且**排在灌量级数据之前**；runner 没中文字体就先装字体 | 探针在开发机上跑了两轮、数字全 0，但 CI 里一步没接：谁把按钮改回 24px、谁新增一个没样式的类，全绿照样绿（BUG-146）。这和 KNOWN-024「CI 从没在真实 runner 上跑过」是同一个错误的缩小版 | 探针多了会拖慢 CI（`probe-ui` 约 3~4 分钟）；判据没校准就接进来，结果是"红灯天天亮，没人看" |
 | **判据的每一档都要写清理由** | 24px 档允许三种：`is-link`/`is-text` 文字按钮、`role="button"` 的文字标题、纯图标按钮。别为了变绿随手加排除项 | 日期面板的翻页箭头 16px 是真缺陷（已修到 24px）；但年/月标题 20px 是文字（高度=行高）、日期格子 0 间距是 grid——不拆清就会逼着改出更难看的布局（BUG-145） | 档位越细，越容易把真问题归进"豁免档"；每次加档都要在 bug-log 里写为什么 |
 | **判据的兜底不能放过它要抓的东西** | 「父类有样式就算子类有样式」这种保底会造成漏报：`a__b` 不能退成 `a`，只有 `--modifier` 可以退（变体继承主干样式是正常写法） | 自测把 `.wiki__page-actions` 改名后工具仍报"干净"，查下去正是主干兜底吃掉了 BUG-139 那一类（`.board__preset-btn` 明明没样式、`.board` 有）——这已经是第二版判据踩同一个坑了（BUG-148） | 收紧后三层嵌套会误报，必须同时把 SCSS 嵌套做成真解析；否则就是"修一个洞开一个洞" |
+| **一件事只留一个写入口** | 活动日志统一走 `ActivityLogService`：业务字段调用方给，审计字段（用户/IP/UA/requestId）由它补，写失败只 warn | 切面与服务层各写一条，两条互不知道对方存在：一次写落两行日志、`target_id` 一个填父对象一个填自己、`request_id` 一个随机一个空（BUG-150/151/152）。**同一件事有两个写入口，迟早会各自演化出不同的口径** | 新写日志的地方必须调它，别再 `new ActivityLog()`；注解只留给"服务层没记"的接口，否则重复又回来 |
+| **"字段有值"不等于"字段语义对"** | 填 id 之前先问"这个 id 是谁的"；新对象的 id 用 `#result.data.id`，别用入参里的父对象 id | `targetType='ISSUE'` 却填 `projectId`，SpEL 不报错、库里也有值，只是按对象查永远查不到——**有值比 null 更难发现**（BUG-151） | SpEL 写错不报错，得靠"按新 id 反查得到吗"来验；新增注解一律回查一次 |
+| **删索引和建索引一样要读数** | 删之前量三件事：写侧省多少（影子表 A/B 对比插入耗时）、读侧有没有替代（逐条 `EXPLAIN ANALYZE`）、有没有唯一服务对象 | `idx_project` 省 11% 插入、读侧全靠复合索引前缀顶住 → 删；`idx_request_id` 省得更多但唯一支撑「串联同请求」，删了按它查退化 880 倍 → 留（BUG-153） | 单列表的"读侧替代"要真跑一遍（`WHERE project_id=?` 单独计数会走复合索引前缀，只是行数估计不同） |
+| **探针的时间窗必须和库里的时钟对齐** | 时间参数按**本地时间**格式化（`yyyy-MM-dd HH:mm:ss`），别用 `toISOString()` | `created_at` 是后端 `LocalDateTime.now()`（本地），探针给的是 UTC，在 +8 区等于把窗口往前挪 8 小时：显示"本轮 629 条"，真实是 80 条，比不量还糟（BUG-155） | 跨时区部署时两边都要显式带时区；这类错不会报错，只会给出一个"看着合理"的数字 |
+| **探针自己造的残骸必须能物理清掉** | 写探针的删除走业务接口（测的是接口），清场走 SQL 脚本（`tools/perf-cleanup-write.sql`，按前缀物理删） | 两者混成一步：软删的 70 行留在表里，下一轮读探针 85→140→155ms，差一点得出"删索引把读搞慢了"的错误结论（BUG-156） | 前缀是唯一凭据——探针标题前缀别改，改了清理脚本就找不到；清完要打行数证明清干净了 |
 | **尺子自己也要自测，而且要进 CI** | `tools/check-unstyled.mjs --selftest` 用临时夹具断言：报得出漏写的、不误报带变体的、有发现就 exit 1。CI 里**先自测再判红** | 判据改错的代价不是"报错"而是"安静地报干净"——这次自测当场抓到 BUG-148。静态工具没有运行时兜底，它坏了没人喊 | 自测夹具要跟着判据一起长；只测"能报"不测"不误报"等于只测了一半 |
 
 ### 颜色变量怎么选（照这张表，别自创）
@@ -300,6 +315,22 @@ node e2e/presence-source-label.mjs   # 在线人数"口径"文案（已并入 ru
 
 探针（量尺子，不判业务）：`probe-text.mjs`（小字/裁切/横向溢出）、`probe-layout.mjs`（15 页布局）、
 `theme-audit.mjs`（亮暗两套主题的对比度与浅色块）。三者都会被 `--probes` 一起跑。
+
+性能探针（要手动跑，不进 CI 红线，因为机器规格会变）：
+`perf-probe.mjs` 量 **读路径** 18 个接口（`--iters/--only/--budget`，慢不报错、跑挂报错）；
+`perf-write.mjs` 量 **写路径** 6 个接口 p50/p95 + **写放大**（每条写落几条活动日志）。
+
+```bash
+# 写路径：需要先灌量级数据（要有「压测团队」），跑完清场
+mysql -u mimo -p mimo < tools/seed-load.sql
+node e2e/perf-write.mjs --iters 20        # 默认 10 轮；--keep 保留工作项
+mysql -u mimo -p mimo < tools/perf-cleanup-write.sql   # 物理清（接口删除只是逻辑删除）
+mysql -u mimo -p mimo < tools/cleanup-load.sql
+```
+
+索引成本怎么量：`tools/bench-activity-index.sql`（四张影子表各插 2 万行比插入耗时）+
+`tools/bench-activity-read.sql`（同一批读查询在两种索引下逐条 `EXPLAIN ANALYZE`）。
+**删索引前必须两个都跑**——只看写侧会把"读侧退化"漏掉。
 
 **套件共用同一个开发库，彼此不独立**：曾出现"单独跑绿、连起来红"——`admin-flow` 挑了
 "最后一个成员列"，而别的套件注册的空闲账号正好排在最后（BUG-118）。选择器别假设"最后一个是什么"；
@@ -472,6 +503,46 @@ All v2.15 AI roadmap items are implemented. Future work may replace the lexical 
   多实例部署需要共享 Redis，否则在线人数与实时消息各算各的（接口会如实下发 `presenceShared=false`，界面写「仅本实例」）。
 
 ## Version History
+
+### v2.22.9 — 写路径：一条写记了两条日志，一个索引纯交税（BUG-150~156）(2026-12-01)
+
+上一轮收尾留的下一步是"把写路径量一遍，看 `activity_logs` 的索引要不要收敛"。结果不是调优，
+是**发现写路径有一半的日志是重复的**——量一件事之前，先得确认它是不是真的只干了一次。
+
+新探针 `e2e/perf-write.mjs`：6 个写接口（新建/更新/移动/评论/工时/删除）各取 p50/p95/max，
+另量"每条写产生几条活动日志"；标题统一 `PERF-W-<时间戳>-<序号>`，**库里没有「压测团队」就退出 2**。
+
+1. **BUG-150（Medium）一次写落两条日志**：`IssueController` 上的 `@AuditLog` 切面记一条、
+   `IssueService` 里 `activityLogMapper.insert` 再记一条，两条互不知道对方存在
+   （工作项新建/更新/删除、项目更新/删除共 5 条路径）。
+   - 新增 `service/ActivityLogService` 作为**唯一写入口**：业务字段调用方给，审计字段统一补齐，
+     写失败只 warn 不阻断业务；
+   - 5 个重复注解去掉（服务层那条 `target_id` 才对、描述更具体）；切面保留给"服务层没记"的接口
+     （评论、认领、审批、导入导出、Webhook）。
+2. **BUG-151（Medium）切面 `targetId` 填的是父对象 id**：ISSUE 填 `#request.projectId`、
+   PROJECT 填 `#request.teamId`、COMMENT 填 `#request.issueId`、APPROVAL 填 `#dto.teamId`。
+   SpEL 解出"别人的 id"是**静默**的——这一行看着有值、能入库、能翻页，只是按对象查永远查不到。
+   修法：新对象 id 只有返回值里有 → 统一 `#result.data.id`；`TeamController.create` 原先是 NULL，一并补。
+3. **BUG-152（Low）`request_id` 每行随机**：审计页「串联同请求」只查得到自己，MOVE 干脆没填。
+   改成同一 HTTP 请求内共享（请求属性缓存，优先 `X-Request-Id` 头）。
+4. **BUG-153（Low）`idx_project` 纯交税**：先量再删——`tools/bench-activity-index.sql` 四张影子表
+   各插 2 万行（6 索引 **1267.6 ms** → 5 索引 **1126.3 ms**，-11%），`tools/bench-activity-read.sql`
+   对照六条真实读查询，全部走复合索引前缀或 `idx_created_at`，最差差 0.05 ms 量级 →
+   `V26__activity_log_index_slim.sql` 删掉它。`idx_request_id` 再省 116 ms 但保功能（删了按它查
+   会退化成全表扫 0.007 → 6.17 ms），**不删**。
+5. **尺子自己撒谎三连（BUG-154~156）**：迁移收尾说"全部迁移完成"而 V2 每次启动 `failed=2`
+   （MariaDB 方言，MySQL 8 不认；它要的列 `V0` 早就建好了）；写探针时间窗用 `toISOString()`
+   把 8 小时算成"本轮"（629 → 真实 80）；写探针的"删除"是逻辑删除，三轮后 619→689 行，
+   读探针 85→140→155ms，差一点误判"删索引把读搞慢了" → 补 `tools/perf-cleanup-write.sql`。
+
+**结果**：写 p50 31/26/30/18/17/29 → 33/27/38/25/18/26 ms（**噪声范围内，不宣称变快**）；
+确定的两件事是每次写落日志 **2 → 1**、索引 **6 → 5**。审计语义用同一脚本验过：改一次缺陷状态
+按对象查历史返回 **3 条**（改前 5 条）、两条日志共用一个 requestId、按新项目/新评论/新团队 id
+查 `/audit-logs/target` 各命中 1 条（改前 0 条）。后端 **244 项**测试（新增 `ActivityLogServiceTest` 7 条）、
+e2e **15/15 套 148/148 条 3/3 探针**、`probe-ui --gate` 四项全 0。
+
+**没做的**：`MigrationRunner.summary()` 仍看不见语句级失败（要先修 V2 才敢改口径）；
+没做重压（并发写 / 日志表百万行），结论只在这个量级成立。
 
 ### v2.22.8 — 把静态尺子伸到"动态类名"上，自测抓到尺子自己瞎（BUG-147~149）(2026-11-29)
 

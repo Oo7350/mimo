@@ -31,6 +31,7 @@ public class BoardService {
     private final IssueLabelMapper issueLabelMapper;
     private final UserMapper userMapper;
     private final ActivityLogMapper activityLogMapper;
+    private final ActivityLogService activityLogService;
     private final NotificationService notificationService;
     private final WebSocketService webSocketService;
     private final WorkflowService workflowService;
@@ -216,7 +217,7 @@ public class BoardService {
         log.setTargetId(issue.getId());
         log.setAction("MOVE");
         log.setDetail(detail);
-        activityLogMapper.insert(log);
+        activityLogService.save(log);
     }
 
     private void broadcastMove(Long projectId, Long issueId, Long targetColumnId, Integer sortOrder) {

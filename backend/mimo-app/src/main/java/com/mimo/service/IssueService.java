@@ -33,6 +33,7 @@ public class IssueService {
     private final ProjectMapper projectMapper;
     private final UserMapper userMapper;
     private final ActivityLogMapper activityLogMapper;
+    private final ActivityLogService activityLogService;
     private final NotificationService notificationService;
     private final WebSocketService webSocketService;
     private final NotificationMapper notificationMapper;
@@ -124,7 +125,7 @@ public class IssueService {
         actLog.setTargetId(issue.getId());
         actLog.setAction("CREATE");
         actLog.setDetail("创建了" + typeLabel(issue.getType()) + " " + key + ": " + issue.getTitle());
-        activityLogMapper.insert(actLog);
+        activityLogService.save(actLog);
 
         // Save labels
         if (request.getLabels() != null) {
@@ -321,7 +322,7 @@ public class IssueService {
                 blog.setTargetId(issue.getId());
                 blog.setAction("BUG_STATUS");
                 blog.setDetail(label + " " + issue.getIssueKey() + " 缺陷状态: " + oldBugStatus + " → " + request.getBugStatus());
-                activityLogMapper.insert(blog);
+                activityLogService.save(blog);
             }
         }
 
@@ -336,7 +337,7 @@ public class IssueService {
             actLog.setTargetId(issue.getId());
             actLog.setAction("UPDATE");
             actLog.setDetail("更新了" + typeLabel(issue.getType()) + " " + issue.getIssueKey());
-            activityLogMapper.insert(actLog);
+            activityLogService.save(actLog);
         }
     }
 
@@ -412,7 +413,7 @@ public class IssueService {
         actLog.setTargetId(issue.getId());
         actLog.setAction("DELETE");
         actLog.setDetail("删除了" + typeLabel(issue.getType()) + " " + issue.getIssueKey());
-        activityLogMapper.insert(actLog);
+        activityLogService.save(actLog);
 
         // 清理关联数据：评论、附件、标签
         try {

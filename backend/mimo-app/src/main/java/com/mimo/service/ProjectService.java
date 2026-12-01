@@ -30,6 +30,7 @@ public class ProjectService {
     private final UserMapper userMapper;
     private final TeamMapper teamMapper;
     private final ActivityLogMapper activityLogMapper;
+    private final ActivityLogService activityLogService;
     private final IssueMapper issueMapper;
     private final ReportMapper reportMapper;
     private final SprintMapper sprintMapper;
@@ -129,7 +130,7 @@ public class ProjectService {
         log.setTargetId(projectId);
         log.setAction("UPDATE");
         log.setDetail("更新项目: " + oldName + " -> " + project.getName());
-        activityLogMapper.insert(log);
+        activityLogService.save(log);
 
         return toVO(project);
     }
@@ -187,7 +188,7 @@ public class ProjectService {
         log.setTargetId(projectId);
         log.setAction("DELETE");
         log.setDetail("删除项目: " + project.getName() + " (" + project.getKey() + ")");
-        activityLogMapper.insert(log);
+        activityLogService.save(log);
         // 级联删除关联数据
         boardColumnMapper.delete(new LambdaQueryWrapper<BoardColumn>().eq(BoardColumn::getProjectId, projectId));
         issueMapper.delete(new LambdaQueryWrapper<Issue>().eq(Issue::getProjectId, projectId));

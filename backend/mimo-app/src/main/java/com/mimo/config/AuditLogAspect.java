@@ -2,10 +2,7 @@ package com.mimo.config;
 
 import com.mimo.common.AuditLog;
 import com.mimo.entity.ActivityLog;
-import com.mimo.mapper.ActivityLogMapper;
-import com.mimo.mapper.UserMapper;
-import com.mimo.entity.User;
-import javax.servlet.http.HttpServletRequest;
+import com.mimo.service.ActivityLogService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.aspectj.lang.ProceedingJoinPoint;
@@ -16,22 +13,21 @@ import org.springframework.core.DefaultParameterNameDiscoverer;
 import org.springframework.expression.ExpressionParser;
 import org.springframework.expression.spel.standard.SpelExpressionParser;
 import org.springframework.expression.spel.support.StandardEvaluationContext;
-import org.springframework.security.core.Authentication;
-import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
-import org.springframework.web.context.request.RequestContextHolder;
-import org.springframework.web.context.request.ServletRequestAttributes;
 
 import java.lang.reflect.Method;
 import java.time.LocalDateTime;
-import java.util.UUID;
 
 /**
- * 操作审计 AOP 切面 — 处理 {@link AuditLog} 注解
- * <p>
- * 自动捕获当前登录用户、IP、UA、RequestId，并按 SpEL 表达式解析 targetType/targetId/action/detail。
- * 入库失败不阻断主流程（仅打 warn 日志），避免审计功能影响业务可用性。
+ * 操作审计 AOP 切面 — 处理 {@link AuditLog} 注解。
+ *
+ * <p>切面只负责**两件它擅长的事**：把注解里的 SpEL 解成 targetType/targetId/action/detail，
+ * 以及"在方法成功返回之后"才记。审计字段（用户 / IP / UA / requestId）和入库交给
+ * {@link ActivityLogService}——v2.22.9 之前这里是自己 new 一个实体再 insert，
+ * 于是同一件事被切面和服务层各记一遍（BUG-150），而且 requestId 每条都随机（BUG-152）。
+ *
+ * <p>入库失败不阻断主流程（只打 warn），避免审计功能影响业务可用性。
  */
 @Aspect
 @Component
@@ -39,8 +35,7 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class AuditLogAspect {
 
-    private final ActivityLogMapper activityLogMapper;
-    private final UserMapper userMapper;
+    private final ActivityLogService activityLogService;
     private final ExpressionParser parser = new SpelExpressionParser();
     private final DefaultParameterNameDiscoverer discoverer = new DefaultParameterNameDiscoverer();
 
@@ -48,11 +43,11 @@ public class AuditLogAspect {
     public Object around(ProceedingJoinPoint pjp, AuditLog al) throws Throwable {
         Object result = pjp.proceed();
         try {
-            ActivityLog log = buildLog(pjp, al, result);
-            activityLogMapper.insert(log);
+            ActivityLog entity = buildLog(pjp, al, result);
+            // 审计字段（用户/IP/UA/requestId）由服务统一补，这里只管业务字段
+            activityLogService.save(entity);
         } catch (Throwable t) {
-            // 审计落库失败不能阻断业务
-            AuditLogAspect.log.warn("[AuditLog] 入库失败: {}", t.getMessage());
+            log.warn("[AuditLog] 落库失败: {}", t.getMessage());
         }
         return result;
     }
@@ -60,24 +55,6 @@ public class AuditLogAspect {
     private ActivityLog buildLog(ProceedingJoinPoint pjp, AuditLog al, Object result) {
         ActivityLog entity = new ActivityLog();
         entity.setCreatedAt(LocalDateTime.now());
-
-        // 当前用户
-        Long userId = currentUserId();
-        entity.setUserId(userId);
-        if (userId != null) {
-            User u = userMapper.selectById(userId);
-            if (u != null) entity.setUsername(u.getUsername());
-        }
-
-        // HTTP 请求信息
-        HttpServletRequest req = currentRequest();
-        if (req != null) {
-            entity.setIpAddress(resolveIp(req));
-            String ua = req.getHeader("User-Agent");
-            if (ua != null && ua.length() > 500) ua = ua.substring(0, 500);
-            entity.setUserAgent(ua);
-        }
-        entity.setRequestId(UUID.randomUUID().toString());
 
         // SpEL 表达式解析
         MethodSignature ms = (MethodSignature) pjp.getSignature();
@@ -104,7 +81,7 @@ public class AuditLogAspect {
                 ctx.setVariable(paramNames[i], args[i]);
             }
         }
-        // 返回值可作为 detail 的引用
+        // 返回值可作为 detail / targetId 的引用（新对象的 id 只有返回后才知道）
         ctx.setVariable("result", result);
         ctx.setRootObject(pjp.getTarget());
         return ctx;
@@ -118,33 +95,5 @@ public class AuditLogAspect {
             log.debug("[AuditLog] SpEL 解析失败 expr={} err={}", expr, e.getMessage());
             return null;
         }
-    }
-
-    private Long currentUserId() {
-        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
-        if (auth == null || !auth.isAuthenticated()) return null;
-        Object p = auth.getPrincipal();
-        if (p instanceof Long l) return l;
-        if (p instanceof String s) {
-            try { return Long.parseLong(s); } catch (NumberFormatException e) { return null; }
-        }
-        return null;
-    }
-
-    private HttpServletRequest currentRequest() {
-        ServletRequestAttributes attrs = (ServletRequestAttributes) RequestContextHolder.getRequestAttributes();
-        return attrs == null ? null : attrs.getRequest();
-    }
-
-    /** 处理反向代理场景，优先取 X-Forwarded-For 的第一个 IP */
-    private String resolveIp(HttpServletRequest req) {
-        String ip = req.getHeader("X-Forwarded-For");
-        if (ip != null && !ip.isEmpty() && !"unknown".equalsIgnoreCase(ip)) {
-            int comma = ip.indexOf(',');
-            return comma > 0 ? ip.substring(0, comma).trim() : ip.trim();
-        }
-        ip = req.getHeader("X-Real-IP");
-        if (ip != null && !ip.isEmpty() && !"unknown".equalsIgnoreCase(ip)) return ip;
-        return req.getRemoteAddr();
     }
 }

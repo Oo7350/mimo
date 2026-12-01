@@ -52,6 +52,7 @@ public class IssueChangeRequestService {
     private final ProjectMapper projectMapper;
     private final UserMapper userMapper;
     private final ActivityLogMapper activityLogMapper;
+    private final ActivityLogService activityLogService;
     private final NotificationService notificationService;
     private final IssueVersionService issueVersionService;
     private final IssueService issueService;
@@ -296,7 +297,7 @@ public class IssueChangeRequestService {
         log.setTargetId(issue.getId());
         log.setAction(action);
         log.setDetail(detail);
-        activityLogMapper.insert(log);
+        activityLogService.save(log);
     }
 
     private String writeJson(Object value) {
