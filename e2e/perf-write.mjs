@@ -10,7 +10,14 @@
  *   3. 移动工作项   PUT    /board/issue/move
  *   4. 加评论       POST   /comments
  *   5. 记工时       POST   /worklogs
- *   6. 删除工作项   DELETE /issues/{id}（这一步同时就是清理）
+ *   6. 提交验收     POST   /issues/{id}/reviews        （用压测账号 load001 提交）
+ *   7. 通过验收     PUT    /issue-reviews/{id}/approve （用 admin 通过）
+ *   8. 删除工作项   DELETE /issues/{id}（这一步同时就是清理）
+ *
+ * 第 6/7 条为什么要两个身份：后端的规则是「不能验收自己提交的结果」，
+ * 同一个账号先提交再通过必被拦（`IssueReviewService` 里那句 403）。
+ * 所以这一组工作项都指派给 load001：load001 提交、admin 通过，
+ * 跟真实流程一致（做完的人交、能管项目的人验收）。
  *
  * 还量一件读探针量不到、但更值钱的事：**每条写产生几条活动日志**。
  * 活动日志表是唯一有量级的表（5000 行量级），而它身上挂了 6 个索引——
@@ -105,6 +112,20 @@ async function login() {
   return r.body.data.token;
 }
 
+/** 压测账号（`tools/seed-load.sql` 建的 load001…load100，口令同演示账号）——验收要用两个身份 */
+async function loginLoadUser() {
+  for (const name of ["load001", "load002", "load003"]) {
+    const r = await api("/auth/login", null, {
+      method: "POST",
+      body: JSON.stringify({ username: name, password: PASS }),
+    });
+    if (r.status === 200 && r.body?.data?.token) {
+      return { username: name, token: r.body.data.token, id: r.body.data.userInfo?.id };
+    }
+  }
+  return null;
+}
+
 const token = await login();
 
 // ---- 定位压测项目（没有就不干） ----
@@ -170,7 +191,6 @@ results.push(
 );
 
 // 2. 更新 / 3. 移动 / 4. 评论 / 5. 工时：都打在第 1 步造出来的工作项上
-const targetId = created[0];
 
 results.push(
   await timeIt("更新工作项", async (i) => {
@@ -227,31 +247,117 @@ results.push(
   }),
 );
 
-// 6. 每条写产生几条活动日志（读探针量不到的那件事）
-//    口径：数「本轮跑完之后新增的日志行数」÷「本轮写入接口调用次数」。
-//    不要按单个工作项去数——移动/创建这类日志的 target_id 不一定是工作项 id，
-//    按 target 数会漏掉一半（第一版就漏了，5 次写只数到 4 条）。
-let logsPerWrite = null;
-const writesSoFar = results.reduce((n, r) => n + r.count, 0);
-if (startedAt) {
-  const q = `/audit-logs?page=1&size=1&startTime=${encodeURIComponent(startedAt)}`;
-  const total = (await api(q, token)).body?.data?.total;
-  if (typeof total === "number" && writesSoFar > 0) {
-    logsPerWrite = { total, writes: writesSoFar, perWrite: (total / writesSoFar).toFixed(2) };
+// 6/7. 验收：提交（load001）→ 通过（admin）
+//      这一组单独造一批工作项并指派给 load001，因为「不能验收自己提交的结果」是硬规则。
+const loadUser = await loginLoadUser();
+if (!loadUser) {
+  console.log("跳过验收两项：压测账号 load001 登录不上（先跑 tools/seed-load.sql）\n");
+} else {
+  const reviewIssues = [];
+  for (let i = 0; i < ITERS; i += 1) {
+    const r = await api("/issues", token, {
+      method: "POST",
+      body: JSON.stringify({
+        projectId,
+        columnId,
+        title: `${PREFIX}-RV-${String(i + 1).padStart(2, "0")}`,
+        type: "TASK",
+        priority: "MEDIUM",
+        description: "写路径探针（验收组）",
+        assigneeId: loadUser.id,
+      }),
+    });
+    const id = r.body?.data?.id;
+    if (id) {
+      reviewIssues.push(id);
+      created.push(id);
+    }
   }
-}
 
-// 7. 删除（默认清掉自己造的东西；--keep 留着给人看）
-if (!KEEP) {
+  const reviewIds = [];
   results.push(
-    await timeIt("删除工作项（清场）", async (i) => {
-      const id = created[i];
-      if (!id) return { ok: true };
-      const r = await api(`/issues/${id}`, token, { method: "DELETE" });
-      return { ok: r.status === 200, detail: `HTTP ${r.status}` };
+    await timeIt("提交验收", async (i) => {
+      const id = reviewIssues[i];
+      if (!id) return { ok: false, detail: "没有可用工作项" };
+      const r = await api(`/issues/${id}/reviews`, loadUser.token, {
+        method: "POST",
+        body: JSON.stringify({ completionNote: `${PREFIX} 完工说明`, evidenceUrls: [`https://example.com/${PREFIX}.png`] }),
+      });
+      const reviewId = r.body?.data?.id;
+      if (r.body?.code !== 200 || !reviewId) {
+        return { ok: false, detail: `HTTP ${r.status} ${JSON.stringify(r.body).slice(0, 120)}` };
+      }
+      reviewIds[i] = reviewId;
+      return { ok: true };
+    }),
+  );
+
+  results.push(
+    await timeIt("通过验收", async (i) => {
+      const id = reviewIds[i];
+      if (!id) return { ok: false, detail: "提交那步没拿到验收 id" };
+      const r = await api(`/issue-reviews/${id}/approve`, token, {
+        method: "PUT",
+        body: JSON.stringify({ note: `${PREFIX} 验收通过` }),
+      });
+      return { ok: r.body?.code === 200, detail: `HTTP ${r.status} ${JSON.stringify(r.body).slice(0, 100)}` };
     }),
   );
 }
+
+
+// 8. 写放大：分到每个 (action, targetType) 上，而不是只给一个总数
+//    为什么不用「总日志数 ÷ 总写次数」：一个比值会把三件事糊在一起——
+//    记工时**本来就不写日志**（分母里有它）、加评论写的是 `action=CREATE + targetType=COMMENT`
+//    （跟新建工作项撞在同一个 action 上）、删除又排在统计之后（分子里还没有它）。
+//    第一条是实测踩出来的：第一版把评论算成 `action=COMMENT`，查出来是 0 条，
+//    差点写成"评论不写日志"——实际它是 `CREATE + COMMENT`（`CommentController` 上的注解）。
+const logSteps = [
+  { label: "新建（含验收组的前置创建）", action: "CREATE", targetType: "ISSUE", calls: created.length },
+  { label: "加评论", action: "CREATE", targetType: "COMMENT", calls: ITERS },
+  { label: "更新", action: "UPDATE", targetType: "ISSUE", calls: ITERS },
+  { label: "移动", action: "MOVE", targetType: "ISSUE", calls: ITERS },
+  { label: "提交验收", action: "REVIEW_SUBMIT", targetType: "ISSUE", calls: loadUser ? ITERS : 0 },
+  { label: "通过验收", action: "REVIEW_APPROVED", targetType: "ISSUE", calls: loadUser ? ITERS : 0 },
+  { label: "记工时（预期 0）", action: "WORKLOG", targetType: "ISSUE", calls: ITERS },
+  { label: "删除（逻辑删除）", action: "DELETE", targetType: "ISSUE", calls: KEEP ? 0 : created.length },
+];
+
+/** 数本轮时间窗内每个 (action, targetType) 的日志条数。必须在删除之后调，否则 DELETE 永远是 0。 */
+async function countLogs() {
+  for (const s of logSteps) {
+    const q =
+      `/audit-logs?page=1&size=1&startTime=${encodeURIComponent(startedAt)}` +
+      `&action=${s.action}&targetType=${s.targetType}`;
+    const total = (await api(q, token)).body?.data?.total;
+    s.logs = typeof total === "number" ? total : 0;
+  }
+}
+
+// 9. 删除（默认清掉自己造的东西；--keep 留着给人看）
+//    注意：验收那组也进了 created，所以这里要删**全部**，但只把前 ITERS 个计入耗时样本。
+if (!KEEP) {
+  const deleted = [];
+  for (const [i, id] of created.entries()) {
+    const t0 = performance.now();
+    const r = await api(`/issues/${id}`, token, { method: "DELETE" });
+    const ms = Math.round(performance.now() - t0);
+    if (i < ITERS && r.status === 200) deleted.push(ms);
+  }
+  const sortedDel = [...deleted].sort((a, b) => a - b);
+  results.push({
+    label: "删除工作项（清场）",
+    ok: deleted.length > 0,
+    count: deleted.length,
+    p50: sortedDel.length ? pct(sortedDel, 50) : 0,
+    p95: sortedDel.length ? pct(sortedDel, 95) : 0,
+    max: sortedDel.length ? sortedDel[sortedDel.length - 1] : 0,
+    errors: deleted.length ? [] : ["删除全部失败"],
+  });
+}
+
+// 统计放在删除之后：DELETE 的日志是这一步产生的，先数就会永远读到 0
+await countLogs();
 
 const pad = (s, n) => String(s).padEnd(n);
 const sorted = [...results].sort((a, b) => b.p95 - a.p95);
@@ -263,21 +369,34 @@ for (const r of sorted) {
   );
 }
 
-if (logsPerWrite) {
-  const per = Number(logsPerWrite.perWrite);
-  const idxNote =
-    per > 2
-      ? "超过 2 就值得查：同一个动作是不是被切面和服务层各记了一遍？（v2.22.9 修的正是这个）"
-      : per >= 1
-        ? "1～2 之间属于正常：有的动作（比如改状态）一次会记两条。"
-        : "低于 1 属于正常：记工时这类操作本来就不写活动日志，删除又排在这次统计之后。";
+{
+  console.log("\n写放大（本轮时间窗内，activity_logs 按 action + targetType）：");
+  console.log(`  ${pad("步骤", 26)} ${pad("请求数", 8)} ${pad("日志数", 8)} ${pad("每条请求", 9)} 判据`);
+  console.log("  " + "-".repeat(80));
+  let sumWrites = 0;
+  let sumLogs = 0;
+  for (const s of logSteps) {
+    const per = s.calls > 0 ? (s.logs / s.calls).toFixed(2) : "-";
+    const verdict =
+      s.calls === 0
+        ? "本轮没跑（--keep 或没有压测账号）"
+        : s.action === "WORKLOG"
+          ? "记工时确实不写活动日志"
+          : s.logs > s.calls
+            ? "**> 1：有重复记账**（查是不是切面 + 服务层各写一条）"
+            : s.logs === s.calls
+              ? "1.0：一次请求一条日志"
+              : "少于请求数，正常";
+    console.log(`  ${pad(s.label, 26)} ${pad(s.calls, 8)} ${pad(s.logs, 8)} ${pad(per, 9)} ${verdict}`);
+    sumWrites += s.calls;
+    sumLogs += s.logs;
+  }
+  console.log(`  ${pad("合计", 26)} ${pad(sumWrites, 8)} ${pad(sumLogs, 8)} ${pad((sumLogs / Math.max(1, sumWrites)).toFixed(2), 9)}`);
   console.log(
-    `\n活动日志：本轮 ${logsPerWrite.writes} 次写 → 新增 ${logsPerWrite.total} 条日志` +
-      `（平均每次写 ${logsPerWrite.perWrite} 条）。activity_logs 挂 5 个索引（v2.22.9 删掉纯交税的 idx_project），` +
-      `每条日志都要维护 5 棵 B+ 树。${idxNote}`,
+    `\nactivity_logs 挂 5 个索引（v2.22.9 删掉纯交税的 idx_project），每条日志要维护 5 棵 B+ 树。` +
+      `\n上一轮修掉的那个 bug（切面 + 服务层各记一条 = 一次写两条）如果回来，这里会看到某一行的「每条请求」> 1。`,
   );
 }
-void targetId;
 console.log(`\n写入的工作项：${created.length} 个（${KEEP ? "--keep：留着了，记得手工删" : "已删除"}）`);
 
 const failed = results.filter((r) => !r.ok);

@@ -115,6 +115,8 @@ const issuesProbe = await api(`/board/${projectId}`, token);
 const someIssueId =
   issuesProbe.body?.data?.columns?.flatMap?.((c) => c.issues || [])?.[0]?.id || null;
 const someSprintId = (await api(`/sprints/project/${projectId}`, token)).body?.data?.[0]?.id || null;
+// 审计日志要按操作人筛，得先知道自己是几号（v2.22.9 加这三条：V27 换的就是它用的索引）
+const myUserId = (await api("/user/profile", token)).body?.data?.id || null;
 
 const targets = [
   { label: "看板（列+全部卡片）", path: `/board/${projectId}` },
@@ -141,6 +143,20 @@ const targets = [
     ? [
         { label: "燃尽图", path: `/sprints/${someSprintId}/burndown` },
         { label: "迭代概览", path: `/sprints/${someSprintId}/stats` },
+      ]
+    : []),
+  // v2.22.9：这三条以前没进探针，而 `activity_logs` 的索引就是为它们调的。
+  // 尺子不量自己要优化的东西，等于没优化——量完才发现"按操作人筛"在 100 万行上要 211ms。
+  { label: "审计日志（默认翻页）", path: "/audit-logs?page=1&size=20" },
+  ...(myUserId
+    ? [{ label: "审计日志（按操作人）", path: `/audit-logs?page=1&size=20&userId=${myUserId}` }]
+    : []),
+  ...(someIssueId
+    ? [
+        {
+          label: "历史动态（按对象）",
+          path: `/audit-logs/target?targetType=ISSUE&targetId=${someIssueId}&limit=50`,
+        },
       ]
     : []),
 ];

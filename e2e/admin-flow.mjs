@@ -157,12 +157,17 @@ check(
 );
 
 const idleOnly = await fetchTeam("?only=idle&pageSize=30");
+// 这条以前只在"全队不到 30 人"时成立：它拿 pageSize=30 去请求，却断言
+// 「筛出的总数 === 本页人数」。灌了 100 人的压测数据后立刻露馅（筛出 34 人 / 本页 30 人）。
+// 现在按分页口径断言：本页人数 === min(pageSize, 筛出总数)。
+// 真实团队一旦超过一页，旧写法就会把"功能正常"判成失败——检查点自己也要能扛住数据量。
+const idlePageSize = 30;
 check(
   "筛选在服务端生效（筛「空闲」后每个人 openCount 都是 0）",
   idleOnly.members.every((member) => member.openCount === 0) &&
-    idleOnly.memberTotal === idleOnly.members.length &&
+    idleOnly.members.length === Math.min(idlePageSize, idleOnly.memberTotal) &&
     idleOnly.memberTotal <= idleOnly.memberTotalAll,
-  `筛出 ${idleOnly.memberTotal} 人 / 全队 ${idleOnly.memberTotalAll} 人`,
+  `筛出 ${idleOnly.memberTotal} 人（本页 ${idleOnly.members.length}）/ 全队 ${idleOnly.memberTotalAll} 人`,
 );
 
 const trendCols = await adminPage.locator(".team-flow__trend-col").count();

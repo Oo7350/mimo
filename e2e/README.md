@@ -214,7 +214,7 @@ e2e 本体 5 分 39 秒），`two-instance` **1 分 49 秒**（串行启动 24 �
 
 ```bash
 mysql -u mimo -p mimo < tools/seed-load.sql      # 100 用户 / 5 项目 / 500 工作项 / 5000 活动日志
-node e2e/perf-probe.mjs --iters 10               # 18 个读接口的 p50 / p95 / max
+node e2e/perf-probe.mjs --iters 10               # 21 个读接口的 p50 / p95 / max（含审计页 2 条 + 按对象查历史）
 mysql -u mimo -p mimo < tools/cleanup-load.sql   # 清干净（跑全量 e2e 前必须清）
 ```
 
@@ -236,18 +236,21 @@ mysql -u mimo -p mimo < tools/cleanup-load.sql   # 清干净（跑全量 e2e 前
 读探针可以随便乱打（幂等、不改库），写探针不行——它**真的改库**，所以单独一个文件：
 
 ```bash
-mysql -u mimo -p mimo < tools/seed-load.sql              # 前置：要有「压测团队」
-node e2e/perf-write.mjs --iters 20                       # 6 个写接口 + 写放大
+mysql -u mimo -p mimo < tools/seed-load.sql              # 前置：要有「压测团队」+ load* 账号
+node e2e/perf-write.mjs --iters 20                       # 8 个写接口 + 按 (action,targetType) 分项的写放大
 node e2e/perf-write.mjs --iters 5 --keep                 # 保留造出来的工作项（默认删掉）
 mysql -u mimo -p mimo < tools/perf-cleanup-write.sql     # 物理清（接口删除只是逻辑删除）
 mysql -u mimo -p mimo < tools/cleanup-load.sql           # 再清量级数据
 ```
 
 - **第一纪律**：库里没有「压测团队」就 `exit 2`，绝不往演示库写脏数据。
-- 量 6 个接口：新建 / 更新 / 移动 / 评论 / 记工时 / 删除，各取 p50 / p95 / max；
-  另量「本轮 100 次写 → 新增多少条活动日志」。
-- 写放大的判据写在输出里：`> 2` 值得查（同一件事被记了两遍），`1～2` 正常，`< 1` 正常
-  （记工时本来就不写活动日志，删除又排在统计之后）。
+- 量 **8 个**接口：新建 / 更新 / 移动 / 评论 / 记工时 / 删除 + **提交验收 / 通过验收**，各取 p50 / p95 / max。
+  验收那两条要用**两个身份**（`IssueReviewService` 拦住"不能验收自己提交的结果"）：
+  探针登 `load001` 提交、再用 admin 通过，所以压测账号必须存在。
+- 写放大按 **`(action, targetType)` 分项**，每行对着代码里一个写入口。为什么不按 action 汇总：
+  第一版只查 `action=COMMENT` 得到 **0 条**，差点写下"评论不写活动日志"——评论其实是
+  `CommentController` 注解记的 `CREATE + targetType=COMMENT`，跟"新建"撞在同一个 action 上（BUG-158）。
+  现在每步都是 **1.00**、记工时 **0.00**；任何一行 **> 1** 就是"同一件事被记了两遍"。
 - **删除 ≠ 清场**：`DELETE /issues/{id}` 是逻辑删除（`deleted = 1`，行还在）。跑完必须用
   `tools/perf-cleanup-write.sql` 物理清——v2.22.9 第一次就栽在这上面：三轮之后 issues 619→689 行，
   下一轮读探针 85→140→155ms，差一点误判成"删索引把读搞慢了"（BUG-156）。
@@ -284,6 +287,23 @@ GROUP BY DATE(al.created_at);
 - **压测数据要长得像真数据**：第一版活动日志的 `detail` 写成 `压测活动 LOAD1-1 #123`，
   于是「移动到终态列」那条趋势查询在压测数据上一行都统计不到，量到的"几毫秒"是**空转**。
   现在 seed 写真实文案（`将 X 移动到 已完成`），末尾还多打一列 `move_to_done` 自证路径有数据。
+
+#### v2.22.9 补的一条：20 万行不算大，100 万行才看得见回表
+
+上一轮"读侧零损失"的结论量的是 20 万行影子表。把同一批查询顶到 100 万行（`tools/bench-activity-scale.sql`，
+约 90 秒跑完，两档一起打）才发现问题不是"缺索引"而是**索引最后一列不是排序键**：
+
+| 查询 | 20 万行 | 100 万行 | 换覆盖索引后 |
+|---|---|---|---|
+| 「历史动态」`WHERE target_type=? AND target_id=? ORDER BY created_at DESC LIMIT 50` | 10.4ms | **248ms**（冷缓冲池 1171ms） | **0.058ms** |
+| 审计页「按操作人筛」`WHERE user_id=? ORDER BY created_at DESC LIMIT 20` | 153ms | **211ms** | **0.025ms** |
+| 审计页默认翻页 | 0.03ms | 0.04ms | 不变（本来就盖住 `created_at`） |
+| 按时间切老数据（归档要用） | 55ms | **181ms** | 不变（唯一随行数线性涨的） |
+
+判据只有一条：`EXPLAIN ANALYZE` 里出现 `Covering index lookup … (reverse)` 才算对；
+出现 `Sort: … DESC` + `Index lookup` 就说明它在回表排序。写侧用
+`tools/bench-activity-write-ab.sql` 交替三轮验（窄 72.4ms vs 覆盖 63.9ms / 2000 行，**不退化**）。
+`V27` 就是这次改动的落地（索引条数没变，两条各加一列）。
 
 ## 覆盖范围（`main-chain.mjs`）
 

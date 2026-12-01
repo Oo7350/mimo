@@ -1,13 +1,15 @@
 # AGENTS.md
 
-> **当前状态（v2.22.9 · BUG-150~157 已收口）**
+> **当前状态（v2.22.9 · BUG-150~160 已收口）**
 >
-> - 后端单测 **244 项 / 35 套**全绿；e2e **15 套 148 检查点 + 3 探针**全绿，另有 `two-instance` 单独 job；空库启动自动建 **38 张表**。
-> - Bug 账 **157 条全修**（Critical 6 / High 53 / Medium 62 / Low 36），**KNOWN 0**。
-> - 写路径量到了：`activity_logs` 索引 **6 → 5**（删 `idx_project`；影子表 2 万行插入 1267.6 → 1126.3 ms，读侧 6 条查询零损失）；**一次写落的日志 2 → 1**；`target_id` 指向对象本身、同请求共用一个 `request_id`。
-> - 新探针 `e2e/perf-write.mjs` 量 6 个写接口 p50/p95 + 写放大；配套 `tools/perf-cleanup-write.sql` 物理清场（逻辑删除的残骸会污染下一轮读数）。
+> - 后端单测 **244 项 / 35 套**全绿；e2e **15 套 148 检查点 + 3 探针**全绿（其中一轮特意带着 100 人压测数据跑），另有 `two-instance` 单独 job；空库启动自动建 **38 张表**、跑 **27 个迁移脚本**。
+> - Bug 账 **160 条全修**（Critical 6 / High 53 / Medium 63 / Low 38），**KNOWN 0**。
+> - 写路径：`activity_logs` 索引 **6 → 5**（V26 删 `idx_project`；影子表 2 万行插入 1267.6 → 1126.3 ms）；**一次写落的日志 2 → 1**；`target_id` 指向对象本身、同请求共用一个 `request_id`。
+> - 第二轮补量（20 万 / 100 万行两档）：慢的不是"表太长"，是"排序键没进索引"——`idx_target`/`idx_user` 改成覆盖索引（**V27**，索引仍 5 个）：「历史动态」100 万行 **248ms → 0.058ms**、「按操作人筛审计」**211ms → 0.025ms**；写侧三轮 A/B 无退化（72.4 vs 63.9 ms / 2000 行）。
+> - **归档：量出来现在还不需要**——六条真实读查询都不随行数线性变慢，只有"按时间切老数据"线性涨（55 → 181ms）。触发条件写进决策表：行数 > 500 万或该扫描 > 500ms；现成脚本 `tools/archive-activity-logs.sql`（分批 5000 行搬进 `activity_logs_archive`，带 `@dry_run`），已在副本表上实跑验证（4 批搬走 6491 行）。
+> - `e2e/perf-write.mjs` 量 **8 个**写接口（补了提交/通过验收——验收不能自己批自己，所以用两个身份）；写放大按 `(action, targetType)` 分项，每步 **1.00**、记工时 **0**。
 > - 前端尺子（v2.22.8 起）：`probe-ui --gate` 覆盖 **12 页 + 11 浮层**四项全 0；`check-unstyled` 含 `--selftest`，报 **0 缺失 + 8 已核实 + 12 动态前缀全中**。
-> - CI 在真实 runner 上：run #26 / #27 / #28 / #30 / #31 / #32 / #33 / #34 / **#36 / #38** 全绿（#38 = v2.22.9 收尾，墙钟 **11m36s**：`e2e` 569 秒、`two-instance` 120 秒；#35 是 v2.22.8 的文档补记）。#29 是被新推送按 concurrency 取消的；**#37 是真红**（只改文档却红在 e2e，查出引导遮罩竞态 = BUG-157），不是 flake 也不是取消。
+> - CI 在真实 runner 上：run #26 / #27 / #28 / #30 / #31 / #32 / #33 / #34 / **#36 / #38 / #40** 全绿（#38 = 首轮收尾 11m36s；#40 = 第二轮 `05357d3` 11m00s，`e2e` 537 秒）。#29 是被新推送按 concurrency 取消的；**#37 是真红**（只改文档却红在 e2e，查出引导遮罩竞态 = BUG-157）。
 >
 > **这一轮做了什么（v2.22.9，经过见 `bug-log.md` 同名小节）**
 >
@@ -15,7 +17,9 @@
 > - **BUG-151**：切面 `targetId` 填的是**父对象** id（ISSUE 填 projectId、PROJECT 填 teamId、COMMENT 填 issueId、APPROVAL 填 teamId）→ 按对象查「历史动态」永远查不到；新对象的 id 只有返回值里有，统一改 `#result.data.id`。
 > - **BUG-152**：`request_id` 每行各自 `UUID.randomUUID()`，审计页「串联同请求」串的是空气，MOVE 干脆没填；改成一个 HTTP 请求内共享（优先 `X-Request-Id` 头）。
 > - **BUG-153**：`activity_logs.idx_project` 纯交税——先量再删（`tools/bench-activity-index.sql` A/B/C/D 四张影子表 + `tools/bench-activity-read.sql` 六条读查询对照），`V26` 删掉它；`idx_request_id` 省得更多但保功能，**不删**。
-> - **尺子自己撒谎（BUG-154/155/156）**：迁移收尾说"全部迁移完成"而 V2 每次启动失败两条语句；写探针时间窗用了 UTC（把 8 小时算成"本轮"）；写探针的"删除"是逻辑删除，残骸让读探针看起来退步 55ms。
+> - **BUG-159**：第二轮把量尺升到 20 万 / 100 万行才发现，`idx_target`/`idx_user` 的最后一列不是排序键 → 命中行全回表再 filesort（历史动态 100 万行 248ms、冷缓冲池 1171ms；按操作人筛 211ms）。**V27** 换成覆盖索引，索引仍是 5 个。
+> - **尺子自己撒谎（BUG-154/155/156/158）**：迁移收尾说"全部迁移完成"而 V2 每次启动失败两条语句；写探针时间窗用了 UTC（把 8 小时算成"本轮"）；写探针的"删除"是逻辑删除，残骸让读探针看起来退步 55ms；写放大按 action 汇总，把评论算成 0 条（评论其实是 `CREATE + targetType=COMMENT`）。
+> - **尺子跑不稳 / 尺子写死数据量（BUG-157/160）**：引导遮罩抢跑挡住看板卡片；「筛空闲」检查点假设全队不到一页（100 人时筛出 34 人 / 本页 30 人 → 红）。
 >
 > **更早的版本**：往下每条一段（v2.22.8 → v2.19.6），不删。
 >
@@ -179,6 +183,9 @@ Mimo is a lightweight Trello-like project management platform for small teams. I
 | **探针的时间窗必须和库里的时钟对齐** | 时间参数按**本地时间**格式化（`yyyy-MM-dd HH:mm:ss`），别用 `toISOString()` | `created_at` 是后端 `LocalDateTime.now()`（本地），探针给的是 UTC，在 +8 区等于把窗口往前挪 8 小时：显示"本轮 629 条"，真实是 80 条，比不量还糟（BUG-155） | 跨时区部署时两边都要显式带时区；这类错不会报错，只会给出一个"看着合理"的数字 |
 | **探针自己造的残骸必须能物理清掉** | 写探针的删除走业务接口（测的是接口），清场走 SQL 脚本（`tools/perf-cleanup-write.sql`，按前缀物理删） | 两者混成一步：软删的 70 行留在表里，下一轮读探针 85→140→155ms，差一点得出"删索引把读搞慢了"的错误结论（BUG-156） | 前缀是唯一凭据——探针标题前缀别改，改了清理脚本就找不到；清完要打行数证明清干净了 |
 | **尺子自己也要自测，而且要进 CI** | `tools/check-unstyled.mjs --selftest` 用临时夹具断言：报得出漏写的、不误报带变体的、有发现就 exit 1。CI 里**先自测再判红** | 判据改错的代价不是"报错"而是"安静地报干净"——这次自测当场抓到 BUG-148。静态工具没有运行时兜底，它坏了没人喊 | 自测夹具要跟着判据一起长；只测"能报"不测"不误报"等于只测了一半 |
+| **索引的最后一列不对，等于没有索引** | 凡是"按 A 过滤 + 按时间倒序取前 N 条"的查询，索引必须写成 `(A, created_at)`；判断依据看 `EXPLAIN ANALYZE` 里有没有 `Covering index lookup … (reverse)` | `idx_target (target_type,target_id)` 定位完还得回表取 `created_at` 再 filesort：100 万行 248ms（冷 1171ms）；`idx_user (user_id)` 直接被优化器放弃 → 倒扫 `idx_created_at` 边扫边过滤，211ms（BUG-159） | 覆盖索引不比窄索引贵：三轮 A/B 插入 72.4 vs 63.9ms，省掉的是随机回表。**索引条数没变，别把它当成"又加索引"** |
+| **量级决定结论，别用一个小表判"没问题"** | 至少量两档（20 万 / 100 万），并且把"冷缓冲池"那一档也打出来 | 第一轮量 20 万行得"读侧零损失"，其实那条查询的代价藏在回表里，20 万行只有 10ms、100 万行 248ms——**同一句话在错量级上就是错结论**（BUG-153 的结论被 BUG-159 修正） | 报告里同时写"冷/热"两个数；量完把影子表删掉，别留一堆 `al_scale_*` 在库里 |
+| **归档是最后手段，先看索引形状** | 决定归档前先问：慢的查询是"数据多"还是"索引不对"？只有"按时间切老数据"这类扫描会随行数线性涨 | 六条真实读查询在 100 万行下都被索引压平（0.04～38.7ms），只有归档扫描自己线性涨（55 → 181ms）→ 现在不归档；触发条件写成"行数 > 500 万或该扫描 > 500ms" | 归档脚本必须能试运行（`@dry_run`）、分批、搬进同结构表而不是删除；`LIMIT` 只认存储程序的局部变量，不认 `@var` |
 
 ### 颜色变量怎么选（照这张表，别自创）
 
@@ -318,8 +325,8 @@ node e2e/presence-source-label.mjs   # 在线人数"口径"文案（已并入 ru
 `theme-audit.mjs`（亮暗两套主题的对比度与浅色块）。三者都会被 `--probes` 一起跑。
 
 性能探针（要手动跑，不进 CI 红线，因为机器规格会变）：
-`perf-probe.mjs` 量 **读路径** 18 个接口（`--iters/--only/--budget`，慢不报错、跑挂报错）；
-`perf-write.mjs` 量 **写路径** 6 个接口 p50/p95 + **写放大**（每条写落几条活动日志）。
+`perf-probe.mjs` 量 **读路径** 21 个接口（`--iters/--only/--budget`，慢不报错、跑挂报错；含审计页 2 条 + 按对象查历史 1 条，因为 V27 换的就是它们用的索引）；
+`perf-write.mjs` 量 **写路径** 8 个接口 p50/p95 + **写放大**（按 `(action, targetType)` 分项，能看出"哪一步记了两条"）。
 
 ```bash
 # 写路径：需要先灌量级数据（要有「压测团队」），跑完清场
@@ -329,9 +336,23 @@ mysql -u mimo -p mimo < tools/perf-cleanup-write.sql   # 物理清（接口删�
 mysql -u mimo -p mimo < tools/cleanup-load.sql
 ```
 
-索引成本怎么量：`tools/bench-activity-index.sql`（四张影子表各插 2 万行比插入耗时）+
-`tools/bench-activity-read.sql`（同一批读查询在两种索引下逐条 `EXPLAIN ANALYZE`）。
-**删索引前必须两个都跑**——只看写侧会把"读侧退化"漏掉。
+索引成本怎么量（三件套，缺一个结论就可能是错的）：
+`tools/bench-activity-index.sql`（四张影子表各插 2 万行比插入耗时）+
+`tools/bench-activity-read.sql`（同一批读查询在两种索引下逐条 `EXPLAIN ANALYZE`）+
+`tools/bench-activity-scale.sql`（顶到 20 万 / 100 万行，两档一起看——**小表上的"零损失"经常是假象**）
++ `tools/bench-activity-write-ab.sql`（换索引前后交替三轮插 2000 行，单次测量量到的是冷热不是代价）。
+**删/换索引前必须都跑**——只看写侧会漏掉读侧退化，只看 20 万行会把回表代价漏掉。
+
+日志表要不要归档也用它量：`tools/bench-activity-scale.sql` 里第 7 条"按时间切老数据"就是归档扫描本身；
+真到阈值（> 500 万行或该扫描 > 500ms）用 `tools/archive-activity-logs.sql --dry_run`
+（分批搬进同结构 `activity_logs_archive`，不是删除）：
+
+```bash
+# 试运行（只报告待归档行数）
+mysql -u mimo -p mimo --init-command="SET @dry_run:=1; SET @keep_months:=12" < tools/archive-activity-logs.sql
+# 真跑（每批 5000 行，跑完报告主表/归档表行数）
+mysql -u mimo -p mimo --init-command="SET @keep_months:=12; SET @batch:=5000" < tools/archive-activity-logs.sql
+```
 
 **套件共用同一个开发库，彼此不独立**：曾出现"单独跑绿、连起来红"——`admin-flow` 挑了
 "最后一个成员列"，而别的套件注册的空闲账号正好排在最后（BUG-118）。选择器别假设"最后一个是什么"；
@@ -505,7 +526,7 @@ All v2.15 AI roadmap items are implemented. Future work may replace the lexical 
 
 ## Version History
 
-### v2.22.9 — 写路径：一条写记了两条日志，一个索引纯交税（BUG-150~157）(2026-12-01)
+### v2.22.9 — 写路径：一条写记了两条日志，一个索引纯交税（BUG-150~160）(2026-12-01)
 
 上一轮收尾留的下一步是"把写路径量一遍，看 `activity_logs` 的索引要不要收敛"。结果不是调优，
 是**发现写路径有一半的日志是重复的**——量一件事之前，先得确认它是不是真的只干了一次。
@@ -551,8 +572,35 @@ All v2.15 AI roadmap items are implemented. Future work may replace the lexical 
 查 `/audit-logs/target` 各命中 1 条（改前 0 条）。后端 **244 项**测试（新增 `ActivityLogServiceTest` 7 条）、
 e2e **15/15 套 148/148 条 3/3 探针**、`probe-ui --gate` 四项全 0。
 
+#### 第二轮：把量尺升到百万行，索引形状才是那个真问题（BUG-158~160）
+
+7. **BUG-158（Low）写探针的写放大口径糊了两件事**：改成 8 项（补提交/通过验收）时顺手把
+   "总日志 ÷ 总写" 换成分项统计，第一版查 `action=COMMENT` 得 **0 条**，差点写下"评论不写日志"。
+   实际评论是 `CommentController` 注解记的 `CREATE + targetType=COMMENT`，跟"新建"撞在同一个 action 上。
+   改成按 `(action, targetType)` 分项、统计挪到删除之后 → 每步 **1.00**、记工时 **0.00**、合计 200 写 → 180 条。
+   验收那两条也补上了（提交人不能验收自己，所以探针用 `load001` 提交、admin 通过）：37/88ms、30/47ms。
+8. **BUG-159（Medium）两个索引没带排序列**：`tools/bench-activity-scale.sql` 把影子表顶到
+   20 万 / 100 万行，六条真实读查询各量一遍，才发现第一个 bug 153 那轮"读侧零损失"只是**量级太小**：
+   - 「历史动态」`WHERE target_type=? AND target_id=? ORDER BY created_at DESC LIMIT 50`：
+     20 万 10.4ms → 100 万 **248ms**（冷缓冲池 1171ms）——`idx_target` 定位到 2020 行后**全部回表**再 filesort；
+   - 「按操作人筛审计」：20 万 153ms → 100 万 **211ms**——优化器干脆放弃 `idx_user`，倒扫 `idx_created_at` 边扫边过滤。
+   修法 `V27__activity_log_covering_indexes.sql`：`idx_target → (target_type,target_id,created_at)`、
+   `idx_user → (user_id,created_at)`，**索引还是 5 个**。量后：`Covering index lookup … (reverse)`，
+   0.096 / 0.058ms 与 0.032 / 0.025ms（100 万行比 20 万行还快，因为只读索引页）。
+   写侧用 `tools/bench-activity-write-ab.sql` 交替三轮验过：窄 72.0/69.9/75.4ms vs 覆盖 65.6/67.2/59.0ms（不退化）。
+   顺手记下没做的：`WHERE project_id=? ORDER BY created_at DESC` 只能吃复合索引前缀，100 万行 38.7ms，暂不建第 6 个索引。
+9. **归档决策（不是 bug）**：六条查询里只有"按时间切老数据"随行数线性涨（55 → 181ms），
+   其余都被索引压平 → **现在不归档**，触发条件 = 行数 > 500 万或该扫描 > 500ms；
+   脚本 `tools/archive-activity-logs.sql`（每批 5000 行搬进同结构 `activity_logs_archive`，`@dry_run` 可试运行），
+   在 `activity_logs_copy` 上实跑验证：4 批搬 6491 行、主表剩 798。
+   顺带记两个坑：`LIMIT` 不认用户变量（要搬进存储程序的局部变量）；`mysql -e` 里不能 `SOURCE`（用 `< file` 或 `--init-command`）。
+10. **BUG-160（Low）检查点写死了数据量**：带着 100 人压测数据跑全量 e2e，「管理员视角」第一次红——
+    `筛「空闲」` 用 `pageSize=30` 请求却断言"筛出总数 === 本页人数"（34 vs 30）。
+   功能是对的，是检查点假设了"全队不到一页"；改成 `members.length === min(pageSize, memberTotal)`。
+   改后 `admin-flow` 26/26、全量 e2e **15/15 套 148/148 条**（带压测数据）。
+
 **没做的**：`MigrationRunner.summary()` 仍看不见语句级失败（要先修 V2 才敢改口径）；
-没做重压（并发写 / 日志表百万行），结论只在这个量级成立。
+没做并发重压（多进程同时写），也没在千万行上量；`(project_id, created_at)` 那条索引没建。
 
 **CI**：run #36（`b9416cf`）两个 job 全绿，墙钟 **12m16s**（`e2e` 608 秒 / 30 step、`two-instance` 123 秒 / 17 step）；
 紧接着 run #37（`624f0f0`，只改文档）**红在 e2e**，查出 BUG-157 并按上面第 6 条修好；
