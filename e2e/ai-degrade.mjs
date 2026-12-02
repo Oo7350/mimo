@@ -97,6 +97,16 @@ async function ctxNote() {
 }
 
 /**
+ * 把失败压成一行（v2.22.10）。
+ *
+ * 为什么：Playwright 的异常消息是多行的（`TimeoutError: … exceeded.` 换行 `  - waiting for locator…`），
+ * 写进日志后 CI 的「失败原因写进注解」是 `grep` 逐行取，只拿到第一行——run #54 的注解里就只剩
+ * `TimeoutError: page.waitForSelector: Timeout 20000ms exceeded.`，`｜ url=… 页面="…"` 那段现场
+ * 正好被切掉，于是"红了但看不见为什么"。压成一行之后，细节能完整活到注解里。
+ */
+const oneLine = (e, max = 160) => String(e).replace(/\s+/g, " ").trim().slice(0, max);
+
+/**
  * 带步骤名的点击（v2.22.9，BUG-157）。
  *
  * 为什么需要它：CI run #37 只报了一句 `locator.click: Timeout 30000ms exceeded.`，
@@ -157,7 +167,7 @@ try {
     );
   } catch (e) {
     await page.screenshot({ path: path.join(SHOTS, "ai-1-notice.png") });
-    rec("1.AI 未配置提示条", false, `${String(e).slice(0, 120)} ｜ ${await ctxNote()}`);
+    rec("1.AI 未配置提示条", false, `${oneLine(e)} ｜ ${await ctxNote()}`);
   }
 
   // ---- 用例 2：发消息得到中文说明 ----
@@ -174,7 +184,7 @@ try {
     rec("2.对话返回友好说明", n > 0 && friendly && !leaked, `bubbles=${n} reply=${reply.slice(0, 50)}`);
   } catch (e) {
     await page.screenshot({ path: path.join(SHOTS, "ai-2-chat.png") });
-    rec("2.对话返回友好说明", false, `${String(e).slice(0, 120)} ｜ ${await ctxNote()}`);
+    rec("2.对话返回友好说明", false, `${oneLine(e)} ｜ ${await ctxNote()}`);
   }
 
   // ---- 用例 3：润色失败不改写描述 ----
@@ -212,7 +222,7 @@ try {
     );
   } catch (e) {
     await page.screenshot({ path: path.join(SHOTS, "ai-3-polish.png") });
-    rec("3.润色失败不改写正文", false, `${String(e).slice(0, 120)} ｜ ${await ctxNote()}`);
+    rec("3.润色失败不改写正文", false, `${oneLine(e)} ｜ ${await ctxNote()}`);
   }
 } finally {
   await page.screenshot({ path: path.join(SHOTS, "ai-final.png") });
