@@ -439,11 +439,17 @@ public class WorkbenchService {
         }
         // 终态列名仍然是 Java 侧按 BoardColumnRules 算出来的（判定只在一处），
         // SQL 只负责"把描述里的目标列名和这个项目现有的列名对一下"。
+        // v2.22.10：原来是 for 里逐个项目调 terminalColumnsOf（7 个项目 = 7 条 SQL），
+        // 现在一条 `project_id IN (...)` 取完这几个项目的列再在内存里分组。
         Map<Long, Set<String>> terminalCache = new HashMap<>();
-        Set<String> terminalNames = new HashSet<>();
-        for (Long projectId : projectIds) {
-            terminalNames.addAll(terminalColumnsOf(projectId, terminalCache));
+        for (Long projectId : projectIds) terminalCache.put(projectId, new HashSet<>());
+        for (BoardColumn column : boardColumnMapper.selectList(
+                new LambdaQueryWrapper<BoardColumn>().in(BoardColumn::getProjectId, projectIds))) {
+            Set<String> names = terminalCache.computeIfAbsent(column.getProjectId(), key -> new HashSet<>());
+            if (BoardColumnRules.isTerminalName(column.getName())) names.add(column.getName());
         }
+        Set<String> terminalNames = terminalCache.values().stream()
+                .flatMap(Set::stream).collect(Collectors.toSet());
         if (!terminalNames.isEmpty()) {
             for (ActivityLogMapper.TrendCountRow row
                     : activityLogMapper.countMovedToTerminalByDay(projectIds, since, terminalNames)) {
@@ -463,23 +469,6 @@ public class WorkbenchService {
         String target = detail.substring(idx + ("移动到".length())).trim();
         if (target.isEmpty()) return null;
         return target;
-    }
-
-    /**
-     * 这个项目的**终态列名集合**（每次调用只查一次库，按项目缓存）。
-     *
-     * <p>一开始写的是"按（项目, 列名）逐个查"，一天几十条事件就是几十次往返；
-     * 而且把判定逻辑靠 SQL 的 where 保证，单测里 mock 一粗就会误判。现在把项目的列一次取回来，
-     * 判定留给 {@link BoardColumnRules}：既少查库，判定也只在一处。</p>
-     */
-    private Set<String> terminalColumnsOf(Long projectId, Map<Long, Set<String>> cache) {
-        if (projectId == null) return Set.of();
-        return cache.computeIfAbsent(projectId, key -> boardColumnMapper.selectList(
-                        new LambdaQueryWrapper<BoardColumn>().eq(BoardColumn::getProjectId, key))
-                .stream()
-                .filter(column -> BoardColumnRules.isTerminalName(column.getName()))
-                .map(BoardColumn::getName)
-                .collect(Collectors.toSet()));
     }
 
     private List<TrendPointVO> emptyTrend() {

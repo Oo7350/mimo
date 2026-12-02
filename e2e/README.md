@@ -27,7 +27,7 @@ node e2e/run-all.mjs --base http://localhost:5173 --api http://localhost:8080/ap
   `presence-source-label.mjs` 用拦截接口的方式覆盖两种口径，不依赖真实 Redis。
 - 跑完执行 `e2e/cleanup-residue.sql` 清临时账号（`run-all` 结束会提醒）。
 
-当前清单（**15 套 148 条 + 3 探针**，另有 probe-ui.mjs / perf-probe.mjs / perf-write.mjs 三个单独跑的探针）：
+当前清单（**15 套 148 条 + 3 探针**，另有 probe-ui.mjs / perf-probe.mjs / perf-write.mjs / query-probe.mjs 四个单独跑的探针）：
 
 | 套件 | 条数 | 覆盖 |
 |---|---|---|
@@ -256,6 +256,31 @@ mysql -u mimo -p mimo < tools/cleanup-load.sql           # 再清量级数据
   下一轮读探针 85→140→155ms，差一点误判成"删索引把读搞慢了"（BUG-156）。
 - **时间窗不能用 UTC**：库里 `created_at` 是本地时间，探针若用 `toISOString()`，
   在中国机器上等于把窗口往前挪 8 小时，"本轮 629 条"其实是"最近 8 小时 629 条"（BUG-155）。
+
+### 查询次数：`query-probe.mjs`（v2.22.10 新增）
+
+`perf-probe` 量毫秒，`query-probe` 量**条数**——「一个请求到底查了几次库」。
+接口可以很快但每次打 60 条 SQL（数据再长一点就塌），也可以很慢但只查 2 条（那是索引或计算的问题）。
+
+```bash
+mysql -u mimo -p mimo < tools/seed-load.sql       # 前置：有「压测团队」数字才代表量级
+node e2e/query-probe.mjs                          # 26 个接口，按查询条数倒序
+node e2e/query-probe.mjs --only workbench         # 只量名字/路径匹配的
+node e2e/query-probe.mjs --budget 5               # 任一接口 > 5 条就 exit 1（默认不设门槛）
+mysql -u mimo -p mimo < tools/cleanup-load.sql
+```
+
+- **怎么算的**：`SHOW GLOBAL STATUS` 里 `Com_select / Com_insert / Com_update / Com_delete`
+  在一次请求前后的差值。前提是**单请求串行**（探针自己就是一个客户端），跑的时候别开别的写入。
+- **为什么要连 mysql 客户端**：它得自己读全局计数器，所以认 `MYSQL_BIN`（本机路径见仓库外的
+  `LOCAL-ENV.md`）、`MIMO_DB_USERNAME` / `MIMO_DB_PASSWORD`（密码走 `MYSQL_PWD`，不落命令行）。
+  连不上或半路有接口 4xx/5xx 都 `exit 2`——尺子自己坏了要先修，别把数字当真。
+- **判据是量出来的**：≤5 正常（鉴权 + 主查询 + 几个计数）、6~9 偏多、≥10 要解释。
+  一行「≥10」有两种含义：N+1（列表里每条又查一次），或者权限判定被反复调用——看差值随数据量变不变就能分辨。
+- **v2.22.10 靠它挖到的**（压测数据、7 个项目）：`/projects/my` 17 条（每个项目各查一次用户+团队）、
+  `/workbench/team` 28 条（其中 7 条是逐项目查看板列）、`/analytics/{id}/cfd` 17 条（**读接口在写库**：
+  每次请求 DELETE + 4 条 INSERT 重算今天快照）。修完分别是 **5 / 22 / 6**。
+- **它不进 CI**：CI 的 runner 上没有 mysql 客户端、也没有灌好的量级数据；本地量、把数字写进文档比较划算。
 
 ### 索引这一层：条数降下来之后，要改看执行计划（v2.22.4）
 

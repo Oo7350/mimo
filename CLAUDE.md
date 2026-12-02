@@ -1,12 +1,22 @@
 # CLAUDE.md
 
+> **当前状态（v2.22.10 · BUG-163~165 已收口）** — 后端 **247 项 / 35 套**测试全绿；e2e **15 套 148 检查点 + 3 探针**全绿（另有 `two-instance` 单独 job）；空库启动自动建 **38 张表**、跑 **27 个迁移脚本**；Bug 账 **165 条全修**（Critical 6 / High 53 / Medium 65 / Low 41）、KNOWN **0**；**查询条数**（新探针 `e2e/query-probe.mjs`，26 个接口）：修掉三处 N+1 后 我的工作台 **33 → 21**、全员任务流 **28 → 22**、累积流图 **17 → 6**、项目列表 **17/13 → 5/5**；写路径仍是「一次写落 1 条日志 + `activity_logs` 5 个索引（V26 删 `idx_project`、V27 换 2 条覆盖索引）」，「历史动态」100 万行 0.058ms；**归档量出来不需要**（阈值 > 500 万行 / 归档扫描 > 500ms，脚本已备好）；前端尺子 `probe-ui --gate` 四项全 0；CI 真实 runner **#45~#49 连续全绿**（#47 `a086985` 12m42s、#49 `79e03ce` 12m49s），**#51（`c5f8c6b`）11m12s 全绿**；#50 红过一次但同内容 #51 全绿（判为 runner 抖动，见 `bug-log.md`）。
+>
+> **这一轮（v2.22.10）在干什么**：把「一个请求到底查了几次库」量成数字。上一轮留的下一步是"继续扫循环里查库"，但这轮没照 grep 结果逐个怀疑，而是先写 `e2e/query-probe.mjs`（`SHOW GLOBAL STATUS` 的 `Com_select/insert/update/delete` 前后差值，26 个接口按条数倒序）——**一量发现最贵的三处里有两处不在循环里**：`ProjectService.toVO` 每个项目各查一次用户和团队（BUG-163，`/projects/my` 17 → 5）、`buildTrend` 里逐项目查看板列（BUG-164，`/workbench/team` 28 → 22）、`getCfd` **每次读都 DELETE + 4 条 INSERT 重算今天那张快照**（BUG-165，17 → 6，读接口在写库）。顺手抓到自己的错：探针第一版把"鉴权 + 主查询"的 5 条也喊成 N+1，按量出来的分布重新定档（≤5 / 6~9 / ≥10）。还没做：`filterTeamAdmins` 固定 `4 + 2×团队` 条，占 `/workbench/team` 剩下 22 条里 8 条，要压下去得做**请求级缓存**。
+>
+> **写这一段的规矩**：「当前状态」只放当轮的数字与结论，条目化、别超过 10 行；完整经过写进 `bug-log.md` 版本段，原文塞进下面的 `<details>` 折叠起来——**不删**。这样新加一段不用重写上面全部内容。
+
+<details>
+<summary>v2.22.9 的「当前状态」段（原样保留，不删）</summary>
+
 > **当前状态（v2.22.9 · BUG-150~162 已收口）** — 后端 **244 项 / 35 套**测试全绿；e2e **15 套 148 检查点 + 3 探针**全绿（其中一轮带着 100 人压测数据跑，另有 `two-instance` 单独 job）；空库启动自动建 **38 张表**、跑 **27 个迁移脚本**；Bug 账 **162 条全修**（Critical 6 / High 53 / Medium 63 / Low 40）、KNOWN **0**；写路径：`activity_logs` 索引 **6 → 5**（V26 删 `idx_project`）+ **2 个换成覆盖索引**（V27），「历史动态」100 万行 **248ms → 0.058ms**、「按操作人筛审计」**211ms → 0.025ms**，**一次写落的日志 2 → 1**；**归档量出来不需要**（触发条件 > 500 万行 / 归档扫描 > 500ms，脚本 `tools/archive-activity-logs.sql` 已备好并实跑验证）；前端尺子 `probe-ui --gate` 四项全 0；CI 真实 runner **run #42 全绿**（`d3d4c2e`，墙钟 13m49s：`e2e` 646 秒 / `two-instance` 101 秒；比 #40 多的 109 秒里 77 秒是 `安装 Playwright` 没命中缓存，逐 step 对比过）；收尾的 **run #44（`f28b5db`，只改文档）也全绿** 12m8s。
 >
 > **这一轮（v2.22.9）在干什么**：量写路径，然后按数字决定索引怎么收敛。第一轮发现一次写落**两行**日志（切面一条 + 服务层一条，且切面的 `target_id` 填的是父对象 id、`request_id` 每行随机）→ 新增 `service/ActivityLogService` 当**唯一写入口**，5 个重复注解去掉，`V26` 删掉纯交税的 `idx_project`。第二轮把量尺升到 20 万 / 100 万行才发现真正的问题不是"表太长"而是**索引最后一列不是排序键**：`idx_target`/`idx_user` 定位完还要全量回表 + filesort（历史动态 100 万行 248ms、冷缓冲池 1171ms；按操作人筛 211ms）→ `V27` 换成覆盖索引（索引仍 5 个），读侧掉到 0.1ms 量级、写侧交替三轮 A/B 无退化。归档用同一把尺子量完：六条真实查询都被索引压平，只有"按时间切老数据"线性涨（55→181ms）→ **现在不归档**，只留触发阈值 + 分批脚本。顺手三个「尺子」问题：写放大按 action 汇总把评论算成 0 条（评论其实是 `CREATE+COMMENT`）、e2e「筛空闲」检查点假设全队不到一页（100 人时 34 vs 30 直接红）、以及上一轮的引导遮罩竞态。
 >
 > **更早的版本**：往下每条一段，不删。
 >
-> **写这一段的规矩**：「当前状态」只放当轮的数字与结论，条目化、别超过 10 行；完整经过写进 `bug-log.md` 版本段，原文塞进下面的 `<details>` 折叠起来——**不删**。这样新加一段不用重写上面全部内容。
+
+</details>
 
 <details>
 <summary>v2.22.9 原始记录（当时一口气写下来的那段，保留不删）</summary>
@@ -124,17 +134,20 @@ Mimo is a lightweight Trello-like project management platform for small teams. I
 - **Deployment**: Docker Compose (Nginx + Spring Boot + MySQL + Redis)
 - **Build**: Maven (backend), npm (frontend)
 
-## Local Environment (oo7350's machine)
+## Local Environment
 
-| Tool | Path / Version |
-|------|---------------|
-| Java 21 | `D:\Java\jdk-21` (21.0.5 LTS) |
-| Maven 3.6.1 | `D:\maven\apache-maven-3.6.1` |
-| MySQL 8.0.33 | `D:\MySQL\MySQL Server 8.0\` (root password: `336699`, local service) |
-| Redis | Native Windows, `localhost:6379` (auto-started) |
-| Node | v22.22.2, npm 10.9.7 |
-| Python | 3.10+ |
-| Docker | **Not available** — use native MySQL/Redis instead |
+> 仓库里只写「需要什么」，具体装在哪、什么口令**不进仓库**——放在仓库外的 `LOCAL-ENV.md`
+> （同目录还有一份给本机用的环境变量脚本）。换机器、换人时这份文件不跟着走，也不会被误读。
+
+| 需要 | 版本 / 说明 |
+|------|------------|
+| JDK | 17+（CI 用 17；本机若装 21 也能跑，`mvn` 认 `JAVA_HOME`） |
+| Maven | 3.6+（仓库自带 wrapper 时优先用它） |
+| MySQL | 8.0+（迁移链用到 `8.0` 的语法；本机 root 口令自己定，别写进仓库） |
+| Redis | 可选，`localhost:6379`；连不上自动退回进程内实现 |
+| Node | 20+（e2e 与前端都用它，本机实测 v22 可用） |
+| Python | 3.10+（`tools/*.py` 两个小工具） |
+| Docker | 本机没有，用原生 MySQL/Redis |
 
 **Important**: Docker is not installed on this machine. Always use the local MySQL and Redis services. Set `JAVA_HOME=D:\Java\jdk-21` before running Maven (the system default is Java 8).
 

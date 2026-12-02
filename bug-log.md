@@ -4,6 +4,88 @@
 
 ---
 
+## v2.22.10 — 一个请求到底查了几次库：三个 N+1 量出来再修掉（BUG-163~165）(2026-12-02)
+
+#### 这一轮一览（BUG-163~165）
+
+| # | 严重度 | 一句话 | 关键数字 / 落点 |
+|---|---|---|---|
+| 163 | Medium | **项目列表是 N+1**：`toVO` 每个项目各查一次用户、一次团队 | 7 个项目 = **14 条** `SELECT … WHERE id=?`；`/projects/my` **17 次查询/请求**、`/projects/team/{id}` 13 → 批量后各 **5** |
+| 164 | Low | 趋势图的「终态列名」按项目逐个查 | `/workbench/team` 7 个项目 = 7 条 `board_columns`，一条 `project_id IN (…)` 就够：**28 → 22** |
+| 165 | Medium | **读接口在写库**：累积流图每次请求都重算今天那张快照 | 一次 `/analytics/{id}/cfd` = 4 条 INSERT + 1 条 DELETE + 把该项目**全部**工作项搬进内存；**17 → 6** |
+
+**这一轮的尺子是新写的一支**：`e2e/query-probe.mjs` —— 用 `SHOW GLOBAL STATUS` 的
+`Com_select/insert/update/delete` 前后差值，量「一个请求到底查了几次库」。在压测数据上
+（100 用户 / 5 项目 / 500 工作项 / 5000 日志，管理员可见 7 个项目）跑 26 个接口：
+
+| 接口 | 修前 | 修后 |
+|---|---|---|
+| 我的工作台 | 33 | **21** |
+| 全员任务流（分页 8 人） | 28 | **22** |
+| 累积流图（CFD） | 17 | **6** |
+| 项目列表（我参与的） | 17 | **5** |
+| 项目列表（团队） | 13 | **5** |
+
+**分组**：真 N+1 = 163、164 ｜ 读路径偷偷写 = 165 ｜ 尺子第一版自己撒谎 = 见末尾（判据把「正常的一次性查询」也喊成 N+1，改判据不记编号）。
+
+> 上一轮收尾时留下的下一步写的是「继续扫『循环里查库』，`WorkbenchService` 之外还有若干 `for (…) mapper.select*`」。
+> 这轮没有照着 grep 结果逐个怀疑，而是先把「几次库」量成数字——**一量才发现最贵的三处里有两处不在循环里**，
+> 而在 `stream().map(this::toVO)` 和一函数一名里（`ensureTodaySnapshot`）。
+
+### BUG-163: 项目列表每个项目各查一次用户和团队 [Medium]
+
+- **现象**：`e2e/query-probe.mjs` 在压测数据上量到 `/projects/my` **17 次查询/请求**、
+  `/projects/team/{id}` **13 次**，而这两个接口只是「列项目」。切换数据量立刻露馅：
+  演示库（2 个项目）时是 7 次，压测数据（7 个项目）时 17 次——**多出来的正好是每个项目 2 条**。
+- **根因**：`ProjectService.toVO` 里 `userMapper.selectById(ownerId)` + `teamMapper.selectById(teamId)`，
+  两个列表接口都是 `stream().map(this::toVO)`。项目越多，单行查询越多；前端列表页一刷新就是 N 组往返。
+- **修复**：新增 `toVOs(List<Project>)`，把 `ownerId`/`teamId` 去重后各做一次 `selectBatchIds` 再拼 VO；
+  单个项目的 `toVO` 转调它（行为不变，仍是 2 条）。`listByTeam` / `listByUser` 改用批量版。
+- **数字**：`/projects/my` **17 → 5**、`/projects/team/{id}` **13 → 5**、`/workbench/my` **33 → 21**
+  （工作台的项目卡片走同一条映射）。
+- **守住它**：新增 `ProjectServiceTest`（2 条）——钉的是**查询次数**：
+  `verify(userMapper, times(1)).selectBatchIds(any())` + `verify(userMapper, never()).selectById(any())`，
+  3 个项目 / 2 个负责人 / 2 个团队的情况下列表照常拼出名字。
+
+### BUG-164: 趋势图的终态列名按项目逐个查 [Low]
+
+- **现象**：`/workbench/team` 量到 28 次查询，其中 `select … from board_columns WHERE (project_id = ?)` **7 条**。
+- **根因**：`buildTrend` 里 `for (Long projectId : projectIds) terminalNames.addAll(terminalColumnsOf(projectId, cache))`，
+  缓存只保证「同一个项目不重复查」，跨项目仍是一次一条。
+- **修复**：一条 `board_columns WHERE project_id IN (…)` 取回这几个项目的列，在内存里按 `project_id` 分组，
+  终态判定仍交给 `BoardColumnRules`（判定只在一处，SQL 不参与判定）。逐项目的私有方法随之删掉，
+  原因写在替换处的注释里。
+- **数字**：`/workbench/team` **28 → 22**（剩下的 8 条是权限判定，见下）。
+
+### BUG-165: 累积流图每次读都重算今天那张快照，读接口在写库 [Medium]
+
+- **现象**：`/analytics/{id}/cfd` 量到 17 次查询，逐条抓出来是：`select issues（整项目）`、
+  `select issue_reviews`、`DELETE delivery_daily_snapshots WHERE project_id=? AND snapshot_date=?`、
+  **4 条 INSERT**（四种状态各一行）。一个只读接口，每刷一次页面就删了重写今天的快照。
+- **根因**：`getCfd` 无条件调 `refreshTodaySnapshot(projectId)`。而快照本来就是**事件驱动**的——
+  看板移动、验收提交/通过、迭代规划三处都会主动刷新（`BoardService` / `IssueReviewService` / `SprintPlanningService`）。
+  读路径再算一遍纯属重复劳动，成本还跟项目规模成正比（要把该项目全部工作项搬进 JVM）。
+- **修复**：新增 `ensureTodaySnapshot`，只在「今天这张快照还不存在」时补算（新项目、跨天）。
+  判断成本 = 1 条按 `(project_id, snapshot_date)` 命中索引的 `EXISTS`。
+- **数字**：`/analytics/{id}/cfd` **17 → 6**，且不再产生 INSERT/DELETE。
+- **守住它**：`DeliveryAnalyticsServiceTest` 加 2 条——「今天已有快照时不该删/插/搬全量工作项」
+  （`verify(never()).delete/insert`、`verify(issueMapper, never()).selectList`）、
+  「真的缺快照时仍旧补：1 次 DELETE + 4 条 INSERT」。
+
+**这一轮没修的、以及为什么**：
+
+- **权限判定（`filterTeamAdmins`）固定 4 + 2×团队 条查询**，是 `/workbench/team` 剩下 22 次里最大的一块。
+  要压下去得做**请求级缓存**（一次请求内同一 `(用户, 权限码)` 只查一次）。这是跨接口的公共改造，
+  顺手改会把权限口径的风险面放大——留给下一轮，先在计划书里立条目。
+- **`/workbench/my` 的 21 次**：除了 3 条 `users WHERE id=?`、2 条 `issues WHERE id=?` 属于同一请求内
+  重复取同一行，其余是各不相同的单条查询（工作项、迭代、待验收、变更申请、工时、通知），不是 N+1。
+- **尺子第一版判据自己撒谎**：最初把 ≥5 一律标成「⚠ 疑似 N+1」，结果 `工作流配置 5`、`评论列表 5`
+  这种「鉴权 + 主查询 + 关联」的正常接口也被喊成 N+1。改成按量出来的分布定档
+  （≤5 正常 / 6~9 偏多 / ≥10 要解释），并把「为什么是这个阈值」写进脚本头部。
+  属于工具进主干前自己改掉，按既往口径只记段落、不单列编号。
+
+---
+
 ## v2.22.9 — 写路径：一条写记了两条日志，一个索引纯交税（BUG-150~162）(2026-12-01)
 
 #### 这一轮一览（BUG-150~162）
@@ -3181,7 +3263,7 @@ KNOWN-024 剩下的唯一风险是"Windows 上绿、Linux runner 上红"。既�
   3. 服务器上 `calendar_events` 表已存在（V6 手工合并过）但**缺 `team_id` 列**（V7 没跑）
   4. `CalendarEventService.selectByUserAndDateRange` 在 SQL 中 select `team_id` → MySQL 报 `Unknown column 'team_id'` → 异常冒泡成 500
 - **修复**:
-  1. **服务器端立即执行**: `mysql -u root -p336699 mimo -e "ALTER TABLE calendar_events ADD COLUMN team_id BIGINT NULL AFTER user_id; CREATE INDEX idx_calendar_events_team_id ON calendar_events(team_id);"`
+  1. **服务器端立即执行**: `mysql -u root -p <库名> -e "ALTER TABLE calendar_events ADD COLUMN team_id BIGINT NULL AFTER user_id; CREATE INDEX idx_calendar_events_team_id ON calendar_events(team_id);"`（口令交互输入，别写在这里）
   2. **代码侧改进（待办）**: 启用 Flyway 自动化迁移 / 把 V6+V7 合并到 `init.sql` 并挂卷
 - **教训**: Docker 持久卷 + init.sql 是"一次性"模式，后续每次 schema 变更必须有自动化迁移工具接管
 
@@ -4090,14 +4172,15 @@ KNOWN-024 剩下的唯一风险是"Windows 上绿、Linux runner 上红"。既�
 |---------|------|
 | Critical | 6 |
 | High | 53 |
-| Medium | 63 |
-| Low | 40 |
-| **已修复（BUG 条目）** | **162** |
+| Medium | 65 |
+| Low | 41 |
+| **已修复（BUG 条目）** | **165** |
 | **已知未修复（KNOWN 条目）** | **0** |
-| **总计** | **162** |
+| **总计** | **165** |
 
 | 版本段 | BUG 条数 |
 |--------|---------|
+| v2.22.10 — 一个请求到底查了几次库：项目列表 N+1 / 趋势图逐项目查列 / 累积流图读接口写库（BUG-163~165）(2026-12-02) | 3 |
 | v2.22.9 — 写路径：一次写落两条日志 / 切面 target_id 填错 / 索引纯交税 / 排序键没进索引 / 尺子自己撒谎（BUG-150~162）(2026-12-01) | 13 |
 | v2.22.8 — 静态尺子扩到动态类名：SCSS 嵌套真解析 + 动态前缀反查 + 尺子自测进 CI（BUG-147~149）(2026-11-29) | 3 |
 | v2.22.7 — 尺子接进 CI + 量到全站最矮的点击目标：日期面板箭头 16px → 24px（BUG-145~146）(2026-11-28) | 2 |

@@ -37,7 +37,8 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class DeliveryAnalyticsService {
 
-    private static final List<String> STATUSES = List.of(
+    /** 累积流图的四种状态分类（顺序即图上的分组顺序；包内可见，便于单测按它数插入行数） */
+    static final List<String> STATUSES = List.of(
             "TODO", "IN_PROGRESS", "PENDING_REVIEW", "DONE");
 
     private final SprintMapper sprintMapper;
@@ -111,7 +112,7 @@ public class DeliveryAnalyticsService {
                 throw new BusinessException(ResultCode.BAD_REQUEST, "Sprint 不属于该项目");
             }
         }
-        refreshTodaySnapshot(projectId);
+        ensureTodaySnapshot(projectId);
 
         LocalDate endDate = to != null ? to : LocalDate.now();
         LocalDate startDate = from != null ? from
@@ -157,6 +158,26 @@ public class DeliveryAnalyticsService {
         vo.setToDate(endDate);
         vo.setPoints(points);
         return vo;
+    }
+
+    /**
+     * 读接口别每次都重算今天这张快照。
+     *
+     * <p>v2.22.10 之前 `getCfd` 每次请求都调 {@link #refreshTodaySnapshot}：把该项目**全部**工作项搬进
+     * 内存、再查一遍待验收、DELETE 掉今天的分组行、然后按（迭代 × 状态）插回去。量出来一次累积流图请求
+     * 17 条 SQL，其中 4 条 INSERT + 1 条 DELETE —— 一个只读接口，每刷一次页面就在写库，项目越大越贵。</p>
+     *
+     * <p>而快照本来就是"工作项动的时候更新"的：看板移动、验收提交、迭代规划都会主动刷新。所以读的时候
+     * 只需要补一种情况——今天还没有这张快照（新项目、或者跨天了）。判断成本是一条按（项目, 日期）
+     * 命中索引的 EXISTS。</p>
+     */
+    private void ensureTodaySnapshot(Long projectId) {
+        boolean exists = deliverySnapshotMapper.exists(new LambdaQueryWrapper<DeliveryDailySnapshot>()
+                .eq(DeliveryDailySnapshot::getProjectId, projectId)
+                .eq(DeliveryDailySnapshot::getSnapshotDate, LocalDate.now()));
+        if (!exists) {
+            refreshTodaySnapshot(projectId);
+        }
     }
 
     @Transactional(propagation = Propagation.REQUIRED)

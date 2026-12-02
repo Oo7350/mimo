@@ -5,7 +5,6 @@ import com.mimo.dto.DeliveryAnalyticsDTO.VelocityVO;
 import com.mimo.entity.BurndownSnapshot;
 import com.mimo.entity.DeliveryDailySnapshot;
 import com.mimo.entity.Issue;
-import com.mimo.entity.IssueReview;
 import com.mimo.entity.Sprint;
 import com.mimo.mapper.BurndownSnapshotMapper;
 import com.mimo.mapper.DeliveryDailySnapshotMapper;
@@ -22,6 +21,9 @@ import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -72,18 +74,9 @@ class DeliveryAnalyticsServiceTest {
 
     @Test
     void shouldReturnCfdPointsInDateOrderAndCountPendingReview() {
-        Issue todo = issue(31L, "TODO", 2, null, 1L);
-        Issue inProgress = issue(32L, "IN_PROGRESS", 3, null, 1L);
-        Issue pending = issue(33L, "IN_PROGRESS", 2, null, 1L);
-        Issue done = issue(34L, "DONE", 5, null, 1L);
-        when(issueMapper.selectList(any())).thenReturn(List.of(todo, inProgress, pending, done));
-
-        IssueReview review = new IssueReview();
-        review.setIssueId(33L);
-        review.setStatus("PENDING");
-        when(issueReviewMapper.selectList(any())).thenReturn(List.of(review));
-
         LocalDate today = LocalDate.now();
+        // 今天已经有快照 → getCfd 不该再去重算（v2.22.10 之前每次请求都 DELETE + 4 条 INSERT）
+        when(deliverySnapshotMapper.exists(any())).thenReturn(true);
         List<DeliveryDailySnapshot> stored = List.of(
                 snapshot(today.minusDays(1), "DONE", 1),
                 snapshot(today.minusDays(1), "TODO", 2),
@@ -103,6 +96,24 @@ class DeliveryAnalyticsServiceTest {
         assertThat(result.getPoints().get(1).getDate()).isEqualTo(today);
         assertThat(result.getPoints().get(1).getPendingReviewCount()).isEqualTo(1);
         assertThat(result.getPoints().get(1).getTotalCount()).isEqualTo(4);
+        // 读接口不写库：不删旧快照、不插新快照、也不用把全部工作项搬进内存
+        verify(deliverySnapshotMapper, never()).delete(any());
+        verify(deliverySnapshotMapper, never()).insert(any());
+        verify(issueMapper, never()).selectList(any());
+    }
+
+    @Test
+    void shouldBuildTodaySnapshotWhenMissing() {
+        LocalDate today = LocalDate.now();
+        when(deliverySnapshotMapper.exists(any())).thenReturn(false);
+        when(issueMapper.selectList(any())).thenReturn(List.of(issue(41L, "TODO", 1, 9L, 7L)));
+        when(deliverySnapshotMapper.selectList(any())).thenReturn(List.of());
+
+        service().getCfd(7L, null, today, today);
+
+        // 缺快照时才补：一次删除 + 四种状态各一行
+        verify(deliverySnapshotMapper).delete(any());
+        verify(deliverySnapshotMapper, times(DeliveryAnalyticsService.STATUSES.size())).insert(any());
     }
 
     private DeliveryAnalyticsService service() {

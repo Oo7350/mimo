@@ -12,7 +12,11 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 @Service
@@ -136,9 +140,8 @@ public class ProjectService {
     }
 
     public List<ProjectVO> listByTeam(Long teamId) {
-        return projectMapper.selectList(
-                new LambdaQueryWrapper<Project>().eq(Project::getTeamId, teamId))
-                .stream().map(this::toVO).collect(Collectors.toList());
+        return toVOs(projectMapper.selectList(
+                new LambdaQueryWrapper<Project>().eq(Project::getTeamId, teamId)));
     }
 
     /**
@@ -152,11 +155,10 @@ public class ProjectService {
 
         if (teamIds.isEmpty()) return List.of();
 
-        // 2. 查询这些团队下的所有项目
-        return projectMapper.selectList(
-                        new LambdaQueryWrapper<Project>()
-                                .in(Project::getTeamId, teamIds))
-                .stream().map(this::toVO).collect(Collectors.toList());
+        // 2. 查询这些团队下的所有项目（负责人/团队名走一次批量，别每个项目查两遍）
+        return toVOs(projectMapper.selectList(
+                new LambdaQueryWrapper<Project>()
+                        .in(Project::getTeamId, teamIds)));
     }
 
     @Transactional
@@ -200,19 +202,48 @@ public class ProjectService {
     }
 
     private ProjectVO toVO(Project project) {
-        User owner = userMapper.selectById(project.getOwnerId());
-        Team team = teamMapper.selectById(project.getTeamId());
-        ProjectVO vo = new ProjectVO();
-        vo.setId(project.getId());
-        vo.setName(project.getName());
-        vo.setKey(project.getKey());
-        vo.setDescription(project.getDescription());
-        vo.setTemplate(project.getTemplate());
-        vo.setTeamId(project.getTeamId());
-        vo.setTeamName(team != null ? team.getName() : "");
-        vo.setOwnerId(project.getOwnerId());
-        vo.setOwnerName(owner != null ? owner.getUsername() : "");
-        vo.setCreatedAt(project.getCreatedAt());
-        return vo;
+        return toVOs(List.of(project)).get(0);
+    }
+
+    /**
+     * 一次把列表里的「负责人名字」和「团队名字」批量取回来再拼 VO。
+     *
+     * <p>v2.22.10 之前是 `stream().map(this::toVO)`，而 `toVO` 每个项目各查一次用户、一次团队：
+     * 7 个项目 = 14 条 `SELECT ... WHERE id=?`，量出来的 `/projects/my` 是 17 次查询 / 请求、
+     * 我的工作台 33 次。列表越长越糟，而这两个字段本来就该两条 `IN` 查完。</p>
+     */
+    private List<ProjectVO> toVOs(List<Project> projects) {
+        if (projects.isEmpty()) return List.of();
+
+        Set<Long> ownerIds = projects.stream()
+                .map(Project::getOwnerId).filter(Objects::nonNull).collect(Collectors.toSet());
+        Set<Long> teamIds = projects.stream()
+                .map(Project::getTeamId).filter(Objects::nonNull).collect(Collectors.toSet());
+
+        Map<Long, User> owners = ownerIds.isEmpty() ? Map.of()
+                : userMapper.selectBatchIds(ownerIds).stream()
+                        .collect(Collectors.toMap(User::getId, user -> user));
+        Map<Long, Team> teams = teamIds.isEmpty() ? Map.of()
+                : teamMapper.selectBatchIds(teamIds).stream()
+                        .collect(Collectors.toMap(Team::getId, team -> team));
+
+        List<ProjectVO> result = new ArrayList<>(projects.size());
+        for (Project project : projects) {
+            User owner = project.getOwnerId() == null ? null : owners.get(project.getOwnerId());
+            Team team = project.getTeamId() == null ? null : teams.get(project.getTeamId());
+            ProjectVO vo = new ProjectVO();
+            vo.setId(project.getId());
+            vo.setName(project.getName());
+            vo.setKey(project.getKey());
+            vo.setDescription(project.getDescription());
+            vo.setTemplate(project.getTemplate());
+            vo.setTeamId(project.getTeamId());
+            vo.setTeamName(team != null ? team.getName() : "");
+            vo.setOwnerId(project.getOwnerId());
+            vo.setOwnerName(owner != null ? owner.getUsername() : "");
+            vo.setCreatedAt(project.getCreatedAt());
+            result.add(vo);
+        }
+        return result;
     }
 }

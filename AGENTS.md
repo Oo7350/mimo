@@ -1,13 +1,15 @@
 # AGENTS.md
 
-> **当前状态（v2.22.9 · BUG-150~162 已收口）**
+> **当前状态（v2.22.10 · BUG-163~165 已收口）**
 >
 > - 后端单测 **244 项 / 35 套**全绿；e2e **15 套 148 检查点 + 3 探针**全绿（其中一轮特意带着 100 人压测数据跑），另有 `two-instance` 单独 job；空库启动自动建 **38 张表**、跑 **27 个迁移脚本**。
-> - Bug 账 **162 条全修**（Critical 6 / High 53 / Medium 63 / Low 40），**KNOWN 0**。
+> - Bug 账 **165 条全修**（Critical 6 / High 53 / Medium 65 / Low 41），**KNOWN 0**。
 > - 写路径：`activity_logs` 索引 **6 → 5**（V26 删 `idx_project`；影子表 2 万行插入 1267.6 → 1126.3 ms）；**一次写落的日志 2 → 1**；`target_id` 指向对象本身、同请求共用一个 `request_id`。
 > - 第二轮补量（20 万 / 100 万行两档）：慢的不是"表太长"，是"排序键没进索引"——`idx_target`/`idx_user` 改成覆盖索引（**V27**，索引仍 5 个）：「历史动态」100 万行 **248ms → 0.058ms**、「按操作人筛审计」**211ms → 0.025ms**；写侧三轮 A/B 无退化（72.4 vs 63.9 ms / 2000 行）。
 > - **归档：量出来现在还不需要**——六条真实读查询都不随行数线性变慢，只有"按时间切老数据"线性涨（55 → 181ms）。触发条件写进决策表：行数 > 500 万或该扫描 > 500ms；现成脚本 `tools/archive-activity-logs.sql`（分批 5000 行搬进 `activity_logs_archive`，带 `@dry_run`），已在副本表上实跑验证（4 批搬走 6491 行）。
 > - `e2e/perf-write.mjs` 量 **8 个**写接口（补了提交/通过验收——验收不能自己批自己，所以用两个身份）；写放大按 `(action, targetType)` 分项，每步 **1.00**、记工时 **0**。
+> - `e2e/query-probe.mjs`（v2.22.10 新增）量 **26 个**接口「一次请求几条 SQL」（`SHOW GLOBAL STATUS` 差值）；修完三处 N+1 后：我的工作台 **33 → 21**、全员任务流 **28 → 22**、累积流图 **17 → 6**、项目列表 **17/13 → 5/5**。判据 ≤5 正常 / 6~9 偏多 / ≥10 要解释。
+> - 还剩下的两个「≥10 条」不是 N+1：`/workbench/team` 22 里 8 条是权限判定（`filterTeamAdmins` 固定 4+2×团队），要压下去得做**请求级缓存**；`/workbench/my` 21 是十几条各不相同的单条查询。
 > - 前端尺子（v2.22.8 起）：`probe-ui --gate` 覆盖 **12 页 + 11 浮层**四项全 0；`check-unstyled` 含 `--selftest`，报 **0 缺失 + 8 已核实 + 12 动态前缀全中**。
 > - CI 在真实 runner 上：run #26 / #27 / #28 / #30 / #31 / #32 / #33 / #34 / **#36 / #38 / #40 / #42** 全绿（#38 = 首轮收尾 11m36s；#40 = 第二轮 `05357d3` 11m00s；**#42 = 本轮 `d3d4c2e` 13m49s**：`e2e` 646 秒 / `two-instance` 101 秒——比 #40 多的 109 秒里 **77 秒是 `安装 Playwright` 没命中缓存**，其余是噪声，不是代码变慢；**#44 = `f28b5db`（只改文档）也全绿 12m8s**；搬家之后 **#45（`4868da7`）13m52s、#46（`b971d04`，只改路径）12m 级、#47（`a086985`，BUG-161/162 的修）12m42s** 连续三条全绿）。#29/#41/#43 是被新推送按 concurrency 取消的；**#37 是真红**（只改文档却红在 e2e，查出引导遮罩竞态 = BUG-157）。
 > ⚠️ 也红过但不复现的：**#50（`2112961`，只改文档 + 一处 e2e 兜底）** 红在两条超时——
@@ -15,19 +17,33 @@
 > （`probe-ui.log` 不存在）；**紧接着 #51 同内容全绿**。判为 runner 抖动 / 前端冷启动偏慢这一类，**不是代码**。
 > 没复现就不算修好：再红一次要抓 job 日志定责，别先去改用例。
 >
-> **这一轮做了什么（v2.22.9，经过见 `bug-log.md` 同名小节）**
+> **这一轮做了什么（v2.22.10，经过见 `bug-log.md` 同名小节）**
 >
-> - **BUG-150**：一次写落**两条**活动日志——`@AuditLog` 切面一条、服务层 `new ActivityLog()` 又一条（工作项新建/更新/删除、项目更新/删除 共 5 条路径）。新增 `service/ActivityLogService` 作为唯一写入口，切面与业务都走它，5 个控制器上的重复注解去掉。
-> - **BUG-151**：切面 `targetId` 填的是**父对象** id（ISSUE 填 projectId、PROJECT 填 teamId、COMMENT 填 issueId、APPROVAL 填 teamId）→ 按对象查「历史动态」永远查不到；新对象的 id 只有返回值里有，统一改 `#result.data.id`。
-> - **BUG-152**：`request_id` 每行各自 `UUID.randomUUID()`，审计页「串联同请求」串的是空气，MOVE 干脆没填；改成一个 HTTP 请求内共享（优先 `X-Request-Id` 头）。
-> - **BUG-153**：`activity_logs.idx_project` 纯交税——先量再删（`tools/bench-activity-index.sql` A/B/C/D 四张影子表 + `tools/bench-activity-read.sql` 六条读查询对照），`V26` 删掉它；`idx_request_id` 省得更多但保功能，**不删**。
-> - **BUG-159**：第二轮把量尺升到 20 万 / 100 万行才发现，`idx_target`/`idx_user` 的最后一列不是排序键 → 命中行全回表再 filesort（历史动态 100 万行 248ms、冷缓冲池 1171ms；按操作人筛 211ms）。**V27** 换成覆盖索引，索引仍是 5 个。
-> - **尺子自己撒谎（BUG-154/155/156/158）**：迁移收尾说"全部迁移完成"而 V2 每次启动失败两条语句；写探针时间窗用了 UTC（把 8 小时算成"本轮"）；写探针的"删除"是逻辑删除，残骸让读探针看起来退步 55ms；写放大按 action 汇总，把评论算成 0 条（评论其实是 `CREATE + targetType=COMMENT`）。
-> - **尺子跑不稳 / 尺子写死数据量（BUG-157/160）**：引导遮罩抢跑挡住看板卡片；「筛空闲」检查点假设全队不到一页（100 人时筛出 34 人 / 本页 30 人 → 红）。
+> - **BUG-163**：项目列表是 N+1——`ProjectService.toVO` 每个项目各查一次 `users`、一次 `teams`，两个列表接口都是 `stream().map(this::toVO)`（7 个项目 = 14 条单行查询）。新增 `toVOs(List)` 批量取（去重后各一次 `selectBatchIds`）：`/projects/my` **17 → 5**、`/workbench/my` **33 → 21**。
+> - **BUG-164**：趋势图的终态列名逐项目查——`buildTrend` 里 `for (projectId) terminalColumnsOf(...)`，缓存只管"同项目不重复查"。改成一条 `board_columns WHERE project_id IN (…)` 再在内存里按项目分组，判定仍归 `BoardColumnRules`：`/workbench/team` **28 → 22**。
+> - **BUG-165**：**读接口在写库**——`getCfd` 每次请求都 `refreshTodaySnapshot`：把整项目工作项搬进内存、`DELETE` 今天的分组行、再插 4 行。而快照本来就是**事件驱动**的（看板移动 / 验收提交 / 迭代规划都会刷），读时只需补"今天还没有"：`ensureTodaySnapshot` = 1 条 `EXISTS`。**17 → 6**，且不再产生 INSERT/DELETE。
+> - **新尺子**：`e2e/query-probe.mjs`（26 个接口、按条数倒序、`--budget` 可选门槛、连不上 MySQL 或接口 4xx 就 exit 2）。它跟 `perf-probe` 分工：一个量毫秒、一个量条数——接口可以很快但每次打 60 条 SQL。
+> - **尺子自己**：第一版把 ≥5 一律标成「疑似 N+1」，`工作流配置 5`、`评论列表 5` 这种"鉴权 + 主查询"的正常接口也被喊；按量出来的分布改档（≤5 / 6~9 / ≥10），阈值理由写进脚本头部。
+> - **守住它**：新增 `ProjectServiceTest`（2 条，`verify(selectBatchIds, times(1))` + `verify(selectById, never())`）；`DeliveryAnalyticsServiceTest` 加 2 条（已有今天快照时不删不插不搬全量 / 真缺时才补 1 删 4 插）。
+
 >
 > **更早的版本**：往下每条一段（v2.22.8 → v2.19.6），不删。
 >
 > **写这一段的规矩**：「当前状态」只放当轮的数字与结论，条目化、别超过 10 行；完整经过写进 `bug-log.md` 版本段，原文塞进下面的 `<details>` 折叠起来——**不删**。这样新加一段不用重写上面全部内容。
+
+<details>
+<summary>v2.22.9 的「这一轮做了什么」（原样保留，不删）</summary>
+
+**这一轮做了什么（v2.22.9）**
+- **BUG-150**：一次写落**两条**活动日志——`@AuditLog` 切面一条、服务层 `new ActivityLog()` 又一条（工作项新建/更新/删除、项目更新/删除 共 5 条路径）。新增 `service/ActivityLogService` 作为唯一写入口，切面与业务都走它，5 个控制器上的重复注解去掉。
+- **BUG-151**：切面 `targetId` 填的是**父对象** id（ISSUE 填 projectId、PROJECT 填 teamId、COMMENT 填 issueId、APPROVAL 填 teamId）→ 按对象查「历史动态」永远查不到；新对象的 id 只有返回值里有，统一改 `#result.data.id`。
+- **BUG-152**：`request_id` 每行各自 `UUID.randomUUID()`，审计页「串联同请求」串的是空气，MOVE 干脆没填；改成一个 HTTP 请求内共享（优先 `X-Request-Id` 头）。
+- **BUG-153**：`activity_logs.idx_project` 纯交税——先量再删（`tools/bench-activity-index.sql` A/B/C/D 四张影子表 + `tools/bench-activity-read.sql` 六条读查询对照），`V26` 删掉它；`idx_request_id` 省得更多但保功能，**不删**。
+- **BUG-159**：第二轮把量尺升到 20 万 / 100 万行才发现，`idx_target`/`idx_user` 的最后一列不是排序键 → 命中行全回表再 filesort（历史动态 100 万行 248ms、冷缓冲池 1171ms；按操作人筛 211ms）。**V27** 换成覆盖索引，索引仍是 5 个。
+- **尺子自己撒谎（BUG-154/155/156/158）**：迁移收尾说"全部迁移完成"而 V2 每次启动失败两条语句；写探针时间窗用了 UTC（把 8 小时算成"本轮"）；写探针的"删除"是逻辑删除，残骸让读探针看起来退步 55ms；写放大按 action 汇总，把评论算成 0 条（评论其实是 `CREATE + targetType=COMMENT`）。
+- **尺子跑不稳 / 尺子写死数据量（BUG-157/160）**：引导遮罩抢跑挡住看板卡片；「筛空闲」检查点假设全队不到一页（100 人时筛出 34 人 / 本页 30 人 → 红）。
+
+</details>
 
 <details>
 <summary>v2.22.9 原始记录（当时一口气写下来的那段，保留不删）</summary>
@@ -153,7 +169,7 @@ Mimo is a lightweight Trello-like project management platform for small teams. I
 | **CI 配置必须在本地按同一命令演一遍** | 改 `.github/workflows/*.yml` 时，先把里面的命令在本机原样执行（可用独立空库），确认从零能绿 | 这份 YAML 看着齐全（service、healthcheck、探活、产物），真跑起来第一个 30 秒就撞死：仓库建不出数据库（BUG-123~125） | 演练要花时间、要真起一个空库；但比"推上去看它红"快 |
 | **"未验证"和"验证失败"分开写** | 记录里写"没跑过"之前，先去 Actions 翻一遍历史；跑过就写结论 + 链接（红就写红在哪一步） | KNOWN-024 写了半年的"从没在真实 runner 上跑过"，实际 v2.22.0 那次跑过并红在「启动后端」（180 秒等不到登录），后面 4 个 step 全 skipped —— 闸门早就装了，只是没人读结果；把"有反证据"写成"没证据"，下一个人就会带着同一个错再推一遍 | 需要能读到 Actions 历史（公开仓库用 `web_fetch` 打 `api.github.com/.../actions/runs` 即可，curl 可能被本机代理挡掉） |
 | **"我这能跑"不算跨平台证据** | 跑不了目标平台时，静态查四件事：绝对路径/盘符、require 本地相对文件的大小写、子进程是否用 `process.execPath`、行尾是否被 `.gitattributes` 钉成 LF | e2e 里曾有一处把默认模块路径写成本机绝对路径，在 runner 上只会报 `MODULE_NOT_FOUND`；`core.autocrlf` 是每台机器的设置，靠自觉总有人提 CRLF，`\r` 混进断言就是永远不等的假红 | 静态检查覆盖不了 runner 自身差异（mysql 客户端版本、sudo 装浏览器依赖），最后还是得真跑一次 |
-| **"分页了"不等于"没白干"** | 判断一个列表接口是否真的省了活，要数 **SQL 条数**（`SHOW GLOBAL STATUS LIKE 'Com_select'` 前后差），不看响应体大小 | 全员任务流早就分页（每页 8 人），但它仍把全体成员 × 全体工作项算了一遍：分页只省带宽，不省查询。100 人团队实测 **606 条 SELECT / 433ms**，3 人时完全看不出来（BUG-126） | 计数器是全局的，测的时候别同时跑别的请求；`mimo` 账号没有 SUPER，`general_log` 开不了，只能用 `Com_select` 差值 |
+| **"分页了"不等于"没白干"** | 判断一个列表接口是否真的省了活，要数 **SQL 条数**（`node e2e/query-probe.mjs`；它就是 `SHOW GLOBAL STATUS` 前后差），不看响应体大小 | 全员任务流早就分页（每页 8 人），但它仍把全体成员 × 全体工作项算了一遍：分页只省带宽，不省查询。100 人团队实测 **606 条 SELECT / 433ms**，3 人时完全看不出来（BUG-126） | 计数器是全局的，测的时候别同时跑别的请求；`mimo` 账号没有 SUPER，`general_log` 开不了，只能用 `Com_select` 差值 |
 | **"批量查了"不等于"查得快"** | 条数降下来之后，用 `EXPLAIN ANALYZE` 看每条的**计划**（`type` / `rows` / 有没有 filesort、有没有回表），别只看它跑通 | 606 条 SELECT 压到 28 条后接口还剩 125ms：`activity_logs` 上三个索引全是单列，吃不住 `project_id IN + action + created_at` 三条件，优化器退回全表扫 4 万行（BUG-132）。加 `(project_id, action, created_at)` 后 31.4→16.4ms，接口 p95 387→141ms | `EXPLAIN ANALYZE` 要 8.0.18+；计划随数据量翻转，量级变了要重看 |
 | **"有 WHERE 就建索引"是错的直觉** | 建索引前先量两种选择性：命中比例高（>50%）时顺序扫反而更快，索引只是多一次回表；只有**选择性好**才赚。量完不建的，把数字写进迁移文件注释 | 看板/报表形状 `project_id = ? AND deleted = 0` 看着最该建复合索引，实测 17% 选择性下扫表 6.45ms、走索引 **7.65ms**（更慢），87% 时优化器直接忽略 → 不建；而 `issues (sprint_id, status)` 在 0.9% 选择性下 6.47→0.33ms → 建 | 选择性依数据分布而变，压测数据要像真数据（见下一条）；一条 SQL 的实际选择率要看 `EXPLAIN ANALYZE` 的 `rows`，不是 `filtered` 的估计 |
 | **压测数据也得"长得像真数据"** | 造数据时对着**代码的判定条件**写文案：`detail` 要能被 `SUBSTRING_INDEX(detail,'移动到',-1)` 认出列名；seed 末尾多打一列证明"被判定命中的行数" | 第一版写成 `压测活动 LOAD1-1 #123`，「移动到终态列」在压测数据上一行都统计不到，量到的"几毫秒"是空转（BUG-133） | 文案一改，清理脚本的"按文案删"就会失效甚至误删，清理一律按 **id** 删 |
@@ -189,6 +205,9 @@ Mimo is a lightweight Trello-like project management platform for small teams. I
 | **尺子自己也要自测，而且要进 CI** | `tools/check-unstyled.mjs --selftest` 用临时夹具断言：报得出漏写的、不误报带变体的、有发现就 exit 1。CI 里**先自测再判红** | 判据改错的代价不是"报错"而是"安静地报干净"——这次自测当场抓到 BUG-148。静态工具没有运行时兜底，它坏了没人喊 | 自测夹具要跟着判据一起长；只测"能报"不测"不误报"等于只测了一半 |
 | **索引的最后一列不对，等于没有索引** | 凡是"按 A 过滤 + 按时间倒序取前 N 条"的查询，索引必须写成 `(A, created_at)`；判断依据看 `EXPLAIN ANALYZE` 里有没有 `Covering index lookup … (reverse)` | `idx_target (target_type,target_id)` 定位完还得回表取 `created_at` 再 filesort：100 万行 248ms（冷 1171ms）；`idx_user (user_id)` 直接被优化器放弃 → 倒扫 `idx_created_at` 边扫边过滤，211ms（BUG-159） | 覆盖索引不比窄索引贵：三轮 A/B 插入 72.4 vs 63.9ms，省掉的是随机回表。**索引条数没变，别把它当成"又加索引"** |
 | **量级决定结论，别用一个小表判"没问题"** | 至少量两档（20 万 / 100 万），并且把"冷缓冲池"那一档也打出来 | 第一轮量 20 万行得"读侧零损失"，其实那条查询的代价藏在回表里，20 万行只有 10ms、100 万行 248ms——**同一句话在错量级上就是错结论**（BUG-153 的结论被 BUG-159 修正） | 报告里同时写"冷/热"两个数；量完把影子表删掉，别留一堆 `al_scale_*` 在库里 |
+| **列表里的关联字段一律批量取** | 列表 DTO 要显示"谁负责 / 属于哪个团队"时，先把 `ownerId`/`teamId` 去重、各做一次 `selectBatchIds`，再在内存里拼 | `stream().map(this::toVO)` 里放 `selectById` 就是隐藏的 N+1：7 个项目 14 条单行查询，项目越多越贵，而它看起来完全无害（BUG-163）。同一病在 `buildTrend` 里也有一个（每个项目查一次看板列，BUG-164） | 批量后要处理"查不到"（孤儿行、老板被删）——按空串渲染，别让 `null` 冒到界面；单条的 `toVO` 转调批量版就不会有两套口径 |
+| **读接口不写库** | 聚合/快照交给**写事件**去刷新（看板移动、验收提交、迭代规划），读路径最多"发现今天还没有就补一次"，绝不每次重算 | 累积流图每次 GET 都 `DELETE` + 4 条 `INSERT` 重算今天的快照，还把整个项目的工作项搬进内存——读接口在写库，项目越大越慢（BUG-165） | "补一次"的判据要便宜（一条命中索引的 `EXISTS`）；跨天、新项目这类"确实没有"的情况必须能补上，否则图会少一截 |
+| **阈值要量出来再定，别拍** | 探针的判据分档前先看实测分布：本项目 26 个接口大多数落在 2~5 条，所以 `≤5 正常 / 6~9 偏多 / ≥10 要解释` | 第一版把 ≥5 一律标成「疑似 N+1」，把 `工作流配置 5`、`评论列表 5` 这种"鉴权 + 主查询 + 关联"的正常接口也喊成 N+1——判据太严会让真问题淹没在噪声里 | 分档理由要写在脚本头部；数据量改变后分布会变，重新量再调 |
 | **归档是最后手段，先看索引形状** | 决定归档前先问：慢的查询是"数据多"还是"索引不对"？只有"按时间切老数据"这类扫描会随行数线性涨 | 六条真实读查询在 100 万行下都被索引压平（0.04～38.7ms），只有归档扫描自己线性涨（55 → 181ms）→ 现在不归档；触发条件写成"行数 > 500 万或该扫描 > 500ms" | 归档脚本必须能试运行（`@dry_run`）、分批、搬进同结构表而不是删除；`LIMIT` 只认存储程序的局部变量，不认 `@var` |
 
 ### 颜色变量怎么选（照这张表，别自创）
@@ -340,7 +359,9 @@ node e2e/presence-source-label.mjs   # 在线人数"口径"文案（已并入 ru
 
 性能探针（要手动跑，不进 CI 红线，因为机器规格会变）：
 `perf-probe.mjs` 量 **读路径** 21 个接口（`--iters/--only/--budget`，慢不报错、跑挂报错；含审计页 2 条 + 按对象查历史 1 条，因为 V27 换的就是它们用的索引）；
-`perf-write.mjs` 量 **写路径** 8 个接口 p50/p95 + **写放大**（按 `(action, targetType)` 分项，能看出"哪一步记了两条"）。
+`perf-write.mjs` 量 **写路径** 8 个接口 p50/p95 + **写放大**（按 `(action, targetType)` 分项，能看出"哪一步记了两条"）；
+`query-probe.mjs` 量 **查询条数** 26 个接口（「一次请求几条 SQL」，`SHOW GLOBAL STATUS` 差值；要 `MYSQL_BIN` 与 `MIMO_DB_USERNAME/PASSWORD`，密码走 `MYSQL_PWD`；判据 ≤5 正常 / 6~9 偏多 / ≥10 要解释；`--budget` 可选门槛）。
+"快不快"和"做了多少事"是两件事——接口可以很快但每次打 60 条 SQL，也可以很慢但只查 2 条。
 
 ```bash
 # 写路径：需要先灌量级数据（要有「压测团队」），跑完清场
@@ -540,6 +561,34 @@ All v2.15 AI roadmap items are implemented. Future work may replace the lexical 
   多实例部署需要共享 Redis，否则在线人数与实时消息各算各的（接口会如实下发 `presenceShared=false`，界面写「仅本实例」）。
 
 ## Version History
+
+### v2.22.10 — 一个请求到底查了几次库：三个 N+1 量出来再修掉（BUG-163~165）(2026-12-02)
+
+上一轮留的下一步是"继续扫『循环里查库』，`WorkbenchService` 之外还有若干 `for (…) mapper.select*`"。
+这轮没照着 grep 结果逐个怀疑，而是先写一支尺子把"几次库"量成数字——**结果最贵的三处里有两处不在循环里**。
+
+新探针 `e2e/query-probe.mjs`：用 `SHOW GLOBAL STATUS` 的 `Com_select/insert/update/delete`
+在一次请求前后的差值，算「每个接口一次请求几条 SQL」，26 个接口按条数倒序（`--iters/--only/--budget`）。
+它跟 `perf-probe` 分工：一个量毫秒、一个量条数。
+
+1. **BUG-163（Medium）项目列表是 N+1**：`ProjectService.toVO` 里 `selectById(owner)` + `selectById(team)`，
+   两个列表接口都是 `stream().map(this::toVO)` → 7 个项目 14 条单行查询。
+   新增 `toVOs(List)`（`ownerId`/`teamId` 去重后各一次 `selectBatchIds`），单条 `toVO` 转调它。
+   `/projects/my` **17 → 5**、`/workbench/my` **33 → 21**。
+2. **BUG-164（Low）趋势图的终态列名逐项目查**：`buildTrend` 里 `for (projectId) terminalColumnsOf(…)`，
+   缓存只保证"同项目不重复查"。改成一条 `board_columns WHERE project_id IN (…)` 再在内存按项目分组，
+   判定仍归 `BoardColumnRules`（SQL 不参与判定）。`/workbench/team` **28 → 22**。
+3. **BUG-165（Medium）读接口在写库**：`getCfd` 每次请求都 `refreshTodaySnapshot`——整项目工作项搬进内存、
+   `DELETE` 今天的分组行、再插 4 行。而快照本来就是事件驱动的（`BoardService` / `IssueReviewService` /
+   `SprintPlanningService` 三处）。改成 `ensureTodaySnapshot`：今天已有就跳过（1 条 `EXISTS`）。
+   **17 → 6**，且不再产生 INSERT/DELETE。
+4. **尺子自己**：第一版把 ≥5 一律标「疑似 N+1」，`工作流配置 5`、`评论列表 5` 这种正常接口也被喊；
+   按量出来的分布改成 `≤5 正常 / 6~9 偏多 / ≥10 要解释`，阈值理由写进脚本头部。
+5. **守住它**：新增 `ProjectServiceTest`（2 条，钉查询次数而不只是结果）+ `DeliveryAnalyticsServiceTest`
+   加 2 条（已有今天快照时 `never().delete/insert`；真缺时才补 1 删 4 插）。
+
+**还没做**：权限判定（`filterTeamAdmins` 固定 `4 + 2×团队` 条）占 `/workbench/team` 剩下 22 条里 8 条，
+要压下去得做**请求级缓存**；`/workbench/my` 的 21 条除了 3 条重复取同一行，其余是各不相同的单条查询。
 
 ### v2.22.9 — 写路径：一条写记了两条日志，一个索引纯交税（BUG-150~162）(2026-12-01)
 
