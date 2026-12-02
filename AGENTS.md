@@ -217,7 +217,8 @@ Mimo is a lightweight Trello-like project management platform for small teams. I
 ## Local Environment
 
 本仓库**不记录**任何本机绝对路径、端口和账号密码——公开仓库里写这些，等于把门牌号和钥匙一起公布。
-这里只说"需要什么"，本机的"在哪"记在仓库外的 `LOCAL-ENV.md`（换机器 / 换人都不受影响）。
+这里只说"需要什么"；本机的"在哪"记在仓库外的 `LOCAL-ENV.md`（换机器 / 换人都不受影响）。
+**没有那份文件也没关系**：按下表把工具装好，路径自己定，JAVA_HOME / PLAYWRIGHT_* 指对就行。
 
 | 需要什么 | 要求 |
 |---|---|
@@ -229,6 +230,7 @@ Mimo is a lightweight Trello-like project management platform for small teams. I
 | Docker | 可选；没有 Docker 就用本机 MySQL / Redis 直接起 |
 
 **GitHub SSH**：`ssh.github.com:443`（22 端口被墙时用），或者走 HTTPS。
+
 ### 本机运行要点（本机路径见仓库外的 LOCAL-ENV.md）
 
 | 项 | 实际路径 / 命令 |
