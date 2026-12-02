@@ -224,7 +224,7 @@
 
 ### BUG-161: Vite 冷启动时「新建 Sprint」会点空，报出来却是"后端没收到" [Low]
 
-- **现象**：把仓库从 `Desktop\AItest\mimo` 搬到 `Desktop\MIMO\mimo`（顺手重起了前后端）之后，
+- **现象**：把仓库换到另一个目录（顺手重起了前后端）之后，
   第一次跑全量 e2e，`核心流程` 5/6：
   `FAIL 6.新建 Sprint — POST /sprints=null 4xx=0 弹窗还开着=true 校验提示=无`。
   `=null` 的意思是**一个 POST 都没发出去**，`4xx=0` 说明后端没拒绝过任何请求——
@@ -584,7 +584,7 @@
    不在浮层的 `scope` 里。要么给探针加"打开下拉并量 `.el-select-dropdown`"，要么放弃——
    下一轮再定，现在如实写在这里。
 2. **"好看"仍然只能靠人看截图**：探针能证明"不挤、不裁、点得准"，证明不了"好看"。
-   每轮的截图存在 `C:\mimo-env\shots-surfaces\`（12 页 + 9 浮层）。
+   每轮的截图存在仓库外工作区的截图目录（见 `LOCAL-ENV.md`，12 页 + 9 浮层）。
 3. **没把这些探针接进 CI**：`probe-ui` 要 12 页 + 9 浮层跑一遍（约 3 分半），
    而且数字在 runner 上会不会抖还没量过。接进去之前先得让它在两个环境跑出一致结果。
 
@@ -716,7 +716,7 @@
    整套 SCSS 覆写 + 自己的间距体系）会和 `variables.css` 的 `--el-color-*` 覆写互相打架，
    换完要么一屏两套圆角、要么暗色主题直接失效。这里已经有 token 层，改 token + 补控件基座
    是同一件事的"可回滚版本"——而且每一档都能被探针量出来。
-2. **本地 `npm run build` 在这台机器上跑不通**（`[vite:build-html] emitted fileName ... "../../../Users/小晟/..."`，
+2. **本地 `npm run build` 在这台机器上跑不通**（`[vite:build-html] emitted fileName ... "../../../Users/<用户名>/..."`，
    路径含中文导致 rollup 相对化出错）。本轮的验证组合是：`vue-tsc --noEmit` 通过 + 三个探针 + 15 套 e2e,
    生产构建交给 CI 的 Linux runner；这条环境坑写进了 `AGENTS.md` 的本地环境一节。
 3. **文字链按钮保持 24px**，没抬到 28px。它们在表格行内、字号 12px，抬到 28 会让行高再涨 4px，
@@ -983,7 +983,7 @@ mysql -umimo -p -N -B -e "SHOW GLOBAL STATUS LIKE 'Com_select';"   # 请求后�
   不用再猜是哪一套了。详见 BUG-137。
 - **本地复查时又踩到同一类坑，顺手补上**：连跑第 2 轮时 `ai-degrade.mjs` 整组 **0/3**，
   三条的报错都是 `waiting for locator … Timeout 30000ms`——看不出是页面坏了还是浏览器连不上。
-  一路查下去是两件事叠在一起：① 重启前端时从**软链路径**（`C:\mimo-env\mimo` → `Desktop\AItest\mimo`）
+  一路查下去是两件事叠在一起：① 重启前端时从**软链路径**（软链目录 → 真实目录）
   起 Vite，Vite 把模块 id 解析成真实路径、却按软链根找文件，于是
   `Pre-transform error: Failed to load url /src/main.ts … Does the file exist?`，
   浏览器拿到未转译的原始 TS（`Failed to resolve module specifier "vue"`）→ 白屏；
@@ -1228,7 +1228,7 @@ KNOWN-024 剩下的唯一风险是"Windows 上绿、Linux runner 上红"。既�
 
 | 查什么 | 结果 |
 |---|---|
-| e2e 里有没有写死 `C:\` / `process.platform` / `cmd.exe` / `path.win32` | **0 命中**（唯一一处是 `presence-source-label.mjs` 的默认模块路径 `C:/mimo-env/...`——已改成退回包名 `playwright`，否则 CI 上会报看不懂的 `MODULE_NOT_FOUND`） |
+| e2e 里有没有写死 `C:\` / `process.platform` / `cmd.exe` / `path.win32` | **0 命中**（唯一一处是 `presence-source-label.mjs` 的默认模块路径写成了本机绝对路径——已改成退回包名 `playwright`，否则 CI 上会报看不懂的 `MODULE_NOT_FOUND`） |
 | 有没有 `require("./本地文件")` 这种大小写敏感引用 | **没有**：所有套件只 require playwright（或 `frontend/node_modules` 里的 esbuild/marked/dompurify，由 `npm ci` 落地），无仓库内相对引用 |
 | 子进程怎么起 | `run-all.mjs` 用 `spawn(process.execPath, …)`，不是 `"node"` 也不是 `shell: true`；`xss-markdown.mjs` 依次试 `$GIT_EXE` → `git` → 一条本机 UCRT 路径，前两个在 Linux 上就是对的 |
 | 仓库里存的行尾 | `git ls-files --eol`：索引里 **575 个文件全 LF、0 个 CRLF、0 个 mixed**，Linux 检出不会踩 `\r` |

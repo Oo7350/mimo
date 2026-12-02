@@ -56,7 +56,7 @@
 <details>
 <summary>v2.22.5 原始记录（当时一口气写下来的那段，保留不删）</summary>
 
-> **最新版本**：v2.22.5（2026-11-28）— 前端观感：把「丑」量成数字。起点是用户一句话：「字体超出按钮、按钮间隙过小、管理员标签渲染错误、按钮/ui 过于丑陋」。四句都不是 bug 报告，是**观感**，所以第一步是把它翻译成可测的判据——新写 `e2e/probe-ui.mjs`（12 个页面、1440×900，量四件事：内容溢出、相邻点击目标间距 < 8px、点击目标高 < 28px、徽标截断/折行/压字/太扁）。第一版探针报了 16 处"徽标被截 77px"全是假的：`AdminBadge` 的入场微光 `::after` 终点 `translateX(120%)` 会把 `scrollWidth` 从 65px 撑到 142.68px；补齐判据（排除装饰伪元素、排除绝对定位角标、连体分段控件单列一档）之后，真实基线是**间距 14 处、过矮 95 处、徽标异常 12 处**。② **BUG-141（High）**：过矮 95 处的大头是 `size="small"` 按钮只有 **24px**、`link/text` 型 **18px**（`padding: 2px`），相邻间距 0/4/5/6/12px 混着用，分段控件选项 22px——根因是项目里**没有一层管控件尺度的东西**。补 `--space-*`（4/8/12/16/20/24/32）、`--control-h-*`（24/28/32/40）、`--radius-*`（6/8/10/12/16/999）+ 统一焦点环，`.el-button` 32 / `--small` 28 / `is-link|is-text` 24，相邻按钮固定 8px，输入框同档 32px，`--primary:hover` 从 `opacity:.85` 改成底色加深 + 柔光。③ **BUG-139（Medium）**：顺着"看板那排按钮为什么 6px 间距"去查，`git grep board__preset-btn` 只有模板那一行——`.board__filters/.board__presets/.board__preset-btn/.board__type-filters/.board__type-btn/.board__kanban-tabs/.board__tab/.board__toolbar-actions` **全仓库一条样式都没有**，它们一直是浏览器原生按钮（灰色 3D 斜面、UA 默认 13.33px 字、上下内边距 1px、间距靠 HTML 换行空白）。补齐 chip 样式（28px 高、8px 间距、1px 描边、选中淡品牌底），顺手写 `tools/check-unstyled.mjs` 扫同类（第一版 194 个里 150 个假阳性：把 JS 表达式当类名、把 SCSS `&__x` 当没写；修好判据 23 个，补完看板 6 个类后 20）。④ **BUG-140（Medium）**：管理员徽标 16px 高而 `line-height: 12px` 比字号还小，中文上下沿被切，"管理员标签渲染错误"就是它；改三档 22/25/28px、颜色走 `--badge-admin-*`（浅色 `#7c2d12` 压暗底只有 2.6:1，所以暗色另给一套）、`flex: 0 0 auto` 不许被挤扁、去掉微光动画。⑤ **BUG-142（Low）**：尺子自己也会错——`probe-text` 把团队详情「关联项目」的**故意省略号**算成"真裁切"（那张卡改动前后量出来一模一样：216px 固定栅格、名字框 90px、内容 120px），现在 `text-overflow: ellipsis` 的截断单列"省略号档"不算失败，只有盒子窄到 60px 以下才算。**结果**（同一探针同一判据）：间距 < 8px **14 → 0**、过矮 **95 → 0**（文字链按钮 11 处 24px 另计，属 xs 档且过 WCAG 2.2 的 24px 下限）、徽标异常 **12 → 0**、内容溢出 0 → 0（唯一一处 6px 是「报告 1」的角标浮层，判据已排除）。**没做的事也写清**：没有引第三方主题包（Element Plus 主题是 CSS 变量驱动，第三方皮肤会和 `variables.css` 的 `--el-color-*` 覆写打架，换完一屏两套圆角、暗色直接失效；改 token 是同一件事的可回滚版本）；本地 `npm run build` 在这台机器上跑不通（路径含中文，rollup 把 `index.html` 相对化成 `../../../Users/小晟/...`），本轮验证组合是 `vue-tsc --noEmit` + 3 探针 + 15 套 e2e，生产构建交给 CI 的 Linux runner；侧边栏/命令面板/弹窗内部控件没进探针（要交互才出现），"没量过"就是没量过。
+> **最新版本**：v2.22.5（2026-11-28）— 前端观感：把「丑」量成数字。起点是用户一句话：「字体超出按钮、按钮间隙过小、管理员标签渲染错误、按钮/ui 过于丑陋」。四句都不是 bug 报告，是**观感**，所以第一步是把它翻译成可测的判据——新写 `e2e/probe-ui.mjs`（12 个页面、1440×900，量四件事：内容溢出、相邻点击目标间距 < 8px、点击目标高 < 28px、徽标截断/折行/压字/太扁）。第一版探针报了 16 处"徽标被截 77px"全是假的：`AdminBadge` 的入场微光 `::after` 终点 `translateX(120%)` 会把 `scrollWidth` 从 65px 撑到 142.68px；补齐判据（排除装饰伪元素、排除绝对定位角标、连体分段控件单列一档）之后，真实基线是**间距 14 处、过矮 95 处、徽标异常 12 处**。② **BUG-141（High）**：过矮 95 处的大头是 `size="small"` 按钮只有 **24px**、`link/text` 型 **18px**（`padding: 2px`），相邻间距 0/4/5/6/12px 混着用，分段控件选项 22px——根因是项目里**没有一层管控件尺度的东西**。补 `--space-*`（4/8/12/16/20/24/32）、`--control-h-*`（24/28/32/40）、`--radius-*`（6/8/10/12/16/999）+ 统一焦点环，`.el-button` 32 / `--small` 28 / `is-link|is-text` 24，相邻按钮固定 8px，输入框同档 32px，`--primary:hover` 从 `opacity:.85` 改成底色加深 + 柔光。③ **BUG-139（Medium）**：顺着"看板那排按钮为什么 6px 间距"去查，`git grep board__preset-btn` 只有模板那一行——`.board__filters/.board__presets/.board__preset-btn/.board__type-filters/.board__type-btn/.board__kanban-tabs/.board__tab/.board__toolbar-actions` **全仓库一条样式都没有**，它们一直是浏览器原生按钮（灰色 3D 斜面、UA 默认 13.33px 字、上下内边距 1px、间距靠 HTML 换行空白）。补齐 chip 样式（28px 高、8px 间距、1px 描边、选中淡品牌底），顺手写 `tools/check-unstyled.mjs` 扫同类（第一版 194 个里 150 个假阳性：把 JS 表达式当类名、把 SCSS `&__x` 当没写；修好判据 23 个，补完看板 6 个类后 20）。④ **BUG-140（Medium）**：管理员徽标 16px 高而 `line-height: 12px` 比字号还小，中文上下沿被切，"管理员标签渲染错误"就是它；改三档 22/25/28px、颜色走 `--badge-admin-*`（浅色 `#7c2d12` 压暗底只有 2.6:1，所以暗色另给一套）、`flex: 0 0 auto` 不许被挤扁、去掉微光动画。⑤ **BUG-142（Low）**：尺子自己也会错——`probe-text` 把团队详情「关联项目」的**故意省略号**算成"真裁切"（那张卡改动前后量出来一模一样：216px 固定栅格、名字框 90px、内容 120px），现在 `text-overflow: ellipsis` 的截断单列"省略号档"不算失败，只有盒子窄到 60px 以下才算。**结果**（同一探针同一判据）：间距 < 8px **14 → 0**、过矮 **95 → 0**（文字链按钮 11 处 24px 另计，属 xs 档且过 WCAG 2.2 的 24px 下限）、徽标异常 **12 → 0**、内容溢出 0 → 0（唯一一处 6px 是「报告 1」的角标浮层，判据已排除）。**没做的事也写清**：没有引第三方主题包（Element Plus 主题是 CSS 变量驱动，第三方皮肤会和 `variables.css` 的 `--el-color-*` 覆写打架，换完一屏两套圆角、暗色直接失效；改 token 是同一件事的可回滚版本）；本地 `npm run build` 在这台机器上跑不通（路径含中文，rollup 把 `index.html` 相对化成 `../../../Users/<非 ASCII 用户名>/...`），本轮验证组合是 `vue-tsc --noEmit` + 3 探针 + 15 套 e2e，生产构建交给 CI 的 Linux runner；侧边栏/命令面板/弹窗内部控件没进探针（要交互才出现），"没量过"就是没量过。
 
 </details>
 
@@ -148,7 +148,7 @@ Mimo is a lightweight Trello-like project management platform for small teams. I
 | **启动期 Runner 必须显式排序** | 建表 `@Order(HIGHEST_PRECEDENCE)`、依赖表的引导 `@Order(LOWEST_PRECEDENCE)`，并用单测断言两个值 | 两个 `ApplicationRunner` 都不标顺序时谁先跑"看扫描顺序"，空库上引导抢在建表前面，启动直接崩（BUG-124） | 以后再加 Runner 要自己挑位置；顺序错只在新库暴露，老库永远看不出 |
 | **CI 配置必须在本地按同一命令演一遍** | 改 `.github/workflows/*.yml` 时，先把里面的命令在本机原样执行（可用独立空库），确认从零能绿 | 这份 YAML 看着齐全（service、healthcheck、探活、产物），真跑起来第一个 30 秒就撞死：仓库建不出数据库（BUG-123~125） | 演练要花时间、要真起一个空库；但比"推上去看它红"快 |
 | **"未验证"和"验证失败"分开写** | 记录里写"没跑过"之前，先去 Actions 翻一遍历史；跑过就写结论 + 链接（红就写红在哪一步） | KNOWN-024 写了半年的"从没在真实 runner 上跑过"，实际 v2.22.0 那次跑过并红在「启动后端」（180 秒等不到登录），后面 4 个 step 全 skipped —— 闸门早就装了，只是没人读结果；把"有反证据"写成"没证据"，下一个人就会带着同一个错再推一遍 | 需要能读到 Actions 历史（公开仓库用 `web_fetch` 打 `api.github.com/.../actions/runs` 即可，curl 可能被本机代理挡掉） |
-| **"我这能跑"不算跨平台证据** | 跑不了目标平台时，静态查四件事：绝对路径/盘符、require 本地相对文件的大小写、子进程是否用 `process.execPath`、行尾是否被 `.gitattributes` 钉成 LF | e2e 里曾有一处默认模块路径写死 `C:/mimo-env/…`，在 runner 上只会报 `MODULE_NOT_FOUND`；`core.autocrlf` 是每台机器的设置，靠自觉总有人提 CRLF，`\r` 混进断言就是永远不等的假红 | 静态检查覆盖不了 runner 自身差异（mysql 客户端版本、sudo 装浏览器依赖），最后还是得真跑一次 |
+| **"我这能跑"不算跨平台证据** | 跑不了目标平台时，静态查四件事：绝对路径/盘符、require 本地相对文件的大小写、子进程是否用 `process.execPath`、行尾是否被 `.gitattributes` 钉成 LF | e2e 里曾有一处把默认模块路径写成本机绝对路径，在 runner 上只会报 `MODULE_NOT_FOUND`；`core.autocrlf` 是每台机器的设置，靠自觉总有人提 CRLF，`\r` 混进断言就是永远不等的假红 | 静态检查覆盖不了 runner 自身差异（mysql 客户端版本、sudo 装浏览器依赖），最后还是得真跑一次 |
 | **"分页了"不等于"没白干"** | 判断一个列表接口是否真的省了活，要数 **SQL 条数**（`SHOW GLOBAL STATUS LIKE 'Com_select'` 前后差），不看响应体大小 | 全员任务流早就分页（每页 8 人），但它仍把全体成员 × 全体工作项算了一遍：分页只省带宽，不省查询。100 人团队实测 **606 条 SELECT / 433ms**，3 人时完全看不出来（BUG-126） | 计数器是全局的，测的时候别同时跑别的请求；`mimo` 账号没有 SUPER，`general_log` 开不了，只能用 `Com_select` 差值 |
 | **"批量查了"不等于"查得快"** | 条数降下来之后，用 `EXPLAIN ANALYZE` 看每条的**计划**（`type` / `rows` / 有没有 filesort、有没有回表），别只看它跑通 | 606 条 SELECT 压到 28 条后接口还剩 125ms：`activity_logs` 上三个索引全是单列，吃不住 `project_id IN + action + created_at` 三条件，优化器退回全表扫 4 万行（BUG-132）。加 `(project_id, action, created_at)` 后 31.4→16.4ms，接口 p95 387→141ms | `EXPLAIN ANALYZE` 要 8.0.18+；计划随数据量翻转，量级变了要重看 |
 | **"有 WHERE 就建索引"是错的直觉** | 建索引前先量两种选择性：命中比例高（>50%）时顺序扫反而更快，索引只是多一次回表；只有**选择性好**才赚。量完不建的，把数字写进迁移文件注释 | 看板/报表形状 `project_id = ? AND deleted = 0` 看着最该建复合索引，实测 17% 选择性下扫表 6.45ms、走索引 **7.65ms**（更慢），87% 时优化器直接忽略 → 不建；而 `issues (sprint_id, status)` 在 0.9% 选择性下 6.47→0.33ms → 建 | 选择性依数据分布而变，压测数据要像真数据（见下一条）；一条 SQL 的实际选择率要看 `EXPLAIN ANALYZE` 的 `rows`，不是 `filtered` 的估计 |
@@ -214,34 +214,33 @@ Mimo is a lightweight Trello-like project management platform for small teams. I
 - **Deployment**: Docker Compose (Nginx + Spring Boot + MySQL + Redis)
 - **Build**: Maven (backend), npm (frontend)
 
-## Local Environment (oo7350's machine)
+## Local Environment
 
-| Tool | Path / Version |
-|------|---------------|
-| Java 21 | `D:\Java\jdk-21` (21.0.5 LTS) |
-| Maven 3.6.1 | `D:\maven\apache-maven-3.6.1` |
-| MySQL 8.0.33 | `D:\MySQL\MySQL Server 8.0\` (root password: `336699`, local service) |
-| Redis | Native Windows, `localhost:6379` (auto-started) |
-| Node | v22.22.2, npm 10.9.7 |
-| Python | 3.10+ |
-| Docker | **Not available** — use native MySQL/Redis instead |
+本仓库**不记录**任何本机绝对路径、端口和账号密码——公开仓库里写这些，等于把门牌号和钥匙一起公布。
+这里只说"需要什么"，本机的"在哪"记在仓库外的 `LOCAL-ENV.md`（换机器 / 换人都不受影响）。
 
-**Important**: Docker is not installed on this machine. Always use the local MySQL and Redis services. Set `JAVA_HOME=D:\Java\jdk-21` before running Maven (the system default is Java 8).
+| 需要什么 | 要求 |
+|---|---|
+| JDK | 17+，`JAVA_HOME` 指向带 `javac` 的 JDK（不能是 JRE） |
+| Maven | 3.6+（`mvn -o` 离线只是本机习惯，CI 用联网） |
+| MySQL | 8.0，库名 / 账号见本机那份 `LOCAL-ENV.md` |
+| Redis | 可选；没有就退化为单机在线状态，默认 `localhost:6379` |
+| Node | 18+（本机 22.x / npm 10.x） |
+| Docker | 可选；没有 Docker 就用本机 MySQL / Redis 直接起 |
 
-**GitHub SSH**: Configured to use `ssh.github.com:443` (port 22 blocked by GFW). Push via HTTPS instead.
-
-### 这台机器实际用的（v2.22.5 实测，以这一段为准）
+**GitHub SSH**：`ssh.github.com:443`（22 端口被墙时用），或者走 HTTPS。
+### 本机运行要点（本机路径见仓库外的 LOCAL-ENV.md）
 
 | 项 | 实际路径 / 命令 |
 |---|---|
-| JDK / Maven | `C:\mimo-env\toolchain\jdk`、`C:\mimo-env\toolchain\apache-maven-3.9.16\bin\mvn.cmd`（离线：`-o -q test`） |
-| 环境变量 | 先 `. C:\mimo-env\dev-env.ps1`（`JWT_SECRET` / `MIMO_DB_PASSWORD`） |
-| MySQL（开发库） | `C:\mimo-env\toolchain\mysql\bin\mysqld.exe --basedir=… --datadir=…\data --port=3306 --console`，账号 `mimo/mimo123` |
-| 前端 dev server | **必须从真实路径启动**：`cd C:\Users\小晟\Desktop\MIMO\mimo\frontend; npx vite --host=127.0.0.1`。从符号链接 `C:\mimo-env\mimo` 启动会卡在 pre-transform，漏掉 `--host` 只绑 `::1` |
-| e2e 依赖 | `PLAYWRIGHT_MODULE=C:\mimo-env\toolchain\e2e\node_modules\playwright`、`PLAYWRIGHT_BROWSERS_PATH=C:\mimo-env\toolchain\ms-playwright`、`NO_PROXY=localhost,127.0.0.1` |
+| JDK / Maven | 本机装在工具链目录，`JAVA_HOME` / `MAVEN_HOME` 指过去（具体路径见仓库外的 `LOCAL-ENV.md`）；离线用 `-o -q test` |
+| 环境变量 | 先执行本机那份环境变量脚本（不进仓库，含 `JWT_SECRET` / `MIMO_DB_PASSWORD`，路径见 `LOCAL-ENV.md`） |
+| MySQL（开发库） | `mysqld --basedir=… --datadir=…\data --port=3306 --console`，账号见 `LOCAL-ENV.md` |
+| 前端 dev server | **必须从真实路径启动**（不是软链 / junction 路径）：`cd frontend; npx vite --host=127.0.0.1`。从软链启动会卡在 pre-transform，漏掉 `--host` 只绑 `::1` |
+| e2e 依赖 | `PLAYWRIGHT_MODULE` 指向装好的 playwright 包目录、`PLAYWRIGHT_BROWSERS_PATH` 指向浏览器目录（本机路径见 `LOCAL-ENV.md`）、`NO_PROXY=localhost,127.0.0.1` |
 
 **两个环境坑（别怀疑代码）**：
-1. **本地 `npm run build` 会失败**：`[vite:build-html] The "fileName" … received "../../../Users/小晟/Desktop/MIMO/mimo/frontend/index.html"`——工作目录含中文（`C:\Users\小晟`），rollup 相对化算错。生产构建以 CI 的 Linux runner 为准；本机验收用 `npx vue-tsc --noEmit` + `node e2e/run-all.mjs --probes` + `node e2e/probe-ui.mjs` + `node tools/check-unstyled.mjs`。
+1. **本地 `npm run build` 会失败**：`[vite:build-html] The "fileName" … received "../../../<绝对路径>/frontend/index.html"`——工作目录含非 ASCII 字符时，rollup 相对化会算错。生产构建以 CI 的 Linux runner 为准；本机验收用 `npx vue-tsc --noEmit` + `node e2e/run-all.mjs --probes` + `node e2e/probe-ui.mjs` + `node tools/check-unstyled.mjs`。
 2. **PowerShell 5.1 的引号**：在 `"...（中文）..."` 里再出现中文引号会把字符串截断（构建/替换命令当场报 `UnexpectedToken`）。写含中文引号的文本一律用 `edit` 工具或单引号 here-string。
 
 ## Commands
@@ -249,8 +248,7 @@ Mimo is a lightweight Trello-like project management platform for small teams. I
 ### Backend (from `backend/`)
 
 ```bash
-# Build (must set JAVA_HOME first)
-set JAVA_HOME=D:\Java\jdk-21
+# Build (JAVA_HOME must point at a JDK 17+, not a JRE / not Java 8)
 mvn clean compile
 mvn clean package -DskipTests
 
@@ -258,7 +256,7 @@ mvn clean package -DskipTests
 mvn spring-boot:run
 
 # Run (jar)
-java -jar target/mimo-backend-1.0.0-SNAPSHOT.jar
+java -jar mimo-app/target/mimo-app-1.0.0-SNAPSHOT.jar
 ```
 
 **启动前必须给三个环境变量**（`application.yml` 里没有硬编码兜底，缺一个就起不来）：
@@ -269,29 +267,25 @@ java -jar target/mimo-backend-1.0.0-SNAPSHOT.jar
 | `MIMO_DB_PASSWORD` | `Access denied for user 'mimo'@'localhost' (using password: NO)` |
 | `JAVA_HOME` | `mvn` 找不到 JDK |
 
-本机有一份现成的（不进仓库）：`. C:\mimo-env\dev-env.ps1`，里面就这几个值。
+本机有一份现成的（不进仓库）：工作区里的环境变量脚本，里面就这几个值（路径见 `LOCAL-ENV.md`）。
 这套坑是 v2.19.7 重启后端时踩到的：jar 明明打好了，却报 `WeakKeyException` / `Access denied`，
 看起来像"构建坏了"，其实只是环境变量没带。
 
-**路径注意（本机）**：`C:\mimo-env\mimo` 是指向 `C:\Users\小晟\Desktop\MIMO\mimo` 的 junction
-（仓库 2026-12-01 从 `Desktop\AItest\mimo` 搬到了 `Desktop\MIMO\mimo`；`C:\mimo-env` 本身是指向
-`Desktop\AItest` 的 junction，工具链 `toolchain\` 仍留在那儿）。
-**前端构建要走真实路径**（`cd C:\Users\小晟\Desktop\MIMO\mimo\frontend`）——从 junction 路径跑
+**本机专属信息不进仓库**：绝对路径、端口、库账号、现成环境变量脚本都记在**仓库外**的 `LOCAL-ENV.md`，
+所以这份文档换机器、换人、公开仓库都成立——它只写"怎么做"，"在哪做"看那份文件。
+
+**路径注意**：仓库可能通过软链 / junction 访问，Vite 必须从**真实路径**启动——
+`cd` 到软链目录再跑 Vite 会把模块 id 解析成真实路径却按软链根找文件，日志是
+`Pre-transform error: Failed to load url /src/main.ts`，页面白屏。
+**前端构建同样要走真实路径**（在真实路径的 `frontend/` 里）——从 junction 路径跑
 `npm run build` 会报 `[vite:build-html] The "fileName" ... must be strings that are neither absolute
 nor relative paths, received "../../../Users/..."`（v2.20.1 踩到，白查了一轮）。
 后端 `mvn` 用哪条路径都行。
 
-**`Desktop\MIMO` 根目录是工具链根，不是项目目录**：`tools\jdk`、`tools\mvn`、`ucrt64\`、`usr\`、`etc\`、`cmd\`
-都是 MSYS2 / JDK 那一套；仓库在它下面的 `mimo\`。所以**别把文档或代码写到 MIMO 根目录**——
-那里曾躺着两个 0 字节空壳（`AGENTS.md`、`IssueChangeRequestService.java`），是某次路径写错留下的残骸；
-更麻烦的是那个空 `AGENTS.md` 会被当成"工作区指令"加载，看着像"文档在，但空的"。2026-12-01 已删，
-正本分别是 `mimo\AGENTS.md`（280 KB）和 `mimo\backend\mimo-app\src\main\java\com\mimo\service\IssueChangeRequestService.java`。
-看到根目录又冒出同名文件，先怀疑路径写错，不要在那儿补内容。
-
-**本地两个服务都用托管的后台任务起**（能停能重启、日志可追）：后端
-`java -jar mimo-app/target/mimo-app-1.0.0-SNAPSHOT.jar`（日志 `C:\mimo-env\boot-8080.log`）、
-前端 `npx vite --host=127.0.0.1`（日志 `C:\mimo-env\vite-dev.log`）。
-别用 `Start-Process` 起前端——脱离任务后既停不掉也看不到它是不是在编译缓存。
+**本地服务都用托管的后台任务起**（能停能重启、日志可追）：后端
+`java -jar mimo-app/target/mimo-app-1.0.0-SNAPSHOT.jar`、前端 `npx vite --host=127.0.0.1`，
+日志写在仓库外的工作区目录（见 `LOCAL-ENV.md`）。
+别用 `Start-Process` 起前端——脱离任务后既停不掉，也看不到它是不是在编译缓存（2026-12-01 踩过）。
 
 
 ### Frontend (from `frontend/`)
@@ -616,9 +610,9 @@ e2e **15/15 套 148/148 条 3/3 探针**、`probe-ui --gate` 四项全 0。
 
 #### 收尾：搬了个家，又揪出两条尺子的问题（BUG-161、162）
 
-11. **仓库搬家**：`C:\Users\小晟\Desktop\AItest\mimo` → `C:\Users\小晟\Desktop\MIMO\mimo`（同一个盘，`Move-Item` 是改名，0 秒）。
-    `C:\mimo-env\mimo` 这个 junction 重新指向新位置（`cmd /c rmdir` + `mklink /J`，别用 `Remove-Item`，那是删内容）；
-    `C:\mimo-env` 本身仍指向 `AItest`，工具链 `toolchain\`（jdk/maven/mysql/playwright）留在原地。
+11. **仓库换了目录**（同一块盘，`Move-Item` 是改名，0 秒；具体路径记在仓库外的 `LOCAL-ENV.md`）。
+    重做指向仓库的 junction 用 `cmd /c rmdir <软链>` + `cmd /c mklink /J`，**别用 `Remove-Item`**——那会把目标内容一起删；
+    工具链（jdk/maven/mysql/playwright）和数据目录原地不动，所以后端和 MySQL 的起法不用改，只有前端要按新路径起。
     搬完验证：后端 `全部迁移完成: 27 个脚本`、`activity_logs` 五个索引形状没变、读路径 5 张卡片、审计 2105 条。
 12. **BUG-161（Low）尺子在冷启动时会点空**：搬完第一次跑全量 e2e 就红在 `核心流程 6.新建 Sprint`——
     `POST /sprints=null 4xx=0 弹窗还开着=true 校验提示=无`。`=null` 是"一个请求都没发出去"：

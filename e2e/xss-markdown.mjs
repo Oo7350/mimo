@@ -76,7 +76,9 @@ function toRunnableJs(tsSource, label) {
 
 /** 取 git HEAD 里的旧版本 —— 修复前的对照基线 */
 function readHeadVersion() {
-  const gits = [process.env.GIT_EXE, "git", "C:/Users/小晟/Desktop/MIMO/ucrt64/bin/git.exe"].filter(Boolean);
+  // 只用环境变量 + PATH 里的 git：以前这里有个"本机 git.exe 绝对路径"的兜底，
+  // 换机器/进 CI 就是一条看不懂的 ENOENT；找不到就跳过基线（下面的用例会说明"没基线可对照"）。
+  const gits = [process.env.GIT_EXE, "git"].filter(Boolean);
   for (const g of gits) {
     try {
       const src = execFileSync(g, ["-C", ROOT, "show", `HEAD:${MARKDOWN_REL}`], { encoding: "utf8" });

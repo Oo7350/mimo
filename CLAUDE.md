@@ -39,7 +39,7 @@
 <details>
 <summary>v2.22.5 原始记录（当时一口气写下来的那段，保留不删）</summary>
 
-> **最新版本**：v2.22.5（2026-11-28）— 前端观感：把「丑」量成数字（BUG-139~142）。用户给的是四句观感——字体超出按钮 / 按钮间隙过小 / 管理员标签渲染错误 / 按钮 ui 过于丑陋——先翻译成判据：新写 `e2e/probe-ui.mjs`（12 页、1440×900，量内容溢出、相邻点击目标间距 < 8px、点击目标高 < 28px、徽标截断折行压字太扁）。第一版探针报了 16 处"徽标被截 77px"全是假的：`AdminBadge` 的入场微光 `::after` 终点 `translateX(120%)` 把 `scrollWidth` 从 65px 撑到 142.68px。补齐判据（排除装饰伪元素、排除绝对定位角标、连体分段控件单列）后真实基线：间距 **14**、过矮 **95**、徽标异常 **12**。① **BUG-141（High）**：项目里**没有一层管控件尺度的东西**——只有颜色/阴影/圆角 token，高度间距全靠组件手写。补 `--space-1..8`（4/8/12/16/20/24/32）、`--control-h-xs/sm/default/lg`（24/28/32/40）、`--radius-*`（6/8/10/12/16/999）+ 统一 `--focus-ring`；`.el-button` 32、`--small` 28、`is-link|is-text` 24、`.el-button + .el-button` 固定 8px、输入框同档 32px、`--primary:hover` 从 `opacity:.85` 换成底色加深 + 柔光。② **BUG-139（Medium）**：`.board__filters/.board__presets/.board__preset-btn/.board__type-filters/.board__type-btn/.board__kanban-tabs/.board__tab/.board__toolbar-actions` **全仓库一条样式都没有**（`git grep` 只有模板那几行），一直是浏览器原生按钮；补 chip 样式（28px 高、8px 间距、选中淡品牌底、类型筛选保留类型色），并写 `tools/check-unstyled.mjs`（第一版 194 个里 150 个假阳性：把 JS 表达式当类名、把 SCSS `&__x` 当没写；修好判据 23 个 → 补完看板 20 个）。③ **BUG-140（Medium）**：管理员徽标 `--small` 只有 16px 高、`line-height: 12px` 比字号小，中文上下沿被切；改三档 22/25/28px、颜色走 `--badge-admin-*`（浅色 `#7c2d12` 压暗底只有 2.6:1，暗色另给一套）、`flex: 0 0 auto`、去掉微光动画。④ **BUG-142（Low）**：`probe-text` 把团队详情「关联项目」的故意省略号算成"真裁切"（那张卡改动前后量出来完全一样：216px 固定栅格、名字框 90px、内容 120px），现在 ellipsis 截断单列"省略号档"不算失败，只有盒子 < 60px 才算。**结果**：间距 < 8px **14→0**、过矮 **95→0**（文字链 11 处 24px 另计，属 xs 档且过 WCAG 2.2 的 24px 下限）、徽标异常 **12→0**、内容溢出 0→0。**没做的事**：没引第三方主题包（Element Plus 主题是 CSS 变量驱动，第三方皮肤会和 `variables.css` 的 `--el-color-*` 覆写打架，换完一屏两套圆角、暗色失效；改 token 是同一件事的可回滚版本）；本地 `npm run build` 在这台机器上跑不通（路径含中文，rollup 把 `index.html` 相对化成 `../../../Users/小晟/...`），验证组合是 `vue-tsc --noEmit` + 3 探针 + 15 套 e2e，生产构建交给 CI 的 Linux runner。
+> **最新版本**：v2.22.5（2026-11-28）— 前端观感：把「丑」量成数字（BUG-139~142）。用户给的是四句观感——字体超出按钮 / 按钮间隙过小 / 管理员标签渲染错误 / 按钮 ui 过于丑陋——先翻译成判据：新写 `e2e/probe-ui.mjs`（12 页、1440×900，量内容溢出、相邻点击目标间距 < 8px、点击目标高 < 28px、徽标截断折行压字太扁）。第一版探针报了 16 处"徽标被截 77px"全是假的：`AdminBadge` 的入场微光 `::after` 终点 `translateX(120%)` 把 `scrollWidth` 从 65px 撑到 142.68px。补齐判据（排除装饰伪元素、排除绝对定位角标、连体分段控件单列）后真实基线：间距 **14**、过矮 **95**、徽标异常 **12**。① **BUG-141（High）**：项目里**没有一层管控件尺度的东西**——只有颜色/阴影/圆角 token，高度间距全靠组件手写。补 `--space-1..8`（4/8/12/16/20/24/32）、`--control-h-xs/sm/default/lg`（24/28/32/40）、`--radius-*`（6/8/10/12/16/999）+ 统一 `--focus-ring`；`.el-button` 32、`--small` 28、`is-link|is-text` 24、`.el-button + .el-button` 固定 8px、输入框同档 32px、`--primary:hover` 从 `opacity:.85` 换成底色加深 + 柔光。② **BUG-139（Medium）**：`.board__filters/.board__presets/.board__preset-btn/.board__type-filters/.board__type-btn/.board__kanban-tabs/.board__tab/.board__toolbar-actions` **全仓库一条样式都没有**（`git grep` 只有模板那几行），一直是浏览器原生按钮；补 chip 样式（28px 高、8px 间距、选中淡品牌底、类型筛选保留类型色），并写 `tools/check-unstyled.mjs`（第一版 194 个里 150 个假阳性：把 JS 表达式当类名、把 SCSS `&__x` 当没写；修好判据 23 个 → 补完看板 20 个）。③ **BUG-140（Medium）**：管理员徽标 `--small` 只有 16px 高、`line-height: 12px` 比字号小，中文上下沿被切；改三档 22/25/28px、颜色走 `--badge-admin-*`（浅色 `#7c2d12` 压暗底只有 2.6:1，暗色另给一套）、`flex: 0 0 auto`、去掉微光动画。④ **BUG-142（Low）**：`probe-text` 把团队详情「关联项目」的故意省略号算成"真裁切"（那张卡改动前后量出来完全一样：216px 固定栅格、名字框 90px、内容 120px），现在 ellipsis 截断单列"省略号档"不算失败，只有盒子 < 60px 才算。**结果**：间距 < 8px **14→0**、过矮 **95→0**（文字链 11 处 24px 另计，属 xs 档且过 WCAG 2.2 的 24px 下限）、徽标异常 **12→0**、内容溢出 0→0。**没做的事**：没引第三方主题包（Element Plus 主题是 CSS 变量驱动，第三方皮肤会和 `variables.css` 的 `--el-color-*` 覆写打架，换完一屏两套圆角、暗色失效；改 token 是同一件事的可回滚版本）；本地 `npm run build` 在这台机器上跑不通（路径含非 ASCII 字符，rollup 把 `index.html` 相对化成 `../../../Users/<用户名>/...`），验证组合是 `vue-tsc --noEmit` + 3 探针 + 15 套 e2e，生产构建交给 CI 的 Linux runner。
 
 </details>
 
@@ -164,7 +164,7 @@ java -jar target/mimo-backend-1.0.0-SNAPSHOT.jar
 ```
 
 **启动前必须有** `JWT_SECRET`（缺了 `WeakKeyException`）和 `MIMO_DB_PASSWORD`（缺了 Access denied），
-`application.yml` 没有硬编码兜底。本机现成一份：`. C:\mimo-env\dev-env.ps1`。
+`application.yml` 没有硬编码兜底。本机现成一份环境变量脚本（不进仓库，路径见仓库外的 `LOCAL-ENV.md`）。
 
 ### Frontend (from `frontend/`)
 
@@ -371,8 +371,7 @@ All v2.15 AI roadmap items are implemented; see `项目功能完善计划.md` §
 - Desktop\MIMO 根目录是**工具链根**（	ools\jdk、	ools\mvn、ucrt64\、usr\…），仓库在 mimo\ 子目录。
   根目录原来有两个 0 字节空壳（AGENTS.md、IssueChangeRequestService.java，某次路径写错的残骸，
   空 AGENTS.md 还会被当成工作区指令加载），已删；正本都在仓库里。
-- 仓库从 `Desktop\AItest\mimo` 搬到 `Desktop\MIMO\mimo`，`C:\mimo-env\mimo` 这个 junction 重指过去
-  （`C:\mimo-env` 本身仍指向 `AItest`，工具链 `toolchain\` 留在原地）；搬完 e2e 15/15 148/148、后端 244 项全绿；
+- 仓库换了目录（同一块盘 rename；junction 重做，工具链与数据目录原地不动），搬完 e2e 15/15 148/148、后端 244 项全绿；
 - **BUG-161**：搬完第一次跑全量 e2e 红在「新建 Sprint」——Vite 冷启动首次编译该路由时日期控件还没挂上，
   `fill()` 被静默丢弃 → 一个请求都不发，报出来却是 `POST /sprints=null 校验提示=无`。
   改成"填完回读 `inputValue()` + 空了只重试一次 + 失败时打出输入框里的值"；预热 2 次 + 清缓存冷启动 2 次都 6/6
@@ -511,7 +510,7 @@ CI 的步骤原样执行一遍**：起一个独立的空 MySQL 实例、空库�
 KNOWN-024 仍挂着，但只剩"Linux/runner 环境差异"这一层。
 
 **跨平台体检（同一轮，跑不了 CI 就先查静态差异）**：e2e 里没有写死盘符 / `process.platform` /
-`cmd.exe`（唯一一处 `C:/mimo-env/…` 默认模块路径已改成退回包名 `playwright`），没有仓库内相对
+`cmd.exe`（唯一一处把默认模块路径写成本机绝对路径的地方已改成退回包名 `playwright`），没有仓库内相对
 `require`（大小写敏感文件系统上会炸），子进程一律 `spawn(process.execPath, …)`；`git ls-files --eol`
 显示索引里 575 个文件**全 LF**，并新增 `.gitattributes` 把 `*.sql/*.mjs/*.ts/*.vue/*.yml/*.sh`
 钉成 `eol=lf`（`core.autocrlf` 是每台机器的设置，靠自觉总会有人提交 CRLF，`\r` 混进断言就是假红）；
