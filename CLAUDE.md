@@ -368,6 +368,9 @@ All v2.15 AI roadmap items are implemented; see `项目功能完善计划.md` §
 - 归档：**量出来不需要**（六条真实读查询在 100 万行下都被索引压平，只有归档扫描自己线性涨 55→181ms）。
 
 **收尾（搬家时揪出来的两条，BUG-161/162）**：
+- Desktop\MIMO 根目录是**工具链根**（	ools\jdk、	ools\mvn、ucrt64\、usr\…），仓库在 mimo\ 子目录。
+  根目录原来有两个 0 字节空壳（AGENTS.md、IssueChangeRequestService.java，某次路径写错的残骸，
+  空 AGENTS.md 还会被当成工作区指令加载），已删；正本都在仓库里。
 - 仓库从 `Desktop\AItest\mimo` 搬到 `Desktop\MIMO\mimo`，`C:\mimo-env\mimo` 这个 junction 重指过去
   （`C:\mimo-env` 本身仍指向 `AItest`，工具链 `toolchain\` 留在原地）；搬完 e2e 15/15 148/148、后端 244 项全绿；
 - **BUG-161**：搬完第一次跑全量 e2e 红在「新建 Sprint」——Vite 冷启动首次编译该路由时日期控件还没挂上，

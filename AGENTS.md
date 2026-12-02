@@ -281,6 +281,18 @@ java -jar target/mimo-backend-1.0.0-SNAPSHOT.jar
 nor relative paths, received "../../../Users/..."`（v2.20.1 踩到，白查了一轮）。
 后端 `mvn` 用哪条路径都行。
 
+**`Desktop\MIMO` 根目录是工具链根，不是项目目录**：`tools\jdk`、`tools\mvn`、`ucrt64\`、`usr\`、`etc\`、`cmd\`
+都是 MSYS2 / JDK 那一套；仓库在它下面的 `mimo\`。所以**别把文档或代码写到 MIMO 根目录**——
+那里曾躺着两个 0 字节空壳（`AGENTS.md`、`IssueChangeRequestService.java`），是某次路径写错留下的残骸；
+更麻烦的是那个空 `AGENTS.md` 会被当成"工作区指令"加载，看着像"文档在，但空的"。2026-12-01 已删，
+正本分别是 `mimo\AGENTS.md`（280 KB）和 `mimo\backend\mimo-app\src\main\java\com\mimo\service\IssueChangeRequestService.java`。
+看到根目录又冒出同名文件，先怀疑路径写错，不要在那儿补内容。
+
+**本地两个服务都用托管的后台任务起**（能停能重启、日志可追）：后端
+`java -jar mimo-app/target/mimo-app-1.0.0-SNAPSHOT.jar`（日志 `C:\mimo-env\boot-8080.log`）、
+前端 `npx vite --host=127.0.0.1`（日志 `C:\mimo-env\vite-dev.log`）。
+别用 `Start-Process` 起前端——脱离任务后既停不掉也看不到它是不是在编译缓存。
+
 
 ### Frontend (from `frontend/`)
 
