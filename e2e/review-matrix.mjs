@@ -37,7 +37,13 @@ const PLAIN = { username: "lisi", password: "123456", id: 3 }; // 先当普通�
 const results = [];
 function record(name, ok, detail) {
   results.push({ name, ok, detail });
-  console.log(`${ok ? "PASS" : "FAIL"}  ${name}\n        ${detail}`);
+  // 失败详情必须和 FAIL 在同一行：CI 的注解只捞以 FAIL 开头的行，
+  // 详情缩进在下一行就等于"现场丢了"（run #63 就是这样，只看到失败项名字，不知道为什么）。
+  if (ok) {
+    console.log(`PASS  ${name}\n        ${detail}`);
+  } else {
+    console.log(`FAIL  ${name} — ${detail}`);
+  }
 }
 
 async function api(method, path, body, token) {
@@ -356,12 +362,14 @@ async function main() {
         const admin = await newPage(browser, ADMIN);
         const page = admin.page;
         await page.goto(`${BASE}/dashboard`, { waitUntil: "domcontentloaded" });
-        await page.waitForTimeout(3000);
 
         // 必须限定在「待我处理」面板内：同名工作项也会出现在"我的任务"里，
         // 全局按 issueKey 匹配会数到任务行，误判成"处理完还在列表"
         const panel = page.locator(".dash-panel", { hasText: "待我处理" }).first();
         const row = panel.locator(".dash-row", { hasText: issueD.issueKey }).first();
+        // 以前这里是固定 sleep(3000)：runner 上数据慢一点就"行=0"（run #63 的红，
+        // 本机连跑全过 = 典型的竞态，不是功能坏了）。改成等这一行自己出现（BUG-168 那一类）。
+        await row.waitFor({ state: "visible", timeout: 20000 }).catch(() => {});
         const rowVisible = await row.count();
         const approveBtn = row.locator("button", { hasText: "通过" }).first();
         const hasApprove = await approveBtn.count();
@@ -373,7 +381,12 @@ async function main() {
           await page.waitForTimeout(600);
           const confirm = page.locator(".el-message-box__btns button", { hasText: "通过" }).last();
           await confirm.click();
-          await page.waitForTimeout(2200);
+          // 通过之后这一行要离开「待我处理」：等它自己消失，别用固定 sleep 猜
+          await panel
+            .locator(".dash-row", { hasText: issueD.issueKey })
+            .first()
+            .waitFor({ state: "detached", timeout: 15000 })
+            .catch(() => {});
           clicked = true;
         }
 
@@ -383,10 +396,19 @@ async function main() {
           (x) => x.issueId === issueD.id && x.status === "APPROVED"
         );
 
+        // 失败时把现场带上（URL + 面板里到底有什么），下次红不用再猜
+        let ctx = "";
+        if (!(rowVisible > 0 && hasApprove > 0 && clicked && stillThere === 0 && approved)) {
+          const panelText = await panel.innerText().catch(() => "");
+          ctx =
+            ` ｜ url=${page.url()} 面板行数=${await panel.locator(".dash-row").count()}` +
+            ` 面板="${String(panelText).replace(/\s+/g, " ").slice(0, 160)}"`;
+        }
+
         record(
           "K. 工作台「待我处理」能就地通过验收（不用进项目看板）",
           rowVisible > 0 && hasApprove > 0 && clicked && stillThere === 0 && approved,
-          `行=${rowVisible} 通过按钮=${hasApprove} 处理后仍在列表=${stillThere} 记录已通过=${approved}`
+          `行=${rowVisible} 通过按钮=${hasApprove} 处理后仍在列表=${stillThere} 记录已通过=${approved}${ctx}`
         );
         await admin.context.close();
       } finally {
