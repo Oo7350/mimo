@@ -344,6 +344,16 @@ mysql -u mimo -p mimo < tools/cleanup-load.sql
   修完后 20 并发 40/40、40 并发 × 3 轮 12/12 全绿。
 - **它进 CI 当门槛**：主 job 造完量级数据后跑 `--concurrency 20`（先 `apt-get install mysql-client`）。
   和 `query-probe` 不同，它断言的都是"一定要成立"的事，红了就是真问题。
+- **BUG-178 是它第二次打红**：同一个脚本，前一天 40/40，第二天把库清干净重新灌量级数据后
+  S1 只剩 **9/20**（其余 409）。差别只在于 `issue_key_sequences` 里**有没有那一行**——
+  行不存在时，20 条 `INSERT ... ON DUPLICATE KEY UPDATE` 全压在一个还不存在的唯一键上，
+  间隙锁互等成死锁。所以**验证并发必须先把库恢复成"第一次"的样子**
+  （`cleanup-load.sql` → `seed-load.sql` → 探针），否则量的是"行早就在了"的幸运。
+  修法：迁移 `V30` 给所有项目补齐序列行 + 建项目时 `initIssueSeq` + 种子脚本末尾回填，
+  另外 `com.mimo.support.ConcurrentWriteRetry` 在事务外重试兜底；重跑 12/12、40/40。
+- **红了要能看见原因**：CI 的 Actions 日志下载需要鉴权，匿名只有注解可读，所以
+  `并发探针失败原因写进注解` 那一步会把 `probe-concurrent.log` 的头几行 + 失败行打成注解
+  （run #64 就只拿到一个 `exit 1`，什么都没看出来）。
 
 ### 索引这一层：条数降下来之后，要改看执行计划（v2.22.4）
 

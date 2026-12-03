@@ -64,6 +64,23 @@ public interface IssueMapper extends BaseMapper<Issue> {
     Integer selectLastInsertId();
 
     /**
+     * 把"这个项目的第一行序列"提前建出来（{@code next_seq = 0} 表示一个号还没用）。
+     *
+     * <p>为什么要有这一步（BUG-178，也是在探针里量出来的）：{@link #bumpIssueSeq} 在**行不存在**时
+     * 是一条 INSERT，而一群并发请求同时插同一个"还不存在的唯一键"时，InnoDB 会拿间隙锁互等成死锁。
+     * 先建行（{@code INSERT IGNORE}，竞争只发生在项目刚建好那一瞬、且是真幂等的）之后，
+     * 取号就退化成纯粹的"同一行串行 UPDATE"，不再有间隙锁互等。
+     *
+     * <p>建项目时调用它就够了；SQL 直接灌进来的项目（种子/压测数据）没有这一步，
+     * 由 {@code ConcurrentWriteRetry} 在事务外重试兜住。
+     */
+    @Insert("""
+        INSERT IGNORE INTO issue_key_sequences (project_id, prefix, next_seq)
+        VALUES (#{projectId}, #{prefix}, 0)
+    """)
+    int initIssueSeq(@Param("projectId") Long projectId, @Param("prefix") String prefix);
+
+    /**
      * 给"插进第 fromIndex 位"腾地方：目标列里排在这一位及之后的卡全部 +1。
      *
      * <p>v2.22.14 之前服务端把前端给的 {@code sortOrder} 原样写库、不挪别人，于是

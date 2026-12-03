@@ -12,6 +12,7 @@ import com.mimo.mapper.ProjectMapper;
 import com.mimo.service.BoardService;
 import com.mimo.service.TeamService;
 import com.mimo.service.ProjectAccessService;
+import com.mimo.support.ConcurrentWriteRetry;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
@@ -87,28 +88,12 @@ public class BoardController {
      *
      * <p>重试必须在这一层做：{@code boardService.moveIssue} 是 {@code @Transactional}，
      * 死锁会把它的事务打掉，只有在事务**外面**重来才有意义（Spring 代理保证这里是新事务）。
-     * 三次都撞上才如实报 409「并发冲突，请重试」（`GlobalExceptionHandler`）。
+     * 三段逻辑与抖动都在 {@link ConcurrentWriteRetry} 里，别在这里再写一遍。
      */
     private void moveWithRetry(MoveRequest request, Long userId) {
-        final int maxAttempts = 3;
-        for (int attempt = 1; ; attempt++) {
-            try {
-                boardService.moveIssue(request.getIssueId(), request.getTargetColumnId(),
-                        request.getSortOrder(), userId);
-                return;
-            } catch (org.springframework.dao.ConcurrencyFailureException e) {
-                if (attempt >= maxAttempts) {
-                    throw e;
-                }
-                // 抖一下再试：同时撞上的人不该在同一微秒再次相遇
-                try {
-                    Thread.sleep(10L * attempt + java.util.concurrent.ThreadLocalRandom.current().nextInt(20));
-                } catch (InterruptedException ie) {
-                    Thread.currentThread().interrupt();
-                    throw e;
-                }
-            }
-        }
+        ConcurrentWriteRetry.run("移动卡片",
+                () -> boardService.moveIssue(request.getIssueId(), request.getTargetColumnId(),
+                        request.getSortOrder(), userId));
     }
 
     // ---- helpers ----

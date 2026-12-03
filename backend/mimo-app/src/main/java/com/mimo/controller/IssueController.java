@@ -17,6 +17,7 @@ import com.mimo.service.TeamService;
 import com.mimo.service.WebhookDispatcherService;
 import com.mimo.service.ProjectAccessService;
 import com.mimo.service.ProjectService;
+import com.mimo.support.ConcurrentWriteRetry;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
@@ -42,7 +43,11 @@ public class IssueController {
     public Result<IssueVO> create(@Valid @RequestBody CreateRequest request, Authentication auth) {
         Long userId = getLongPrincipal(auth);
         projectAccessService.requireProject(request.getProjectId(), userId);
-        IssueVO vo = issueService.create(request, userId);
+        // 建卡撞并发失败就重开会话重试（见 ConcurrentWriteRetry）：项目在序列表里还没有那一行时，
+        // 一群人同时取第一个号会挤在同一个"还不存在的唯一键"上互等成死锁（v2.22.14 量出来的，BUG-178）。
+        // 第二轮必过——行已经被第一个成功的请求建出来了。
+        IssueVO vo = ConcurrentWriteRetry.call("新建工作项",
+                () -> issueService.create(request, userId));
         Project p = projectMapper.selectById(request.getProjectId());
         Long teamId = p == null ? null : p.getTeamId();
         webhookDispatcher.dispatch("ISSUE_CREATED", request.getProjectId(), teamId, vo);

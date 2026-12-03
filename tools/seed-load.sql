@@ -144,6 +144,25 @@ WHERE t.n <= 5000
     WHERE p.`key` LIKE 'LOAD%' LIMIT 1
   );
 
+-- 8b. 任务编号序列（v2.22.14，BUG-178）：应用里"建项目时"就会建这一行（见 ProjectService），
+--     但这里是 SQL 直接插项目 + 直接插工作项，整段绕过了应用。不补的话，"第一张卡"就是并发取号：
+--     一群请求挤在同一个还不存在的唯一键上，InnoDB 用间隙锁互等成死锁
+--     （压测探针在干净库上实测 9/20 成功，其余全是 409）。
+--     next_seq 的语义是"已用掉的最后一个号"，所以取该项目现有编号的最大后缀；
+--     放在文件末尾是因为要等第 7 步的 500 个工作项都插完。
+-- 用 INSERT IGNORE 而不是 ON DUPLICATE KEY UPDATE … VALUES(...)：后者在 MySQL 8.0.20 起已废弃，
+-- 而新写法 MariaDB 不认。重复执行时行已存在就跳过——号不会倒退，这正是我们要的。
+INSERT IGNORE INTO issue_key_sequences (project_id, prefix, next_seq)
+SELECT p.id,
+       CONCAT(p.`key`, '-'),
+       COALESCE((
+         SELECT MAX(CAST(SUBSTRING(i.issue_key, CHAR_LENGTH(CONCAT(p.`key`, '-')) + 1) AS UNSIGNED))
+         FROM issues i
+         WHERE i.project_id = p.id AND i.issue_key LIKE CONCAT(p.`key`, '-%')
+       ), 0)
+FROM projects p
+WHERE p.`key` LIKE 'LOAD%' AND p.deleted = 0;
+
 SELECT '压测团队' AS scope,
        (SELECT COUNT(*) FROM users WHERE username LIKE 'load%') AS users,
        (SELECT COUNT(*) FROM team_members tm JOIN teams t2 ON t2.id = tm.team_id WHERE t2.name = '压测团队') AS members,

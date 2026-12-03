@@ -296,8 +296,24 @@ jobs:
 
       - name: 并发探针（20 并发，断言不通过即红）
         run: |
-          MYSQL_BIN=mysql MIMO_DB_PASSWORD=mimo123 \
-            node e2e/perf-concurrent.mjs --concurrency 20
+          set -o pipefail
+          MYSQL_BIN="$(command -v mysql)" MIMO_DB_PASSWORD=mimo123 \
+            node e2e/perf-concurrent.mjs --concurrency 20 2>&1 | tee probe-concurrent.log
+
+      # 同 BUG-136 的道理：Actions 的日志下载要鉴权，匿名只有注解能读到。
+      # 探针的失败原因必须挤进注解，否则下次还是"exit 1，不知道为什么"（run #64 就是这样）。
+      - name: 并发探针失败原因写进注解
+        if: failure()
+        run: |
+          if [ ! -f probe-concurrent.log ]; then
+            echo "::error::probe-concurrent.log 不存在，并发探针在启动阶段就挂了"; exit 0
+          fi
+          head -6 probe-concurrent.log | while IFS= read -r line; do
+            echo "::error::${line:0:900}"
+          done
+          grep -m2 -E "FAIL |错误|读不到数据库|Error|error" probe-concurrent.log | while IFS= read -r line; do
+            echo "::error::${line:0:900}"
+          done
 
       - name: 清理量级测试数据
         if: always()
@@ -316,6 +332,7 @@ jobs:
             frontend.log
             e2e-run.log
             probe-ui.log
+            probe-concurrent.log
             e2e/xss-report.md
           if-no-files-found: ignore
 

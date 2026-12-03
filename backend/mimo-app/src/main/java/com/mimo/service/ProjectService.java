@@ -84,6 +84,10 @@ public class ProjectService {
         // 创建默认看板列
         createDefaultColumns(project.getId(), request.getTemplate());
 
+        // 预先建出这个项目的编号序列行（v2.22.14，BUG-178）：不建的话"第一张卡"是并发取号，
+        // 一群请求会挤在同一个还不存在的唯一键上互等成死锁；建了之后取号只是同一行串行 UPDATE。
+        issueMapper.initIssueSeq(project.getId(), project.getKey() + "-");
+
         // 按看板列自动生成默认工作流（STORY/TASK/BUG），无需用户手工配置
         workflowService.ensureDefaultWorkflows(project.getId(), ownerId);
 

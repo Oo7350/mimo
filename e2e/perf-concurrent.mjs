@@ -41,10 +41,30 @@ const argOf = (name, fallback) => {
   const i = argv.indexOf(`--${name}`);
   return i >= 0 && argv[i + 1] ? argv[i + 1] : fallback;
 };
+
+// 无人值守运行时（CI）最怕"exit 1 但不知道为什么"：Actions 的日志要鉴权，
+// 匿名只能读到注解。所以**任何**未捕获的异常都要打成人话 + 非零退出，
+// 让注解里的前几行就是原因（run #64 就是只拿到一个 exit 1）。
+process.on("uncaughtException", (e) => {
+  console.error(`[异常] ${e?.stack || e}`);
+  process.exit(2);
+});
+process.on("unhandledRejection", (e) => {
+  console.error(`[异常] ${e?.stack || e}`);
+  process.exit(2);
+});
+
 const CONCURRENCY = Math.max(2, Number(argOf("concurrency", "20")));
 const ROUNDS = Math.max(1, Number(argOf("rounds", "2")));
 const KEEP = argv.includes("--keep");
 const STAMP = Date.now().toString().slice(-6);
+
+// 开场先把"我在连谁"打一行：CI 上红的时候，这一行就能区分
+// "后端没起来" / "连错库" / "探针参数没传进去"。
+console.log(
+  `[env] api=${API} mysql=${MYSQL_BIN} ${DB_USER}@${DB_HOST}:${DB_PORT}/${DB_NAME} ` +
+    `并发=${CONCURRENCY} 轮次=${ROUNDS} node=${process.version}`,
+);
 
 const results = [];
 function record(name, ok, detail) {

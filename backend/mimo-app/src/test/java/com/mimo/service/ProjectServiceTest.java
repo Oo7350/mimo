@@ -1,6 +1,7 @@
 package com.mimo.service;
 
 import com.mimo.dto.ProjectDTO.ProjectVO;
+import com.mimo.dto.ProjectDTO.CreateRequest;
 import com.mimo.entity.Project;
 import com.mimo.entity.Team;
 import com.mimo.entity.TeamMember;
@@ -112,6 +113,36 @@ class ProjectServiceTest {
         return new ProjectService(projectMapper, projectMemberMapper, teamMemberMapper,
                 boardColumnMapper, userMapper, teamMapper, activityLogMapper, activityLogService,
                 issueMapper, reportMapper, sprintMapper, workflowService);
+    }
+
+    /**
+     * 建项目时就把编号序列的第一行建出来（BUG-178）。
+     *
+     * <p>不建的话，"项目里的第一张卡"就是并发取号：一群请求会挤在同一个**还不存在**的唯一键上，
+     * InnoDB 用间隙锁互等成死锁（v2.22.14 的并发探针在干净库上量到 0/40 成功）。
+     * 建了之后取号退化成"同一行串行 UPDATE"，不会有间隙锁。
+     */
+    @Test
+    void creatingProjectSeedsTheIssueKeySequenceRow() {
+        CreateRequest request = new CreateRequest();
+        request.setName("种子项目");
+        request.setKey("SEED");
+        request.setTeamId(9L);
+        when(teamMemberMapper.selectList(any())).thenReturn(List.of());
+        // MyBatis-Plus 插完会回填自增主键，这里手动模拟
+        when(projectMapper.insert(any(Project.class))).thenAnswer(inv -> {
+            inv.getArgument(0, Project.class).setId(55L);
+            return 1;
+        });
+
+        ProjectService service = service();
+        // defaultColumnConfig 是 @Value 注入的，单测里不启动 Spring 上下文，手动给一份
+        org.springframework.test.util.ReflectionTestUtils.setField(
+                service, "defaultColumnConfig", "待办|#94a3b8,进行中|#f59e0b,已完成|#22c55e");
+
+        service.create(request, 7L);
+
+        verify(issueMapper).initIssueSeq(55L, "SEED-");
     }
 
     private TeamMember teamMember(Long teamId) {

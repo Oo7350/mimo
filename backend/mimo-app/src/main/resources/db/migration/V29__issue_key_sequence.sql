@@ -33,13 +33,14 @@ CREATE TABLE IF NOT EXISTS `issue_key_sequences` (
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT '任务编号序列：并发取号不再靠 MAX+1';
 
 -- 回填：每个 (项目, 前缀) 取现存的最后一个序号。
--- 不写 ON DUPLICATE 追加，是因为初始化只该发生一次；重复执行时保留更大的那个更安全。
-INSERT INTO `issue_key_sequences` (`project_id`, `prefix`, `next_seq`)
+-- 用 INSERT IGNORE：重复执行时行已存在就跳过，等于"保留已有的（更大的）值"，语义和原来的
+-- `ON DUPLICATE KEY UPDATE next_seq = GREATEST(...)` 一致；但避开了 `VALUES(next_seq)` 这个
+-- MySQL 8.0.20 起已废弃的写法（迁移每次启动都跑，留着它每次都会刷一条 deprecation 警告）。
+INSERT IGNORE INTO `issue_key_sequences` (`project_id`, `prefix`, `next_seq`)
 SELECT project_id,
        CONCAT(SUBSTRING_INDEX(issue_key, '-', 1), '-')                      AS prefix,
        MAX(CAST(SUBSTRING_INDEX(issue_key, '-', -1) AS UNSIGNED))           AS last_seq
 FROM `issues`
 WHERE issue_key IS NOT NULL
   AND issue_key LIKE '%-%'
-GROUP BY project_id, CONCAT(SUBSTRING_INDEX(issue_key, '-', 1), '-')
-ON DUPLICATE KEY UPDATE `next_seq` = GREATEST(`issue_key_sequences`.`next_seq`, VALUES(`next_seq`));
+GROUP BY project_id, CONCAT(SUBSTRING_INDEX(issue_key, '-', 1), '-');
