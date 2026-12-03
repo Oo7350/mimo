@@ -351,6 +351,10 @@ mysql -u mimo -p mimo < tools/cleanup-load.sql
   （`cleanup-load.sql` → `seed-load.sql` → 探针），否则量的是"行早就在了"的幸运。
   修法：迁移 `V30` 给所有项目补齐序列行 + 建项目时 `initIssueSeq` + 种子脚本末尾回填，
   另外 `com.mimo.support.ConcurrentWriteRetry` 在事务外重试兜底；重跑 12/12、40/40。
+- **单套有看门狗**（v2.22.14，BUG-179）：每套默认 6 分钟上限（`--suite-timeout-ms` 或
+  `MIMO_E2E_SUITE_TIMEOUT_MS`，下限 30 秒），到点 `SIGKILL` 并打印「⏱ 超时 N 秒被杀——这套卡住了
+  （不是断言失败）」，然后继续跑剩下的套件。以前没有这层，一套卡住会让整套静默挂到 CI 的 45 分钟上限，
+  而且那时被"取消"的 run 连注解和产物都没有（`if: failure()` 不覆盖取消）。
 - **红了要能看见原因**：CI 的 Actions 日志下载需要鉴权，匿名只有注解可读，所以
   `并发探针失败原因写进注解` 那一步会把 `probe-concurrent.log` 的头几行 + 失败行打成注解
   （run #64 就只拿到一个 `exit 1`，什么都没看出来）。补上之后 **run #65 在 runner 上通过**，与本地 12/12 一致。

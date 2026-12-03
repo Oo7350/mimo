@@ -257,15 +257,20 @@ jobs:
       # 红了要能看见原因（BUG-136）。Actions 的**日志下载要鉴权**，这个仓库没配 token，
       # 于是"e2e 步骤 exit 1"以前是条死胡同：注解只有一句 exit code，产物里也没存 e2e 输出。
       # 注解（::error::）是**匿名也能读到**的唯一出口，所以把失败套件那几行挤进注解。
+      # 取消（job 超时）也要跑：run #66 就是这样——整套在 runner 上挂住 40 多分钟，
+      # 最后 job 被取消，而 `if: failure()` 不覆盖取消，于是注解、产物一样都没有，
+      # 谁也不知道卡在哪一套。所以这里同时接受 cancelled()，并且在"没有 FAIL 行"时
+      # 把最后一条 `▶ 套件…` 打出来——那正是卡住的那一套。
       - name: e2e 失败原因写进注解
-        if: failure()
+        if: failure() || cancelled()
         run: |
           if [ ! -f e2e-run.log ]; then
             echo "::error::e2e-run.log 不存在，e2e 在启动阶段就挂了"; exit 0
           fi
-          lines=$(grep -E "FAIL |▶ .*失败|失败项" e2e-run.log | head -6)
+          lines=$(grep -E "FAIL |▶ .*失败|失败项|⏱ 超时" e2e-run.log | head -6)
           if [ -z "$lines" ]; then
-            echo "::error::e2e 失败但没抓到失败行，见 e2e-logs 产物里的 e2e-run.log"
+            last=$(grep -E "^▶ " e2e-run.log | tail -1)
+            echo "::error::e2e 没有失败行（可能整套被取消/挂住），最后开始的一套：${last:0:600}"
           else
             printf '%s\n' "$lines" | while IFS= read -r line; do
               echo "::error::${line:0:900}"
@@ -323,7 +328,7 @@ jobs:
             < tools/cleanup-load.sql
 
       - name: 失败时留存日志
-        if: failure()
+        if: failure() || cancelled()
         uses: actions/upload-artifact@v4
         with:
           name: e2e-logs

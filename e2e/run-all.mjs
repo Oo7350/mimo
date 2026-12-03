@@ -35,6 +35,20 @@ const only = opt("--only", "");
 const withProbes = flag("--probes");
 
 /**
+ * 单套超时（毫秒）。**这是看门狗，不是判据**：本机最慢的一套约 90 秒，
+ * 给 6 分钟已经非常宽松；超过就杀掉并明确说是"卡住了"而不是"断言失败"。
+ *
+ * 为什么要有（CI run #66，v2.22.14 收尾时真遇到）：只改文档的那次推送里，
+ * 「跑全部 e2e」这一步在 runner 上跑了 20 多分钟还在 in_progress（同一份代码前一轮只要 5m55s），
+ * 而这支脚本的 `run()` 只等子进程 `close`，**没有超时**——于是整套 CI 卡到 job 的 45 分钟上限，
+ * 期间没有任何一行输出说明是哪一套卡住了。看门狗把"45 分钟后才知道"变成"6 分钟内指名道姓"。
+ */
+const SUITE_TIMEOUT_MS = Math.max(
+  30000,
+  Number(opt("--suite-timeout-ms", process.env.MIMO_E2E_SUITE_TIMEOUT_MS || "360000")),
+);
+
+/**
  * 套件清单。
  * 顺序有意义：主链路在前（它挂了，后面的意义就不大），接口级越权在最后（最慢也最独立）。
  */
@@ -97,16 +111,34 @@ function run(suite) {
       stdio: ["ignore", "pipe", "pipe"],
     });
     let out = "";
+    let timedOut = false;
     child.stdout.on("data", (d) => {
       out += d.toString();
     });
     child.stderr.on("data", (d) => {
       out += d.toString();
     });
-    child.on("close", (code) => {
+    const watchdog = setTimeout(() => {
+      timedOut = true;
+      // SIGKILL 而不是 SIGTERM：卡在多半是等一个永远不来的事件，SIGTERM 也可能不被处理
+      child.kill("SIGKILL");
+    }, SUITE_TIMEOUT_MS);
+    const finish = (code) => {
+      clearTimeout(watchdog);
+      if (timedOut) {
+        resolve({
+          code: 1,
+          out: `${out}\n⏱ 超时 ${Math.round(SUITE_TIMEOUT_MS / 1000)} 秒被杀——这套卡住了（不是断言失败）`,
+          ms: Date.now() - started,
+          timedOut: true,
+        });
+        return;
+      }
       resolve({ code: code ?? 1, out, ms: Date.now() - started });
-    });
+    };
+    child.on("close", finish);
     child.on("error", (e) => {
+      clearTimeout(watchdog);
       resolve({ code: 1, out: `启动失败：${e.message}`, ms: Date.now() - started });
     });
   });
