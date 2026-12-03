@@ -30,6 +30,43 @@ function record(name, ok, detail) {
   console.log(`${ok ? "PASS" : "FAIL"}  ${name}  — ${detail}`);
 }
 
+/**
+ * 把失败压成一行（v2.22.11）。
+ *
+ * 为什么：Playwright 的异常是多行的（`locator.waitFor: Timeout 20000ms exceeded.` 换行
+ * `  - waiting for locator('.board__column')…`），CI 的「失败原因写进注解」是逐行 `grep`，
+ * 只拿到第一行——run #57 的注解里就只剩一句超时，看不出是哪个选择器等不到、页面停在哪。
+ */
+const oneLine = (e, max = 160) => String(e).replace(/\s+/g, " ").trim().slice(0, max);
+
+/**
+ * 失败现场：`/projects/1/board` 白屏（Vite 卡住、接口 500、前端报错）和"拖拽没落点"报的是同一句超时。
+ * 把当时的 URL 与页面上的字一起打出来，下一次红才分得清是哪一类。
+ */
+async function ctxNote(page) {
+  if (!page) return "（没有页面）";
+  const url = page.url().replace(BASE, "") || "/";
+  const text = await page
+    .evaluate(() => document.body.innerText.replace(/\s+/g, " ").slice(0, 60))
+    .catch(() => "(取不到页面文本)");
+  const msgs = await page.locator(".el-message").allInnerTexts().catch(() => []);
+  return `url=${url} 页面="${text}"${msgs.length ? ` 提示="${msgs.join(" | ").slice(0, 40)}"` : ""}`;
+}
+
+/**
+ * 等看板渲染出来，超时了要说清"等的是谁"（v2.22.11，run #57）。
+ *
+ * 这四处以前都是裸的 `locator(".board__column").first().waitFor({ timeout: 20000 })`：
+ * 超时后只知道"20 秒到了"，不知道是列没渲染、还是页面停在登录页、还是接口报了错。
+ */
+async function waitBoard(page, ms = 20000) {
+  try {
+    await page.locator(".board__column").first().waitFor({ state: "visible", timeout: ms });
+  } catch (e) {
+    throw new Error(`看板列 ${ms}ms 内没出现：${oneLine(e)} ｜ ${await ctxNote(page)}`);
+  }
+}
+
 async function api(method, path, body, token) {
   const res = await fetch(`${API}${path}`, {
     method,
@@ -150,7 +187,7 @@ async function main() {
           `规则 ${rows} 条，表头=「${headers.map((h) => h.trim()).filter(Boolean).join("/")}」，说明=${hint.slice(0, 28)}…`
         );
       } catch (e) {
-        record("设计器只读概览", false, e.message);
+        record("设计器只读概览", false, `${oneLine(e)} ｜ ${await ctxNote(page)}`);
       } finally {
         await context.close();
       }
@@ -161,7 +198,7 @@ async function main() {
       const { context, page } = await newPage(browser);
       try {
         await page.goto(`${BASE}/projects/1/board`, { waitUntil: "domcontentloaded" });
-        await page.locator(".board__column").first().waitFor({ state: "visible", timeout: 20000 });
+        await waitBoard(page);
         await page.waitForTimeout(1000);
         // scrum 模板只允许相邻移动：待办 → 已完成 必须被拦。
         // 拖拽是鼠标事件序列，慢机上可能没落到目标列（提示条不出现）——那样就**再拖一次**，
@@ -189,7 +226,7 @@ async function main() {
           whereHint ? "提示里带了允许的目标列" : `提示里没有可去方向：${text.slice(0, 60)}`
         );
       } catch (e) {
-        record("越界拖拽被拦", false, e.message);
+        record("越界拖拽被拦", false, `${oneLine(e)} ｜ ${await ctxNote(page)}`);
       } finally {
         await context.close();
       }
@@ -200,7 +237,7 @@ async function main() {
       const { context, page } = await newPage(browser);
       try {
         await page.goto(`${BASE}/projects/1/board`, { waitUntil: "domcontentloaded" });
-        await page.locator(".board__column").first().waitFor({ state: "visible", timeout: 20000 });
+        await waitBoard(page);
         await page.waitForTimeout(1000);
         // 允许的移动：拖完先看库里 columnId 变了没有，没变就再拖一次（和上面越界拖同理，
         // 慢机上鼠标序列可能没落到目标列）。detail 里写明是否重试过。
@@ -219,7 +256,7 @@ async function main() {
           `columnId=${after?.data?.columnId}, status=${after?.data?.status}${retried ? "（拖了两次，第一次没动）" : ""}`
         );
       } catch (e) {
-        record("允许的移动", false, e.message);
+        record("允许的移动", false, `${oneLine(e)} ｜ ${await ctxNote(page)}`);
       } finally {
         await context.close();
       }
@@ -274,7 +311,7 @@ async function main() {
           const { context, page } = await newPage(browser, { username: outsider, password: "123456" });
           try {
             await page.goto(`${BASE}/projects/1/board`, { waitUntil: "domcontentloaded" });
-            await page.locator(".board__column").first().waitFor({ state: "visible", timeout: 20000 });
+            await waitBoard(page);
             await page.waitForTimeout(1000);
             await dragCard(page, TITLE2, page.locator(".board__column-body").nth(1));
             const text = (await page.locator(".el-message").allInnerTexts()).join(" | ");
@@ -291,7 +328,7 @@ async function main() {
               /这一步由「admin」负责/.test(text) ? "提示里带了责任人名字" : `没点名：${text.slice(0, 60)}`
             );
           } catch (e) {
-            record("责任人拦住非责任人", false, e.message);
+            record("责任人拦住非责任人", false, `${oneLine(e)} ｜ ${await ctxNote(page)}`);
           } finally {
             await context.close();
           }
@@ -302,7 +339,7 @@ async function main() {
           const { context, page } = await newPage(browser);
           try {
             await page.goto(`${BASE}/projects/1/board`, { waitUntil: "domcontentloaded" });
-            await page.locator(".board__column").first().waitFor({ state: "visible", timeout: 20000 });
+            await waitBoard(page);
             await page.waitForTimeout(1000);
             await dragCard(page, TITLE2, page.locator(".board__column-body").nth(1));
             const after = await api("GET", `/issues/${issueId2}`, null, token);
@@ -312,7 +349,7 @@ async function main() {
               `columnId=${after?.data?.columnId}`
             );
           } catch (e) {
-            record("责任人能推进", false, e.message);
+            record("责任人能推进", false, `${oneLine(e)} ｜ ${await ctxNote(page)}`);
           } finally {
             await context.close();
           }
@@ -341,7 +378,7 @@ async function main() {
               `节点 ${nodeCount} 个，责任人下拉 ${ownerSelects} 个，占位文案=「${placeholders.join("/").slice(0, 40)}」`
             );
           } catch (e) {
-            record("设计器责任人下拉", false, e.message);
+            record("设计器责任人下拉", false, `${oneLine(e)} ｜ ${await ctxNote(page)}`);
           } finally {
             await context.close();
           }

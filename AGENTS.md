@@ -1,9 +1,9 @@
 # AGENTS.md
 
-> **当前状态（v2.22.11 · BUG-166~167 已收口）**
+> **当前状态（v2.22.11 · BUG-166~168 已收口）**
 >
 > - 后端单测 **255 项 / 36 套**全绿；e2e **15 套 148 检查点 + 3 探针**全绿（其中一轮特意带着 100 人压测数据跑），另有 `two-instance` 单独 job；空库启动自动建 **38 张表**、跑 **27 个迁移脚本**。
-> - Bug 账 **167 条全修**（Critical 6 / High 53 / Medium 66 / Low 42），**KNOWN 0**。
+> - Bug 账 **168 条全修**（Critical 6 / High 53 / Medium 66 / Low 43），**KNOWN 0**。
 > - 写路径：`activity_logs` 索引 **6 → 5**（V26 删 `idx_project`；影子表 2 万行插入 1267.6 → 1126.3 ms）；**一次写落的日志 2 → 1**；`target_id` 指向对象本身、同请求共用一个 `request_id`。
 > - 第二轮补量（20 万 / 100 万行两档）：慢的不是"表太长"，是"排序键没进索引"——`idx_target`/`idx_user` 改成覆盖索引（**V27**，索引仍 5 个）：「历史动态」100 万行 **248ms → 0.058ms**、「按操作人筛审计」**211ms → 0.025ms**；写侧三轮 A/B 无退化（72.4 vs 63.9 ms / 2000 行）。
 > - **归档：量出来现在还不需要**——六条真实读查询都不随行数线性变慢，只有"按时间切老数据"线性涨（55 → 181ms）。触发条件写进决策表：行数 > 500 万或该扫描 > 500ms；现成脚本 `tools/archive-activity-logs.sql`（分批 5000 行搬进 `activity_logs_archive`，带 `@dry_run`），已在副本表上实跑验证（4 批搬走 6491 行）。
@@ -28,6 +28,7 @@
 > - **失效点必须写**：`RoleService.assignRole/revokeRole/saveRole/deleteRole`（RBAC）+ `TeamService` 建团队/加成员/改成员角色/转让群主 4 处 + `UserLevelService` 自动升管理员（旧字段）。漏一个，同一请求里"先改后判"就会读到旧答案。
 > - **数字**：`/workbench/team` **22 → 19**、`/workbench/my` **21 → 20**；同一请求里重复问 3 次的场景降到 1 次。
 > - **守住它**：`AccessControlServiceTest` +5 条、`RoleServiceTest` +3 条，钉三件事：同一请求只问一次库（`times(1)`）、**换个人答案不能串**、**没有请求上下文时每次都查**（`times(3)`），外加"null 也缓存""改权限后失效"。
+> - **BUG-168（用例侧）**：CI 只预热入口模块，而 Vite 按路由按需编译——本机量到登录页+入口首编 **9.7s**、看板首访 **1.85s**，runner 慢 4~10 倍就会撞上用例的 **20 秒**预算（run #57 的 `越界拖拽被拦`）。新增 `e2e/warm-frontend.mjs`（10 个路由预热，进 CI、`continue-on-error`），并给 `workflow-guard` 补 `oneLine`/`ctxNote`/`waitBoard`，失败时带上 URL 与页面文字。**没复现，不宣称修好**。
 > - **这一轮没修**：`/workbench/team` 的 18 条已到当前设计的底（13 条各是一次批量查询 + 5 条权限）；再降要合并"同表 × 多权限码/多团队"的查询。`/workbench/my` 里 `issues/projects/users WHERE id=?` 各 2 条，按语句形状分不出 id 是否相同，下一轮带参数再定。
 >
 > **更早的版本**：往下每条一段（v2.22.8 → v2.19.6），不删。
@@ -603,6 +604,9 @@ All v2.15 AI roadmap items are implemented. Future work may replace the lexical 
    无请求不缓存 / null 也缓存 / 改完失效），后端 **255 项全绿**。
 4. **量法没变**：`node e2e/query-probe.mjs`（26 个接口）；这轮多了一步"按语句形状分组"的临时脚本
    `sql-trace.mjs`（读后端日志的 `==> Preparing:` 行），机器专属，留在仓库外。
+4. **BUG-168（Low，用例侧）**：CI 只 `curl /src/main.ts` 预热入口，Vite 却是按路由按需编译的——本机清缓存量到登录+入口首编 **9.7s**、`/projects/1/board` 首访 **1.85s**；runner 慢 4~10 倍时就会撞上用例 20 秒的固定预算（run #57 `越界拖拽被拦`、run #50 `责任人拦住非责任人`，注解里都只有一句超时）。新增 `e2e/warm-frontend.mjs` 逐路由预热（进 CI，`continue-on-error: true`，只预热不判红），`workflow-guard.mjs` 补 `oneLine()`/`ctxNote(page)`/`waitBoard(page)`。**没在本机复现那 20 秒，所以只降概率、不宣称修好**。
+
+5. **CI**：run #57（`ea80040`）红在 `工作流守卫`；同一提交本机 `run-all` 15/15 套 148/148 + 3 探针全绿、后端 255 项全绿、`probe-ui --gate` 四项全 0——功能面没回归，红在用例的时间预算。
 
 **还没做**：`/workbench/team` 的 18 条已到当前设计的底（13 条各是一次批量查询 + 5 条权限），
 再降要合并"同表 × 多权限码/多团队"；`/workbench/my` 里 `issues/projects/users WHERE id=?` 各 2 条，

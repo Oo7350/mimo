@@ -27,6 +27,23 @@ node e2e/run-all.mjs --base http://localhost:5173 --api http://localhost:8080/ap
   `presence-source-label.mjs` 用拦截接口的方式覆盖两种口径，不依赖真实 Redis。
 - 跑完执行 `e2e/cleanup-residue.sql` 清临时账号（`run-all` 结束会提醒）。
 
+
+### 预热：`warm-frontend.mjs`（v2.22.11 新增，BUG-168）
+
+用例开跑前把 10 个路由各访问一遍，让 Vite 的**按路由按需编译**提前发生：
+
+```bash
+node e2e/warm-frontend.mjs http://localhost:5173 1   # 第二个参数是项目 id（默认 1）
+```
+
+- **为什么要它**：CI 原来只 `curl /src/main.ts`（只编译入口）。本机清掉 `node_modules/.vite` 后量到
+  登录页+入口首编 **9.7s**、`/projects/1/board` 首访 **1.85s**、10 个路由合计 **7.4s**；
+  runner 是 2 核共享机，慢 4～10 倍时就会撞上用例里 `waitFor` 的 **20 秒**固定预算，
+  于是同一份代码时红时绿（run #50、#57 都是这个形状）。
+- **它不判红**：任何一步失败只打印，脚本自己 `exit 0`。CI 里也用 `continue-on-error: true`——
+  预热失败不该让整轮变红，该红的事由用例去红。
+- 它顺手会打印每个路由的首帧毫秒；看板忽然从 1.8s 变成 18s，说明该查前端依赖或磁盘了。
+
 当前清单（**15 套 148 条 + 3 探针**，另有 probe-ui.mjs / perf-probe.mjs / perf-write.mjs / query-probe.mjs 四个单独跑的探针）：
 
 | 套件 | 条数 | 覆盖 |

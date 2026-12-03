@@ -191,7 +191,7 @@ jobs:
           echo "前端 120 秒内未就绪"; tail -40 ../frontend.log; exit 1
 
       # 预热一次入口模块：Vite 首次编译要比后续请求慢，别把冷启动算到第一个用例的 20 秒超时里
-      - name: 预热前端编译
+      - name: 预热前端编译（入口）
         run: |
           curl -sf http://localhost:5173/src/main.ts > /dev/null && echo "入口模块已编译"
 
@@ -206,6 +206,17 @@ jobs:
           npm i playwright@1.65.1
           npx playwright install --with-deps chromium
           echo "PLAYWRIGHT_MODULE=$RUNNER_TEMP/pw/node_modules/playwright" >> "$GITHUB_ENV"
+
+      # 预热所有用例会去的路由（v2.22.11，BUG-168）
+      # 为什么：上面那条只编译了**入口**。Vite 是按路由按需编译的，看板/设计器/分析这些懒加载页面
+      # 第一次被访问时才把整片依赖图编出来；在 2 核共享 runner 上这一步可能吃掉十几秒，
+      # 而用例里"等某个元素出现"给的是 20 秒固定预算——于是同一份代码时红时绿
+      # （run #50 的 `责任人拦住非责任人`、run #57 的 `越界拖拽被拦`，注解里都只有一句超时）。
+      # 这步只预热、不作为门槛：失败只打印，不红。
+      - name: 预热前端编译（各路由）
+        continue-on-error: true
+        run: |
+          node e2e/warm-frontend.mjs http://localhost:5173 1 | tee warm-frontend.log
 
       - name: 跑全部 e2e（失败即红）
         run: |
