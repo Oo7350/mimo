@@ -73,8 +73,42 @@ public class BoardController {
     public Result<Void> moveIssue(@Valid @RequestBody MoveRequest request, Authentication auth) {
         Long userId = getLongPrincipal(auth);
         projectAccessService.requireIssue(request.getIssueId(), userId);
-        boardService.moveIssue(request.getIssueId(), request.getTargetColumnId(), request.getSortOrder(), userId);
+        moveWithRetry(request, userId);
         return Result.successMessage("移动成功");
+    }
+
+    /**
+     * 拖动卡片：撞上并发死锁就**重开事务重试**，最多 3 次。
+     *
+     * <p>为什么需要（v2.22.14 实测）：移动一张卡会改「目标列里排在它后面那批卡的顺序」+ 自己那一行，
+     * 两个请求同时往同一列插队时，锁的获取顺序天然会绕成环（T1 挪到 B、T2 挪到 A），MySQL 判死锁。
+     * 死锁本身不是 bug —— InnoDB 就是靠它打破循环的；**处理方式**才是：这是"再试一次就成功"的错误，
+     * 不该让用户看到失败，也不该让卡片停在原地。
+     *
+     * <p>重试必须在这一层做：{@code boardService.moveIssue} 是 {@code @Transactional}，
+     * 死锁会把它的事务打掉，只有在事务**外面**重来才有意义（Spring 代理保证这里是新事务）。
+     * 三次都撞上才如实报 409「并发冲突，请重试」（`GlobalExceptionHandler`）。
+     */
+    private void moveWithRetry(MoveRequest request, Long userId) {
+        final int maxAttempts = 3;
+        for (int attempt = 1; ; attempt++) {
+            try {
+                boardService.moveIssue(request.getIssueId(), request.getTargetColumnId(),
+                        request.getSortOrder(), userId);
+                return;
+            } catch (org.springframework.dao.ConcurrencyFailureException e) {
+                if (attempt >= maxAttempts) {
+                    throw e;
+                }
+                // 抖一下再试：同时撞上的人不该在同一微秒再次相遇
+                try {
+                    Thread.sleep(10L * attempt + java.util.concurrent.ThreadLocalRandom.current().nextInt(20));
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    throw e;
+                }
+            }
+        }
     }
 
     // ---- helpers ----

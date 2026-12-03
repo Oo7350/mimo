@@ -1,10 +1,20 @@
 # CLAUDE.md
 
-> **当前状态（v2.22.13 · BUG-171~172 已收口）** — 后端 **276 项**单测全绿；e2e **15 套 153 检查点 + 3 探针**全绿（另有 `two-instance` 单独 job）；空库启动自动建 **38 张表**、跑 **28 个迁移脚本**；Bug 账 **172 条全修**（Critical 6 / High 53 / Medium 67 / Low 46）、KNOWN **0**；**终态从"列名里有没有完成"改成列上的数据**（`board_columns.is_terminal`，迁移 **V28** 回填，升级当天口径不变）：改列名不再改完成率，多终态（「已完成」与「已上线」并列）成立；**工作流前提条件 1 → 3**（验收标准 / 至少一条评论 / 子工作项都完成）；查询条数、写路径、前端尺子维持上一轮水平（迭代概览 6、燃尽图 6、工作项详情 7、速率图 6、累积流图 5、我的工作台 19；一次写 1 条日志、`activity_logs` 5 个索引；`probe-ui --gate` 四项全 0）；CI：**#58 / #59 / #60 / #61 连续全绿**（12m20s / 12m08s / 9m51s / 10m16s）；另一侧的证据：本轮全量跑先红了 `AI 降级`，真因是这套用例杀引导杀早了（BUG-172，看板引导在数据回来后自己长出来），改成写 `mimo_tour_state` + 先等看板再杀引导。
+> **当前状态（v2.22.14 · BUG-173~176 已收口）** — 后端 **287 项（38 个测试类）**单测全绿；e2e **15 套 153 检查点 + 3 探针**全绿（另有 `two-instance` 单独 job）；空库启动自动建 **39 张表**、跑 **29 个迁移脚本**；Bug 账 **176 条全修**（Critical 6 / High 54 / Medium 69 / Low 47）、KNOWN **0**；**并发写这轮才第一次量**（新探针 `e2e/perf-concurrent.mjs`，20 并发 × 2 轮）：修前同一项目同时建卡 **7/20、13 个 500**，修后 **40/40**；同批移动 18/20 → **20/20**；40 并发 × 3 轮 **12/12 断言全绿**（建卡 p95 909ms / 移动 1221ms）。三处根因各一句：编号从「MAX+1」换成**序列表原子自增**（迁移 **V29**，`issue_key_sequences`）；统计快照挪到**事务提交之后**（派生数据不许否掉用户的写）；`sortOrder` 现在会**给别人腾位**（`shiftSortOrdersFrom`，拖到列顶真的排第一）。死锁在 **Controller 层重试 3 次**（事务外），三次都用尽才如实报 409「并发冲突…请重试」。查询条数、写路径、前端尺子维持上一轮水平（我的工作台 19、全员任务流 18、`activity_logs` 5 个索引、一次写 1 条日志、`probe-ui --gate` 四项全 0）；CI：**#58 / #59 / #60 / #61 连续全绿**（12m20s / 12m08s / 9m51s / 10m16s）。
+>
+> **这一轮（v2.22.14）在干什么**：上一轮收尾的"还没做"里有一条一直搁着——写路径的**并发**压力。串行的 `perf-write` 只证明"一次写多快"，证明不了抢号、抢排序位、抢同一份快照行、死锁这些只在同时发生时才出现的事。所以先造尺子：`e2e/perf-concurrent.mjs` 四个并发场景 + 一条串行语义检查，一跑就红，四个 BUG 全是它指出来的。① **BUG-173（High）**：`MAX+1` 让同一瞬间的请求算出同一个号，一起往 `uk_issue_key` 上插 → 间隙锁互等成死锁，而分配器只 catch 了撞键 → **13/20 是 500**；换取号方式（不是加大重试——死锁是事务级回滚，重试救不了）。② **BUG-174**：一次拖动曾在同一事务里重算整份交付快照（先删后插 8 行），并发时抢锁牺牲掉的是用户的移动；挪到 `afterCommit`。③ **BUG-175**：`sortOrder` 原样写库不挪别人 → "拖到最上面"显示在最下面（界面撒谎）；加了一句 UPDATE。④ **BUG-176**：挪位让锁顺序更易绕成环 → Controller 层事务外重试。单测 276 → 287，迁移 28 → 29，表 38 → 39。
+>
+> **写这一段的规矩**：「当前状态」只放当轮的数字与结论，条目化、别超过 10 行；完整经过写进 `bug-log.md` 版本段，原文塞进下面的 `<details>` 折叠起来——**不删**。这样新加一段不用重写上面全部内容。
+
+<details>
+<summary>v2.22.13 的「当前状态」段（原样保留，不删）</summary>
+
+> **当前状态（v2.22.13）** — 后端 **276 项**单测全绿；e2e **15 套 153 检查点 + 3 探针**全绿（另有 `two-instance` 单独 job）；空库启动自动建 **38 张表**、跑 **28 个迁移脚本**；Bug 账 **172 条全修**（Critical 6 / High 53 / Medium 67 / Low 46）、KNOWN **0**；**终态从"列名里有没有完成"改成列上的数据**（`board_columns.is_terminal`，迁移 **V28** 回填，升级当天口径不变）：改列名不再改完成率，多终态（「已完成」与「已上线」并列）成立；**工作流前提条件 1 → 3**（验收标准 / 至少一条评论 / 子工作项都完成）；查询条数、写路径、前端尺子维持上一轮水平（迭代概览 6、燃尽图 6、工作项详情 7、速率图 6、累积流图 5、我的工作台 19；一次写 1 条日志、`activity_logs` 5 个索引；`probe-ui --gate` 四项全 0）；CI：**#58 / #59 / #60 / #61 连续全绿**（12m20s / 12m08s / 9m51s / 10m16s）；另一侧的证据：本轮全量跑先红了 `AI 降级`，真因是这套用例杀引导杀早了（BUG-172，看板引导在数据回来后自己长出来），改成写 `mimo_tour_state` + 先等看板再杀引导。
 >
 > **这一轮（v2.22.13）在干什么**：上一轮留的下一步是"工作流的两个缺口"。① **终态是猜出来的**——只有一处依据是列名匹配 `完成/done/关闭/closed`，于是把「已完成」改名成「已发布」，那一列立刻不算完成（BUG-171）。v2.22.0 当时的修法是把设计器那个勾选框**收掉**（不撒谎优先），根因留着；这轮补上数据来源：`is_terminal` 上列 + V28 按老规则回填 + 判定收口 `BoardColumnRules.isTerminal` + 设计器勾选写回列（`syncTerminalFlags`）+ 读出按列回填节点（`overlayTerminalFlags`）。② **前提条件**从 1 条变 3 条，`HAS_COMMENT` / `CHILDREN_DONE` 各有"一条都没有"的处理口径（不拦 / 拦）。单测 262 → 276，e2e 148 → 153。
 >
-> **写这一段的规矩**：「当前状态」只放当轮的数字与结论，条目化、别超过 10 行；完整经过写进 `bug-log.md` 版本段，原文塞进下面的 `<details>` 折叠起来——**不删**。这样新加一段不用重写上面全部内容。
+
+</details>
 
 <details>
 <summary>v2.22.12 的「当前状态」段（原样保留，不删）</summary>
@@ -155,6 +165,10 @@ Mimo is a lightweight Trello-like project management platform for small teams. I
 | 归档是最后手段，先看索引形状 | 只有"按时间切老数据"这类扫描随行数线性涨，其余靠索引就能压平 | 量完结论是现在不归档：阈值 > 500 万行 / 扫描 > 500ms，脚本 `tools/archive-activity-logs.sql` |
 | 终态是列上的数据，不是列名里的字 | `board_columns.is_terminal`（`1`/`0`/`NULL`）+ `BoardColumnRules.isTerminal`；设计器勾选写回列，读出按列回填节点 | 列名是自由文本，被当规则用 → 改名就改完成率（BUG-171）；多终态靠名字根本表达不出来 |
 | 多终态按"进入任意终态列"统计 | 完成数 = MOVE 进任意终态列的事件，哪一列完成看列名/列 id | 「已上线」不该被迫改名成「已完成」才能进统计；细分口径要先给列加语义维度（这轮没做） |
+| 编号用序列行原子自增，不用「最大值 + 1」 | `issue_key_sequences` + `INSERT ... ON DUPLICATE KEY UPDATE next_seq = LAST_INSERT_ID(next_seq + 1)`；`MAX+1` 让同一瞬间的请求算出同一个号，一起往唯一键上插 → 死锁，20 并发实测 13/20 是 500（BUG-173） | 取号必须留在调用方事务里（`LAST_INSERT_ID()` 是会话级）；`next_seq` 是"已用掉的最后一个号"，迁移按 `MAX(序号)` 回填才不会跳号 |
+| 派生数据不许否掉用户的写 | 统计/快照这类可重算的东西挪到事务边界之外：交付快照用 `afterCommit` 刷新，失败只记 warn | 必须"提交之后"，独立事务在提交前跑会看不见本次改动；超时要设（3s），否则并发时占死连接池（BUG-174） |
+| 写路径的死锁在事务外重试 | `BoardController.moveWithRetry`（3 次 + 抖 10~30ms）；`@Transactional` 的 Service 里不重试 | 死锁是事务级回滚，就地重试只会撞"事务已回滚"；三次用尽才如实报 409「并发冲突…请重试」（BUG-176） |
+| 拖到第 N 位要给别人腾地方 | `shiftSortOrdersFrom` 先把目标列 `sort_order >= N` 的 +1，再写自己 | 不挪别人会和目标卡共用排序位，而列内排序是稳定的 → 界面显示"没拖上去"（BUG-175）；并发钉同一位仍可能并列，已记进 bug-log |
 
 完整表（含"颜色变量怎么选"）见 `AGENTS.md` 同名章节。
 
@@ -247,7 +261,7 @@ vuedraggable 不吃 `locator.dragTo`）见 `e2e/README.md`。
 v2.22.2 之前这个文件叫 `db/init.sql` 且**从没被程序执行过**（BUG-123）。
 
 ```bash
-# 起后端即可（空库自建 38 张表）
+# 起后端即可（空库自建 39 张表）
 java -jar backend/mimo-app/target/mimo-app-1.0.0-SNAPSHOT.jar
 
 # 只有要演示账号/团队时才灌种子（含默认口令，生产别跑）
@@ -387,6 +401,39 @@ All v2.15 AI roadmap items are implemented; see `项目功能完善计划.md` §
 - **Board Sync Flow**: Drag → `PUT /api/board/issue/move` → backend updates issue + logs + WebSocket broadcast → all board subscribers receive event → optimistic UI update
 
 ## Version History
+
+### v2.22.14 — 二十个人同时点：并发下的 500、慢半拍的排序位、被统计否掉的写（BUG-173~176）(2026-12-03)
+
+**做法（可复现）**：
+1. **先造尺子**：`e2e/perf-concurrent.mjs`——四个并发场景（S1 抢编号、S2 抢排序位、S3 抢同一张卡、
+   S4 抢快照行）+ 一条串行语义检查（S2b 拖到列顶是不是真的第一）。判据与其它探针一致：
+   "慢/多"只打印，"本该成立的事"不成立就 exit 1。它是这轮四个 BUG 的唯一发现者。
+2. **BUG-173（High）换取号方式**：`MAX(序号)+1` 让同一瞬间的所有请求算出同一个候选号，
+   20 个事务一起往 `uk_issue_key` 上插 → 重复键检查互等成**间隙锁死锁**，而分配器只
+   catch `DataIntegrityViolationException`（撞键），`DeadlockLoserDataAccessException` 漏成 500
+   （实测 7/20 成功、13 个 500）。新增迁移 `V29__issue_key_sequence.sql`：
+   `issue_key_sequences(project_id, prefix, next_seq)`，按现有 `issue_key` 反算 `MAX(序号)` 回填
+   （`next_seq` = 已用掉的最后一个号）；`IssueMapper.bumpIssueSeq` 一条语句原子自增
+   （`INSERT ... ON DUPLICATE KEY UPDATE next_seq = LAST_INSERT_ID(next_seq + 1)`）+
+   `SELECT LAST_INSERT_ID()`（MySQL 8 的 INSERT 没有 RETURNING，会话级函数要留在同一事务里）。
+3. **BUG-174 把派生数据挪出事务**：一次拖动曾在同一事务里重算整份交付快照（先删后插 8 行），
+   并发时 20 组 DELETE/INSERT 抢同一段间隙锁，牺牲的是用户那次移动（18/20）。改成
+   `TransactionSynchronization#afterCommit` 刷新（必须"提交之后"而不是"独立事务"——后者看不见本次改动），
+   失败只记 warn，`@Transactional(timeout = 3)` 兜住连接池。
+4. **BUG-175 给别人腾位**：`IssueMapper.shiftSortOrdersFrom(columnId, fromIndex, excludeId)`——
+   目标列 `sort_order >= N` 的全部 +1（排除自己），再写自己。以前 `sortOrder` 原样写库，
+   和新位置那张卡共用排序位，而列内排序是稳定的 → 拖到最上面显示在下面。
+5. **BUG-176 事务外重试**：`BoardController.moveWithRetry` 最多 3 次 + 抖 10~30ms，
+   三次都用尽才抛给 `GlobalExceptionHandler` 变 409。死锁是**事务级**回滚，
+   在 `@Transactional` 方法里就地重试等于撞"事务已回滚"——重试必须在事务外面。
+6. **安全网**：`GlobalExceptionHandler` 新增 `ConcurrencyFailureException` → **409**
+   「并发冲突：同一时刻有别人在改这条数据，请重试」（以前这种错会伪装成 500 服务器内部错误）。
+7. **挂进 CI**：主 job 造完量级数据后跑 `--concurrency 20`，**当门槛**（先装 `mysql-client`，
+   因为探针要读 `Innodb_row_lock_%` 与落库结果）。
+
+**数字**：单测 276 → **287**（+6 编号分配 / +2 异常映射 / +2 挪位 / +4 拖动重试）；迁移 28 → **29**；库表 38 → **39**；
+20 并发建卡 7/20（13 个 500）→ **40/40**；20 并发移动 18/20 → **20/20**；40 并发 × 3 轮 **12/12** 断言全绿
+（建卡 p95 **909ms**、移动 p95 **1221ms**，InnoDB 死锁 **+0**）。
 
 ### v2.22.13 — 工作流的两个缺口：终态写进数据、前提条件多两条（BUG-171~172）(2026-12-03)
 

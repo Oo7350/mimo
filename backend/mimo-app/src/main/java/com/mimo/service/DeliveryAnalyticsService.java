@@ -176,11 +176,28 @@ public class DeliveryAnalyticsService {
                 .eq(DeliveryDailySnapshot::getProjectId, projectId)
                 .eq(DeliveryDailySnapshot::getSnapshotDate, LocalDate.now()));
         if (!exists) {
+            // 这里的自调用**不会**走 REQUIRES_NEW（Spring 代理只拦外部调用），会挂在读接口自己的事务里。
+            // 可以接受：这条路径只在"今天还没有快照"时触发一次（新项目/跨天，不是热路径），
+            // 而且它是读接口，就算和别人抢一次快照行，牺牲的是这次读，不是用户的写。
             refreshTodaySnapshot(projectId);
         }
     }
 
-    @Transactional(propagation = Propagation.REQUIRED)
+    /**
+     * 把「今天」的交付快照重算一遍（先删后插）。
+     *
+     * <p><b>它必须跑在调用方事务之外</b>（v2.22.14 实测出来的）：这个方法是"读全项目 →
+     * 删当天快照 → 重新插入"，以前挂在调用方的事务里，于是**一次拖动卡片**就等于在一个大事务里
+     * 对同一批快照行做先删后插。20 个并发移动打到同一个项目时，这些 DELETE 各自拿住同一段间隙锁、
+     * 再互相等 INSERT —— MySQL 判死锁、挑一个牺牲，被牺牲的正是**用户那次移动**（卡片没动）。
+     * 统计是派生数据，不该有能力否掉用户的写。
+     *
+     * <p>现在调用方（{@code BoardService#moveIssue}）把刷新注册到 **事务提交之后**，所以：
+     * ① 读到的是提交后的真实数据，不会把这次移动漏掉；
+     * ② 它自己开一个新事务，死锁牺牲的只是这次统计，下一次写入会重算；
+     * ③ {@code timeout = 3} 是为了不在连接池里赖着 —— 20 并发时池子只有 10 条连接。
+     */
+    @Transactional(propagation = Propagation.REQUIRED, timeout = 3)
     public void refreshTodaySnapshot(Long projectId) {
         List<Issue> issues = issueMapper.selectList(new LambdaQueryWrapper<Issue>()
                 .eq(Issue::getProjectId, projectId));

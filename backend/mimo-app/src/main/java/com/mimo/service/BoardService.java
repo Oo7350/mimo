@@ -17,6 +17,8 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.time.LocalDateTime;
 import java.util.*;
@@ -158,6 +160,13 @@ public class BoardService {
         // 工作流校验：如果项目定义了该类型的工作流，检查转换是否合法
         workflowService.validateTransition(issue, oldColumnId, targetColumnId, operatorId);
 
+        // 先给"插进第 sortOrder 位"腾地方，再写自己（v2.22.14）。
+        // 以前原样写前端给的 sortOrder，于是"拖到最上面"会和原位那张共用排序位，
+        // 并列时按取出的顺序显示 —— 用户看到的是卡片没上去（界面在撒谎，只是平时不盯着看）。
+        if (sortOrder != null) {
+            issueMapper.shiftSortOrdersFrom(targetColumnId, sortOrder, issueId);
+        }
+
         issue.setColumnId(targetColumnId);
         issue.setSortOrder(sortOrder);
 
@@ -195,12 +204,43 @@ public class BoardService {
         issueMapper.updateById(issue);
         RowCaches.invalidateAll(); // 行缓存：写完就清，别让同一请求里的读拿到旧行
         logMoveActivity(issue, oldColumnId, targetCol, operatorId);
-        try {
-            deliveryAnalyticsService.refreshTodaySnapshot(issue.getProjectId());
-        } catch (Exception e) {
-            log.warn("刷新交付分析快照失败, projectId={}", issue.getProjectId(), e);
-        }
+        refreshSnapshotAfterCommit(issue.getProjectId());
         broadcastMove(issue.getProjectId(), issueId, targetColumnId, sortOrder);
+    }
+
+    /**
+     * 事务提交之后再重算交付分析快照（v2.22.14）。
+     *
+     * <p>为什么要等提交：快照是"先删后插"的**派生数据**，以前它在移动的事务里跑，
+     * 20 并发移动同一项目时这群 DELETE 会抢同一段间隙锁、互等成死锁，牺牲掉的是用户那次移动
+     * （实测 20 个请求里 3 个因此失败，卡片没动）。放提交之后有两个好处：
+     *
+     * <ul>
+     *   <li>读到的是**提交后**的数据 —— 这次移动不会被自己算漏（如果挪进一个独立事务但仍在提交前跑，
+     *       就会看不见本次改动，快照反而落后一次）；</li>
+     *   <li>刷新失败/超时只影响统计，用户的操作已经落库，日志里留一句 warn 就够了。</li>
+     * </ul>
+     *
+     * <p>没有事务在跑时（比如将来有非事务的调用方）就直接刷，行为不变。
+     */
+    private void refreshSnapshotAfterCommit(Long projectId) {
+        Runnable refresh = () -> {
+            try {
+                deliveryAnalyticsService.refreshTodaySnapshot(projectId);
+            } catch (Exception e) {
+                log.warn("刷新交付分析快照失败（不影响本次移动）, projectId={}", projectId, e);
+            }
+        };
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    refresh.run();
+                }
+            });
+        } else {
+            refresh.run();
+        }
     }
 
     private boolean isTerminalColumn(BoardColumn column) {

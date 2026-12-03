@@ -87,6 +87,25 @@ public class GlobalExceptionHandler {
         return Result.error(ResultCode.FORBIDDEN);
     }
 
+    /**
+     * 并发写冲突（死锁 / 锁等待超时 / 乐观锁失败）不是"服务器内部错误"。
+     *
+     * <p>v2.22.14 实测出来的：20 个请求同时建卡，撞死的 13 个拿到的是 500「服务器内部错误」——
+     * 用户既不知道该做什么，也看不出"再点一次就好了"。这类错误的正确说法是
+     * 「同一时刻有别人在改这条数据，请重试」，状态码 409。
+     *
+     * <p>为什么不在这一层自动重试：死锁已经把**事务**打掉了，重试必须从 Controller 外面重开事务，
+     * 那属于调用方（会写数据的地方）该决定的事，不该由异常处理器偷偷替它做。
+     * 见 {@code IssueKeyAllocator} 的类注释。
+     */
+    @ExceptionHandler(org.springframework.dao.ConcurrencyFailureException.class)
+    @ResponseStatus(HttpStatus.CONFLICT)
+    public Result<Void> handleConcurrencyFailure(
+            org.springframework.dao.ConcurrencyFailureException e) {
+        log.warn("并发写冲突（已如实告诉用户可重试）: {}", e.getClass().getSimpleName());
+        return Result.error(ResultCode.CONFLICT, "并发冲突：同一时刻有别人在改这条数据，请重试");
+    }
+
     @ExceptionHandler(Exception.class)
     @ResponseStatus(HttpStatus.INTERNAL_SERVER_ERROR)
     public Result<Void> handleOther(Exception e, javax.servlet.http.HttpServletRequest request) {

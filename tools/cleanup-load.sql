@@ -51,4 +51,10 @@ SELECT '清理后' AS scope,
        (SELECT COUNT(*) FROM users) AS users_total,
        (SELECT COUNT(*) FROM issues WHERE deleted = 0) AS issues_total;
 
+-- 6. 任务编号序列（v2.22.14）：压测项目删掉后，它们那几行序列就是垃圾了。
+--    不清也不会算错号（列按 project_id 隔离），但下次 seed-load 复用同一个 LOAD 项目 id 时
+--    会让新项目从"上一轮的号"接着数，看着像跳号。留一条兜底清理。
+DELETE FROM issue_key_sequences
+WHERE project_id NOT IN (SELECT id FROM projects);
+
 DROP TEMPORARY TABLE load_project_ids;

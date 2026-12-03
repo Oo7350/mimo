@@ -38,4 +38,27 @@ class GlobalExceptionHandlerTest {
         assertThat(result.getCode()).isEqualTo(500);
         assertThat(result.getMessage()).isEqualTo(ResultCode.INTERNAL_ERROR.getMessage());
     }
+
+    /**
+     * 死锁/锁等待这些"再点一次就好"的错，不该说成"服务器内部错误"。
+     * 实测来源：v2.22.14 并发探针 20 并发建卡，13 个请求拿到 500，用户不知道该干什么。
+     */
+    @Test
+    void deadlockIsReportedAsRetryableConflict() {
+        Result<Void> result = handler.handleConcurrencyFailure(
+                new org.springframework.dao.DeadlockLoserDataAccessException(
+                        "Deadlock found when trying to get lock", null));
+
+        assertThat(result.getCode()).isEqualTo(409);
+        assertThat(result.getMessage()).contains("重试");
+    }
+
+    @Test
+    void lockWaitTimeoutIsReportedAsRetryableConflict() {
+        Result<Void> result = handler.handleConcurrencyFailure(
+                new org.springframework.dao.CannotAcquireLockException("Lock wait timeout exceeded"));
+
+        assertThat(result.getCode()).isEqualTo(409);
+        assertThat(result.getMessage()).contains("并发冲突");
+    }
 }

@@ -285,6 +285,20 @@ jobs:
       - name: 性能探针（只出数字，不作为门槛）
         run: node e2e/perf-probe.mjs --iters 5
 
+      # 并发探针：上面的串行探针证明"一次写多快"，证明不了抢号、抢排序位、抢快照行、死锁
+      # ——这些只在同时发生时才出现。它断言的都是一定要成立的事（编号不重复、并发写不 500、
+      # 拖到列顶真的排第一），所以**当门槛用**：v2.22.14 就是它先红，才挖出 20 并发下
+      # 13/20 是 500 的真问题（BUG-173/174）。
+      - name: 装 MySQL 客户端（并发探针要读 InnoDB 锁计数与落库结果）
+        run: |
+          command -v mysql >/dev/null && mysql --version || (
+            sudo apt-get update -qq && sudo apt-get install -y -qq mysql-client && mysql --version )
+
+      - name: 并发探针（20 并发，断言不通过即红）
+        run: |
+          MYSQL_BIN=mysql MIMO_DB_PASSWORD=mimo123 \
+            node e2e/perf-concurrent.mjs --concurrency 20
+
       - name: 清理量级测试数据
         if: always()
         run: |

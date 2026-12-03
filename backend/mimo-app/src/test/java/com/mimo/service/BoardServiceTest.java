@@ -135,9 +135,42 @@ class BoardServiceTest {
         verify(issueMapper).updateById(issue);
     }
 
+    /**
+     * v2.22.14：拖到第 N 位要先给这一位腾地方。
+     * 以前原样写前端给的 sortOrder，于是"拖到最上面"会和新位置那张共用排序位，
+     * 列内排序是稳定的 → 用户看到卡片还是排在下面（界面在撒谎）。
+     */
     @Test
-    void shouldRefuseDeletingColumnThatStillHasIssues() {
-        when(issueMapper.exists(any())).thenReturn(true);
+    void movingIssueShouldShiftOthersToMakeRoom() {
+        Issue issue = issue("STORY");
+        when(issueMapper.selectById(10L)).thenReturn(issue);
+        when(boardColumnMapper.selectById(2L)).thenReturn(column(2L, "进行中"));
+        when(boardColumnMapper.selectById(1L)).thenReturn(column(1L, "待办"));
+        when(workflowService.validateTransition(issue, 1L, 2L, 9L)).thenReturn(true);
+        when(userMapper.selectById(9L)).thenReturn(user(9L, "张三"));
+
+        service().moveIssue(10L, 2L, 0, 9L);
+
+        verify(issueMapper).shiftSortOrdersFrom(2L, 0, 10L);
+        assertThat(issue.getSortOrder()).isEqualTo(0);
+    }
+
+    @Test
+    void movingWithoutSortOrderShouldNotShiftAnything() {
+        Issue issue = issue("STORY");
+        when(issueMapper.selectById(10L)).thenReturn(issue);
+        when(boardColumnMapper.selectById(2L)).thenReturn(column(2L, "进行中"));
+        when(boardColumnMapper.selectById(1L)).thenReturn(column(1L, "待办"));
+        when(workflowService.validateTransition(issue, 1L, 2L, 9L)).thenReturn(true);
+        when(userMapper.selectById(9L)).thenReturn(user(9L, "张三"));
+
+        service().moveIssue(10L, 2L, null, 9L);
+
+        verify(issueMapper, never()).shiftSortOrdersFrom(anyLong(), any(), anyLong());
+    }
+
+    @Test
+    void shouldRefuseDeletingColumnThatStillHasIssues() {        when(issueMapper.exists(any())).thenReturn(true);
 
         assertThatThrownBy(() -> service().deleteColumn(5L))
                 .isInstanceOf(BusinessException.class)

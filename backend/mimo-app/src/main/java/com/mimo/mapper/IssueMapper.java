@@ -2,8 +2,11 @@ package com.mimo.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.mimo.entity.Issue;
+import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
+import org.apache.ibatis.annotations.Update;
 import java.time.LocalDate;
 import java.util.List;
 
@@ -25,6 +28,10 @@ public interface IssueMapper extends BaseMapper<Issue> {
 
     /**
      * Include soft-deleted rows because uk_issue_key still reserves their keys.
+     *
+     * <p>v2.22.14 起不再是取号的主路径（见 {@link #bumpIssueSeq}）：20 并发下 MAX+1 会让所有
+     * 请求算出同一个候选号，一起往 {@code uk_issue_key} 上插，重复键检查互等成死锁（BUG-173）。
+     * 留着它是因为排查历史编号、以及序列表被手工改坏时可以对着它校准。
      */
     @Select("""
         SELECT COALESCE(MAX(CAST(SUBSTRING(issue_key, CHAR_LENGTH(#{prefix}) + 1) AS UNSIGNED)), 0)
@@ -33,4 +40,48 @@ public interface IssueMapper extends BaseMapper<Issue> {
           AND issue_key LIKE CONCAT(#{prefix}, '%')
     """)
     Integer selectMaxIssueKeySequence(Long projectId, String prefix);
+
+    /**
+     * 原子取号：把 {@code issue_key_sequences} 里那一行 +1，并把新值塞进会话变量
+     * {@code LAST_INSERT_ID()}，随后用 {@link #selectLastInsertId()} 取回。
+     *
+     * <p>为什么用这个写法：MySQL 8 的 INSERT 不支持 RETURNING，而"UPDATE 再 SELECT"要三次往返、
+     * 还得处理"行不存在"。{@code INSERT ... ON DUPLICATE KEY UPDATE} 一条语句同时覆盖
+     * "第一次取号"和"以后每次 +1"，{@code LAST_INSERT_ID(expr)} 是会话级的、绑在连接上，
+     * 所以只要在同一个事务里取回就一定是这次的值（{@code IssueService#create} 是 {@code @Transactional}）。
+     *
+     * <p>行锁只锁这一行，而且是"同一行串行"，不涉及间隙锁互等 —— 这正是它比 MAX+1 稳的地方。
+     */
+    @Insert("""
+        INSERT INTO issue_key_sequences (project_id, prefix, next_seq)
+        VALUES (#{projectId}, #{prefix}, LAST_INSERT_ID(1))
+        ON DUPLICATE KEY UPDATE next_seq = LAST_INSERT_ID(next_seq + 1)
+    """)
+    int bumpIssueSeq(@Param("projectId") Long projectId, @Param("prefix") String prefix);
+
+    /** 取回同一次连接上最近一次 {@code LAST_INSERT_ID(expr)} 的结果（本次分配到的序号）。 */
+    @Select("SELECT LAST_INSERT_ID()")
+    Integer selectLastInsertId();
+
+    /**
+     * 给"插进第 fromIndex 位"腾地方：目标列里排在这一位及之后的卡全部 +1。
+     *
+     * <p>v2.22.14 之前服务端把前端给的 {@code sortOrder} 原样写库、不挪别人，于是
+     * 「拖到最上面」会让这张卡和新位置上的那张**共用同一个排序位**，而列内排序是稳定的
+     * （{@code BoardService#buildBoard} 只按 sortOrder 排），并列时谁在前由取出来的顺序决定 ——
+     * 用户看到的是"拖到顶上但还是排在原来那张下面"。这是界面在撒谎，只是平时没人盯着两行的顺序看。
+     *
+     * <p>排除自己：同列内从 3 挪到 0 时，不该先把自己也 +1 再覆盖。
+     */
+    @Update("""
+        UPDATE issues
+        SET sort_order = sort_order + 1
+        WHERE column_id = #{columnId}
+          AND sort_order >= #{fromIndex}
+          AND id <> #{excludeId}
+          AND deleted = 0
+    """)
+    int shiftSortOrdersFrom(@Param("columnId") Long columnId,
+                            @Param("fromIndex") Integer fromIndex,
+                            @Param("excludeId") Long excludeId);
 }
