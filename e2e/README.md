@@ -353,7 +353,7 @@ mysql -u mimo -p mimo < tools/cleanup-load.sql
   另外 `com.mimo.support.ConcurrentWriteRetry` 在事务外重试兜底；重跑 12/12、40/40。
 - **红了要能看见原因**：CI 的 Actions 日志下载需要鉴权，匿名只有注解可读，所以
   `并发探针失败原因写进注解` 那一步会把 `probe-concurrent.log` 的头几行 + 失败行打成注解
-  （run #64 就只拿到一个 `exit 1`，什么都没看出来）。
+  （run #64 就只拿到一个 `exit 1`，什么都没看出来）。补上之后 **run #65 在 runner 上通过**，与本地 12/12 一致。
 
 ### 索引这一层：条数降下来之后，要改看执行计划（v2.22.4）
 

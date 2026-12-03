@@ -693,6 +693,7 @@ All v2.15 AI roadmap items are implemented. Future work may replace the lexical 
    e2e 15 套 153 检查点 + 3 探针仍全绿。
 9. **挂进 CI**：并发探针在主 job 造完量级数据后跑 `--concurrency 20`，**当门槛**（先装 `mysql-client`）；
    失败时把 `probe-concurrent.log` 的头几行与失败行打成注解（run #64 只拿到一个 exit 1，什么都看不出来）。
+10. **落在 runner 上**：**run #65（`9e8a4e5`）两个 job 全绿**（`e2e` 10m39s / `two-instance` 2m05s），并发探针第一次在 CI 上通过——本地绿和 runner 绿是两件事，都得有。
 
 **还没做**：并发钉同一位的极端情形仍可能留下并列排序位（要整列重编号，代价与收益不成比例）；
 跨实例同时写同一项目、千万行下的并发还没有场景。
