@@ -606,7 +606,7 @@ All v2.15 AI roadmap items are implemented. Future work may replace the lexical 
    `sql-trace.mjs`（读后端日志的 `==> Preparing:` 行），机器专属，留在仓库外。
 4. **BUG-168（Low，用例侧）**：CI 只 `curl /src/main.ts` 预热入口，Vite 却是按路由按需编译的——本机清缓存量到登录+入口首编 **9.7s**、`/projects/1/board` 首访 **1.85s**；runner 慢 4~10 倍时就会撞上用例 20 秒的固定预算（run #57 `越界拖拽被拦`、run #50 `责任人拦住非责任人`，注解里都只有一句超时）。新增 `e2e/warm-frontend.mjs` 逐路由预热（进 CI，`continue-on-error: true`，只预热不判红），`workflow-guard.mjs` 补 `oneLine()`/`ctxNote(page)`/`waitBoard(page)`。**没在本机复现那 20 秒，所以只降概率、不宣称修好**。
 
-5. **CI**：run #57（`ea80040`）红在 `工作流守卫`；同一提交本机 `run-all` 15/15 套 148/148 + 3 探针全绿、后端 255 项全绿、`probe-ui --gate` 四项全 0——功能面没回归，红在用例的时间预算。
+5. **CI**：run #57（`ea80040`）红在 `工作流守卫`；同一提交本机 `run-all` 15/15 套 148/148 + 3 探针全绿、后端 255 项全绿、`probe-ui --gate` 四项全 0——功能面没回归，红在用例的时间预算。补完预热与失败现场后 **run #58（`0d21df4`）12m20s 全绿**；再出现同类超时按 BUG-168 处理，不再为 run 号追提交。
 
 **还没做**：`/workbench/team` 的 18 条已到当前设计的底（13 条各是一次批量查询 + 5 条权限），
 再降要合并"同表 × 多权限码/多团队"；`/workbench/my` 里 `issues/projects/users WHERE id=?` 各 2 条，
