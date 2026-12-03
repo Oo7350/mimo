@@ -52,7 +52,7 @@
     <div v-if="currentWorkflow && !editing" class="workflow-designer__overview">
       <div class="workflow-designer__section-title">
         <span>这套流程有哪几步</span>
-        <el-tooltip content="节点 = 流程上的一步，看板列是它站的地方；「终态」判断与看板一致（列名含「完成」或 done）">
+        <el-tooltip content="节点 = 流程上的一步，看板列是它站的地方；「终态」是列上的标记，拖进去就算完成，可以有多个（例如「已完成」与「已上线」并列）">
           <el-icon><InfoFilled /></el-icon>
         </el-tooltip>
       </div>
@@ -64,7 +64,7 @@
           :style="{ borderColor: node.color, background: node.color + '15' }"
         >
           <span class="workflow-designer__node-name">{{ node.name }}</span>
-          <el-tag v-if="isTerminalName(node.name)" size="small" type="success" effect="plain">终态</el-tag>
+          <el-tag v-if="isTerminalNode(node)" size="small" type="success" effect="plain">终态</el-tag>
           <el-tooltip v-if="node.ownerName" :content="`这一步由 ${node.ownerName} 负责推进`">
             <el-tag size="small" type="warning" effect="plain">{{ node.ownerName }}</el-tag>
           </el-tooltip>
@@ -201,7 +201,7 @@
                 :data-node-name="node.nodeKey"
                 @mousedown.stop
               />
-              <el-tag v-if="isTerminalName(node.name)" size="small" type="success" effect="plain">终态</el-tag>
+              <el-tag v-if="isTerminalNode(node)" size="small" type="success" effect="plain">终态</el-tag>
             </div>
             <div class="workflow-designer__card-meta">
               <el-tag v-if="!node.columnId" size="small" type="warning" effect="plain">保存后自动建列</el-tag>
@@ -221,6 +221,15 @@
             >
               <el-option v-for="m in members" :key="m.userId" :label="m.username" :value="m.userId" />
             </el-select>
+            <el-checkbox
+              v-model="node.isTerminal"
+              size="small"
+              class="workflow-designer__terminal-check"
+              :data-terminal-check="node.nodeKey"
+              @mousedown.stop
+            >
+              终态（拖进来就算完成）
+            </el-checkbox>
             <button
               class="workflow-designer__port"
               :data-port="node.nodeKey"
@@ -256,7 +265,8 @@
           </label>
         </div>
         <p class="workflow-designer__hintline">
-          前提条件对「一条验收标准都没写」的工作项不生效 —— 否则不写验收标准的老任务会永远推不动。
+          「验收标准」与「子工作项」这两类前提都对「一条都没有」的工作项不生效 ——
+          否则没写验收标准、没拆子任务的老任务会永远推不动。评论与逾期是硬条件，不满足就拦。
         </p>
       </div>
       <p v-else class="workflow-designer__hintline">
@@ -307,7 +317,7 @@ const selectedTemplate = ref('')
 const editing = ref(false)
 const saving = ref(false)
 const currentWorkflow = ref<WorkflowVO | null>(null)
-const boardColumns = ref<{ id: number; name: string; color: string }[]>([])
+const boardColumns = ref<{ id: number; name: string; color: string; isTerminal?: boolean }[]>([])
 const config = ref<WorkflowConfig>({ nodes: [], transitions: [] })
 /** 团队/项目成员：给节点责任人下拉用（责任人只能从成员里挑） */
 const members = ref<{ userId: number; username: string }[]>([])
@@ -377,14 +387,27 @@ function ownerOf(nodeKey?: string | null, columnId?: number | null): string {
 }
 
 /**
- * 「终态」的判定与看板一致：列名含「完成」或 done。
+ * 列名兜底判定（只给"还没保存过标记的新节点"用）。
  *
- * 以前这是一个可以随便勾的复选框，但看板/工作台判终态用的是列名规则，
- * 勾了不生效 —— 那是个会撒谎的开关，所以改成只读徽标 + 说明。
+ * <p>v2.22.13 起终态是看板列上的数据（`is_terminal`），不再是"名字里有没有完成"——
+ * 以前勾了不生效（看板按列名判），所以才把开关改成只读徽标；现在开关又回来了，
+ * 因为勾完保存会真的写进列标记。改名也不会再改变口径。</p>
  */
 function isTerminalName(name?: string | null): boolean {
   if (!name) return false
   return name.includes('完成') || name.toLowerCase().trim() === 'done'
+}
+
+/**
+ * 这一节点是不是终态：先看节点/列上的标记，没标记才退回列名。
+ * 后端读出工作流时会按看板列的 `is_terminal` 回填 node.isTerminal，所以正常情况走第一条。
+ */
+function isTerminalNode(node: { isTerminal?: boolean | null; name?: string | null; columnId?: number | null }) {
+  if (!node) return false
+  if (typeof node.isTerminal === 'boolean') return node.isTerminal
+  const column = boardColumns.value.find((c) => c.id === node.columnId)
+  if (column && typeof column.isTerminal === 'boolean') return column.isTerminal
+  return isTerminalName(node.name)
 }
 
 function columnName(columnId?: number | null): string {
@@ -432,6 +455,7 @@ async function loadBoardColumns() {
     id: c.id,
     name: c.name,
     color: c.color,
+    isTerminal: c.isTerminal === true,
   }))
 }
 
@@ -697,7 +721,7 @@ async function onSave() {
   try {
     // 终态按看板同一口径算（列名含「完成」/done），交给后端校验"至少一个终态"
     config.value.nodes.forEach((n) => {
-      n.isTerminal = isTerminalName(n.name)
+      if (n.isTerminal == null) n.isTerminal = isTerminalNode(n)
     })
     const res = await saveWorkflow({
       projectId,
@@ -996,6 +1020,13 @@ async function onDelete() {
     gap: 6px;
     margin-bottom: 6px;
     font-size: 12px;
+  }
+
+  /* 终态开关：勾上=这一列拖进去就算完成（可以有多个终态列，如「已完成」与「已上线」） */
+  &__terminal-check {
+    margin-top: 6px;
+    font-size: 12px;
+    height: 26px;
   }
 
   &__port {

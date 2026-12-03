@@ -447,7 +447,7 @@ public class WorkbenchService {
         for (BoardColumn column : boardColumnMapper.selectList(
                 new LambdaQueryWrapper<BoardColumn>().in(BoardColumn::getProjectId, projectIds))) {
             Set<String> names = terminalCache.computeIfAbsent(column.getProjectId(), key -> new HashSet<>());
-            if (BoardColumnRules.isTerminalName(column.getName())) names.add(column.getName());
+            if (BoardColumnRules.isTerminal(column)) names.add(column.getName());
         }
         Set<String> terminalNames = terminalCache.values().stream()
                 .flatMap(Set::stream).collect(Collectors.toSet());
@@ -486,8 +486,9 @@ public class WorkbenchService {
     }
 
     private String trendNote() {
-        return "近 " + TREND_DAYS + " 天：新建 = 工作项创建事件，完成 = 拖进「完成/关闭」列的事件"
-                + "（取自活动日志；列被改名后更早的历史事件可能统计不到）";
+        return "近 " + TREND_DAYS + " 天：新建 = 工作项创建事件，完成 = 拖进终态列的事件"
+                + "（终态列可在工作流设计器或列设置里标记，可以有多列，例如「已完成」与「已上线」；"
+                + "取自活动日志，用的是拖动当时的列名）";
     }
 
     private UnassignedTaskVO toUnassigned(Issue issue, Map<Long, Project> projects) {

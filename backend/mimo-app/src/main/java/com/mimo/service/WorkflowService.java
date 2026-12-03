@@ -12,7 +12,10 @@ import com.mimo.entity.Project;
 import com.mimo.entity.TeamMember;
 import com.mimo.entity.User;
 import com.mimo.entity.Workflow;
+import com.mimo.util.BoardColumnRules;
 import com.mimo.mapper.BoardColumnMapper;
+import com.mimo.entity.Comment;
+import com.mimo.mapper.CommentMapper;
 import com.mimo.mapper.IssueMapper;
 import com.mimo.mapper.ProjectMapper;
 import com.mimo.mapper.TeamMemberMapper;
@@ -40,11 +43,16 @@ public class WorkflowService {
     private final TeamMemberMapper teamMemberMapper;
     private final UserMapper userMapper;
     private final IssueMapper issueMapper;
+    private final CommentMapper commentMapper;
     private final AccessControlService accessControlService;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     /** 前提条件：验收标准必须全部勾完（v2.22.0） */
     public static final String PREREQUISITE_ACCEPTANCE_DONE = "ACCEPTANCE_DONE";
+    /** 前提条件：工作项下至少有一条评论（v2.22.13） */
+    public static final String PREREQUISITE_HAS_COMMENT = "HAS_COMMENT";
+    /** 前提条件：子工作项全部完成；一个子工作项都没有则不拦（v2.22.13） */
+    public static final String PREREQUISITE_CHILDREN_DONE = "CHILDREN_DONE";
 
     // ========== CRUD ==========
 
@@ -117,6 +125,8 @@ public class WorkflowService {
         normalizeConfig(config);
         // ② 自由节点投影成看板列（节点是流程状态，列是它站的地方）
         List<String> createdColumns = projectFreeNodes(request.getProjectId(), config);
+        // ②' 设计器里勾的「终态」写回看板列：终态是列上的数据，不是列名里的字（v2.22.13，BUG-171）
+        syncTerminalFlags(config);
         // ③ 校验（列属于项目、责任人存在、至少一个终态）
         validateConfig(request.getProjectId(), config);
 
@@ -245,6 +255,9 @@ public class WorkflowService {
             column.setName(name);
             column.setColor(trimToNull(node.getColor()) != null ? node.getColor() : "#909399");
             column.setSortOrder(nextSort++);
+            column.setIsTerminal(node.getIsTerminal() != null
+                    ? (node.getIsTerminal() ? 1 : 0)
+                    : (BoardColumnRules.isTerminalName(name) ? 1 : 0));
             boardColumnMapper.insert(column);
             node.setColumnId(column.getId());
             created.add(name);
@@ -252,6 +265,30 @@ public class WorkflowService {
                     projectId, node.getNodeKey(), column.getId(), name);
         }
         return created;
+    }
+
+    /**
+     * 把设计器里勾的「终态」写回看板列（v2.22.13）。
+     *
+     * <p>为什么必须写回：终态判定只有一个来源（{@code BoardColumnRules.isTerminal}，看列上的
+     * {@code is_terminal}）。设计器里勾了终态却只存在工作流 JSON 里，看板拖拽与统计还是按旧口径走，
+     * 就成了"设计器说要、看板说不要"的两套事实。所以保存工作流时顺手把列标记对齐。</p>
+     *
+     * <p>节点没勾（null）就不动——"没表态"不等于"不是终态"。</p>
+     */
+    private void syncTerminalFlags(WorkflowConfig config) {
+        if (config == null || config.getNodes() == null) return;
+        for (WorkflowNode node : config.getNodes()) {
+            if (node.getColumnId() == null || node.getIsTerminal() == null) continue;
+            BoardColumn column = boardColumnMapper.selectById(node.getColumnId());
+            if (column == null) continue;
+            int want = node.getIsTerminal() ? 1 : 0;
+            if (column.getIsTerminal() != null && column.getIsTerminal() == want) continue;
+            column.setIsTerminal(want);
+            boardColumnMapper.updateById(column);
+            log.info("同步终态标记到看板列: columnId={}, name={}, isTerminal={}",
+                    column.getId(), column.getName(), want);
+        }
     }
 
     private String shortId() {
@@ -484,6 +521,28 @@ public class WorkflowService {
                     }
                     break;
                 }
+                case PREREQUISITE_HAS_COMMENT: {
+                    Long count = commentMapper.selectCount(
+                            new LambdaQueryWrapper<Comment>().eq(Comment::getIssueId, issue.getId()));
+                    if (count == null || count == 0) {
+                        return "这一步要求工作项下至少有一条评论（现在一条都没有）";
+                    }
+                    break;
+                }
+                case PREREQUISITE_CHILDREN_DONE: {
+                    List<Issue> children = issueMapper.selectList(
+                            new LambdaQueryWrapper<Issue>().eq(Issue::getParentId, issue.getId()));
+                    // 一个子工作项都没有 → 不拦：和 ACCEPTANCE_DONE 同一条口径，
+                    // 否则"没拆过子任务"的卡片会因为配了这个条件而永远推不动
+                    if (children.isEmpty()) break;
+                    long open = children.stream()
+                            .filter(c -> !"DONE".equalsIgnoreCase(c.getStatus()))
+                            .count();
+                    if (open > 0) {
+                        return "子工作项还有 " + open + " 个没完成（共 " + children.size() + " 个）";
+                    }
+                    break;
+                }
                 default:
                     log.warn("忽略未知前提条件: {}", raw);
             }
@@ -667,7 +726,30 @@ public class WorkflowService {
                 }
             });
         }
+        // 终态以**看板列上的标记**为准回填（v2.22.13）：终态只能有一个来源，
+        // 否则"设计器说终态、看板说不是"就成了两套事实。列上没标记（null）才保留配置里的值。
+        overlayTerminalFlags(config);
         return vo;
+    }
+
+    /** 读出自愈：节点的 isTerminal 与它对应的看板列对齐（一次批量查，不逐个查） */
+    private void overlayTerminalFlags(WorkflowConfig config) {
+        if (config == null || config.getNodes() == null) return;
+        List<Long> columnIds = config.getNodes().stream()
+                .map(WorkflowNode::getColumnId)
+                .filter(Objects::nonNull)
+                .distinct()
+                .collect(Collectors.toList());
+        if (columnIds.isEmpty()) return;
+        Map<Long, Integer> flags = new HashMap<>();
+        for (BoardColumn column : boardColumnMapper.selectBatchIds(columnIds)) {
+            if (column.getIsTerminal() != null) flags.put(column.getId(), column.getIsTerminal());
+        }
+        if (flags.isEmpty()) return;
+        for (WorkflowNode node : config.getNodes()) {
+            Integer flag = node.getColumnId() != null ? flags.get(node.getColumnId()) : null;
+            if (flag != null) node.setIsTerminal(flag == 1);
+        }
     }
 
     /** 只读侧归一化：补 nodeKey/坐标、对齐连线两端（不建列、不校验） */

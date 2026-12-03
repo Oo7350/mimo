@@ -1,10 +1,19 @@
 # CLAUDE.md
 
+> **当前状态（v2.22.13 · BUG-171~172 已收口）** — 后端 **276 项**单测全绿；e2e **15 套 153 检查点 + 3 探针**全绿（另有 `two-instance` 单独 job）；空库启动自动建 **38 张表**、跑 **28 个迁移脚本**；Bug 账 **172 条全修**（Critical 6 / High 53 / Medium 67 / Low 46）、KNOWN **0**；**终态从"列名里有没有完成"改成列上的数据**（`board_columns.is_terminal`，迁移 **V28** 回填，升级当天口径不变）：改列名不再改完成率，多终态（「已完成」与「已上线」并列）成立；**工作流前提条件 1 → 3**（验收标准 / 至少一条评论 / 子工作项都完成）；查询条数、写路径、前端尺子维持上一轮水平（迭代概览 6、燃尽图 6、工作项详情 7、速率图 6、累积流图 5、我的工作台 19；一次写 1 条日志、`activity_logs` 5 个索引；`probe-ui --gate` 四项全 0）；CI：**#58 / #59 / #60 / #61 连续全绿**（12m20s / 12m08s / 9m51s / 10m16s）；另一侧的证据：本轮全量跑先红了 `AI 降级`，真因是这套用例杀引导杀早了（BUG-172，看板引导在数据回来后自己长出来），改成写 `mimo_tour_state` + 先等看板再杀引导。
+>
+> **这一轮（v2.22.13）在干什么**：上一轮留的下一步是"工作流的两个缺口"。① **终态是猜出来的**——只有一处依据是列名匹配 `完成/done/关闭/closed`，于是把「已完成」改名成「已发布」，那一列立刻不算完成（BUG-171）。v2.22.0 当时的修法是把设计器那个勾选框**收掉**（不撒谎优先），根因留着；这轮补上数据来源：`is_terminal` 上列 + V28 按老规则回填 + 判定收口 `BoardColumnRules.isTerminal` + 设计器勾选写回列（`syncTerminalFlags`）+ 读出按列回填节点（`overlayTerminalFlags`）。② **前提条件**从 1 条变 3 条，`HAS_COMMENT` / `CHILDREN_DONE` 各有"一条都没有"的处理口径（不拦 / 拦）。单测 262 → 276，e2e 148 → 153。
+>
+> **写这一段的规矩**：「当前状态」只放当轮的数字与结论，条目化、别超过 10 行；完整经过写进 `bug-log.md` 版本段，原文塞进下面的 `<details>` 折叠起来——**不删**。这样新加一段不用重写上面全部内容。
+
+<details>
+<summary>v2.22.12 的「当前状态」段（原样保留，不删）</summary>
+
 > **当前状态（v2.22.12 · BUG-169~170 已收口）** — 后端 **262 项**单测全绿；e2e **15 套 148 检查点 + 3 探针**全绿（另有 `two-instance` 单独 job）；空库启动自动建 **38 张表**、跑 **27 个迁移脚本**；Bug 账 **170 条全修**（Critical 6 / High 53 / Medium 66 / Low 45）、KNOWN **0**；**查询条数**（`e2e/query-probe.mjs`，26 个接口）本轮又降一档：迭代概览 **8 → 6**、燃尽图 **7 → 6**、工作项详情 **8 → 7**、速率图 **7 → 6**、累积流图 **6 → 5**、我的工作台 **20 → 19**，量过的接口里**同一行重复取全部归零**；全员任务流仍是 **19**（没有重复取行，是 13 次批量查询 + 5 次权限判定）；写路径仍是「一次写落 1 条日志 + `activity_logs` 5 个索引」；前端尺子 `probe-ui --gate` 四项全 0；CI：**#58 / #59 / #60 连续全绿**（12m20s / 12m08s / **9m51s，本轮 `df4a828`**），#57 那次红已定性为 BUG-168（Vite 按路由按需编译撞上用例 20 秒预算，已加逐路由预热 + 失败现场）；另一侧的证据：本轮全量跑时 `工作流守卫` 在本机也红过一次，真因是 `/teams/invite` 悄悄失败（BUG-170，用例没看返回码），已让它第 1 秒就说清原因。
 >
 > **这一轮（v2.22.12）在干什么**：上一轮留的下一步是"先让诊断脚本带上参数"。照做之后**推翻了一半假设**——`/workbench/my` 里那两对 `issues WHERE id=?`、`users WHERE id=?` 是**不同的行**（工作项 vs 指派人），只有项目那一对是真重复；真正普遍的形状是**Controller 鉴权取一次、Service 组装再取一次**。新增 `com.mimo.support.RowCaches`（`RequestScopedCache` 的 `row` 命名空间：按 id 取项目/迭代/工作项，请求级、无上下文不缓存、null 也记住），把 6 个接口的"鉴权端 + 组装端"都改成走它；写到这三张表就必须 `invalidateAll()`，在 8 个服务类 30 处写语句后各加一行。少打 7 条查询，重复组归零。
->
-> **写这一段的规矩**：「当前状态」只放当轮的数字与结论，条目化、别超过 10 行；完整经过写进 `bug-log.md` 版本段，原文塞进下面的 `<details>` 折叠起来——**不删**。这样新加一段不用重写上面全部内容。
+
+</details>
 
 <details>
 <summary>v2.22.11 的「当前状态」段（原样保留，不删）</summary>
@@ -144,6 +153,8 @@ Mimo is a lightweight Trello-like project management platform for small teams. I
 | 索引最后一列不对，等于没有索引 | "按 A 过滤 + 按时间倒序取前 N 条"必须写成 `(A, created_at)`，判据是 `EXPLAIN ANALYZE` 里出现 `Covering index lookup … (reverse)` | `idx_target`/`idx_user` 少一列 `created_at`：100 万行 248ms / 211ms，回表 + filesort；补上后 0.058 / 0.025ms（BUG-159） |
 | 量级决定结论 | 至少 20 万 + 100 万两档，冷热都给数 | 20 万行看"读侧零损失"，100 万行才露出回表代价（BUG-153 的结论被 BUG-159 修正） |
 | 归档是最后手段，先看索引形状 | 只有"按时间切老数据"这类扫描随行数线性涨，其余靠索引就能压平 | 量完结论是现在不归档：阈值 > 500 万行 / 扫描 > 500ms，脚本 `tools/archive-activity-logs.sql` |
+| 终态是列上的数据，不是列名里的字 | `board_columns.is_terminal`（`1`/`0`/`NULL`）+ `BoardColumnRules.isTerminal`；设计器勾选写回列，读出按列回填节点 | 列名是自由文本，被当规则用 → 改名就改完成率（BUG-171）；多终态靠名字根本表达不出来 |
+| 多终态按"进入任意终态列"统计 | 完成数 = MOVE 进任意终态列的事件，哪一列完成看列名/列 id | 「已上线」不该被迫改名成「已完成」才能进统计；细分口径要先给列加语义维度（这轮没做） |
 
 完整表（含"颜色变量怎么选"）见 `AGENTS.md` 同名章节。
 
@@ -376,6 +387,27 @@ All v2.15 AI roadmap items are implemented; see `项目功能完善计划.md` §
 - **Board Sync Flow**: Drag → `PUT /api/board/issue/move` → backend updates issue + logs + WebSocket broadcast → all board subscribers receive event → optimistic UI update
 
 ## Version History
+
+### v2.22.13 — 工作流的两个缺口：终态写进数据、前提条件多两条（BUG-171~172）(2026-12-03)
+
+**做法（可复现）**：
+1. **先定"终态到底是什么"**：以前只有一处依据——列名匹配 `完成/done/关闭/closed`（`isTerminalName`）。
+   把 `board_columns` 加一列 `is_terminal TINYINT NULL`（`1`=终态、`0`=不是、`NULL`=老数据兜底），
+   迁移 `V28__board_column_terminal.sql` 按老规则一次性回填（升级当天口径不变）。
+2. **判定收口**：`BoardColumnRules.isTerminal(column)`——有标记看标记，`NULL` 才退回列名。
+   `BoardService.columnToStatus/columnToBugStatus/isTerminalColumn`、`WorkbenchService` 的趋势图全改走它。
+3. **界面能改**：设计器节点卡片加「终态（拖进来就算完成）」勾选，保存时 `syncTerminalFlags` 写回列；
+   读工作流时 `overlayTerminalFlags` 按列回填节点（一次 `selectBatchIds`）；看板列头给终态列显示小标。
+4. **前提条件 1 → 3**：`ACCEPTANCE_DONE` / `HAS_COMMENT` / `CHILDREN_DONE`。
+   「一条都没有」时前两个**不拦**（老任务不该被锁死），评论**拦**；未知条件只记日志。
+5. **守住它**：`BoardColumnRulesTest` 5 条（显式标记压过列名 / 显式否定也压过列名 / 没标记才看名字 / null 列不是终态 / 兜底规则本身没变）；
+   `WorkflowServiceTest` +9 条（两条新前提条件各自的拦/放/无数据不拦/未知不拦、勾了终态要写回列、节点没表态别动列）。
+   e2e `工作流守卫` +6 条（列自己标终态、拖进去就算完成、列改名不改口径、缺评论被拦、写完评论能过）。
+6. **BUG-172（用例侧）**：`AI 降级` 是唯一不写 `mimo_tour_state`、只靠 `killTour()` 的套件，而看板引导是
+   数据回来后才启动的（`maybeAutoStart` 等 400ms）——杀早了，遮罩随后长出来盖住卡片。改成
+   `addInitScript` 写状态（与其余 15 套对齐）+ `goto → waitBoardReady → killTour` 的顺序。
+
+**数字**：单测 262 → **276**；e2e 148 → **153** 检查点；迁移 27 → **28**；库表仍 38 张。
 
 ### v2.22.9 — 写路径：一条写记了两条日志，一个索引纯交税（BUG-150~162）(2026-12-01)
 

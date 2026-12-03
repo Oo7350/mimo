@@ -44,7 +44,7 @@ node e2e/warm-frontend.mjs http://localhost:5173 1   # 第二个参数是项目 
   预热失败不该让整轮变红，该红的事由用例去红。
 - 它顺手会打印每个路由的首帧毫秒；看板忽然从 1.8s 变成 18s，说明该查前端依赖或磁盘了。
 
-当前清单（**15 套 148 条 + 3 探针**，另有 probe-ui.mjs / perf-probe.mjs / perf-write.mjs / query-probe.mjs 四个单独跑的探针）：
+当前清单（**15 套 153 条 + 3 探针**，另有 probe-ui.mjs / perf-probe.mjs / perf-write.mjs / query-probe.mjs 四个单独跑的探针）：
 
 | 套件 | 条数 | 覆盖 |
 |---|---|---|
@@ -53,7 +53,7 @@ node e2e/warm-frontend.mjs http://localhost:5173 1   # 第二个参数是项目 
 | `review-matrix.mjs` | 13 | 验收权限矩阵（谁能通过/打回/提交） |
 | `next-step.mjs` | 6 | 详情页「下一步」建议 |
 | `chain-links.mjs` | 5 | 链路口径一致性 |
-| `workflow-guard.mjs` | 8 | 工作流转换守卫（含节点责任人） |
+| `workflow-guard.mjs` | 13 | 工作流转换守卫（含节点责任人 / 多终态 / 新前提条件，v2.22.13） |
 | `workflow-canvas.mjs` | 10 | 工作流画布：自由节点投影成列 + 拖连线 + 验收标准前提 |
 | `sprint-plan-empty.mjs` | 6 | 迭代规划的空态说清三种原因并给出路（v2.22.1，BUG-122） |
 | `admin-flow.mjs` | 26 | 管理员视角（徽标/全员流/分页/筛选/趋势/抽屉/主题/权限/代提交） |
@@ -139,7 +139,7 @@ BUG-123~125）。所以：**改 CI 配置时，先把里面的命令在本机跑
 | 后端单测 | 31 秒（225 项） |
 | 前端依赖+类型检查+构建 | 56 秒 |
 | Playwright 安装 | 19 秒（`1.65.1` + `--with-deps chromium`） |
-| **全量 e2e** | **5 分 41 秒 / 5 分 43 秒通过**（15 套 148 条 + 3 探针） |
+| **全量 e2e** | **5 分 41 秒 / 5 分 43 秒通过**（15 套 153 条 + 3 探针；v2.22.13 实测 5 分 20 秒量级） |
 
 > 怎么自己查（不需要 token，仓库是公开的）：
 > `https://api.github.com/repos/Oo7350/mimo/actions/runs` 看列表，
@@ -216,7 +216,7 @@ CI：`.github/workflows/e2e.yml`，**已在真实 runner 上跑通**（v2.22.3 �
 匿名也能看），`ai-degrade.mjs` 失败时还会打印"停在哪个 URL、页面上有什么字"。
 
 **run #21（`1889010`，还是只改文档）又红**，但这次注解直接给出了答案：
-`▶ 工作流守卫（workflow-guard.mjs）... 失败 6/7（40s）`——平时是 8 条，条数变少说明某段中途抛了
+`▶ 工作流守卫（workflow-guard.mjs）... 失败 6/7（40s）`——平时是 13 条，条数变少说明某段中途抛了
 （**BUG-137**：`dragCard()` 拖完写死 `waitForTimeout(2200)` 再读 `.el-message`，共享 runner 上读不到提示）。
 修法：新增 `dragAndWaitForTip()` 改**等条件**（最多 5 秒），越界拖拽与「允许的移动」各加一次
 **明确的重试**并在 detail 里写「拖了两次」；注解的 grep 也补上 `FAIL ` 行。本地改动前后各连跑 5 次/3 次，全 8/8；**run #22（`f60d871`）两个 job 全绿**（整体 10 分 53 秒）。
@@ -504,6 +504,11 @@ v2.19.5 补了两件事：
 | 6 | 提示点名到人 | 提示含「这一步由「admin」负责」，而不是含糊的"权限不足" |
 | 7 | 责任人/管理员能推进 | admin 拖同一张卡 → `columnId=2` |
 | 8 | 设计器能给节点配责任人 | 编辑态下节点数 = 责任人下拉数，占位文案含「责任人」 |
+| 9 | 看板列能自己标成终态（v2.22.13） | 把「进行中」`PUT /board/column {isTerminal:true}` → `GET /board/1` 里该列 `isTerminal=true`（名字里没有「完成」二字） |
+| 10 | 拖进终态列就算完成 | 新建卡从「待办」移到刚标成终态的列 → `code=200`、`status=DONE` |
+| 11 | 列改名不改口径 | 把已有的终态列改名 → 重新读看板，`isTerminal` 仍是 `true`（BUG-171 的正题） |
+| 12 | 「至少一条评论」拦得住 | 给「待办→进行中」配 `HAS_COMMENT` → 移动被拒，提示含「评论」 |
+| 13 | 写了评论就能过 | 加一条评论后同一移动 `code=200` |
 
 ```bash
 node e2e/workflow-guard.mjs http://localhost:5173
@@ -511,6 +516,8 @@ node e2e/workflow-guard.mjs http://localhost:5173
 
 前置：项目 id=1 上配了 STORY 工作流（demo 库是 scrum 模板：待办↔进行中↔已完成）。
 用例自己建卡、自己改工作流、结束时把配置改回去，不碰 demo 数据。
+9–11 会把某一列的终态标记临时翻转再翻回去，12–13 会给连线加前提条件再删掉——**跑完 demo 项目应与跑前一致**
+（`SELECT name,is_terminal FROM board_columns WHERE project_id=1` 可核对）。
 
 > 5–7 那条要**现场注册一个纯成员账号**（`e2e-wfowner*`，以 `ROLE_MEMBER` 拉进团队 1）来验证，
 > 不能用 zhangsan / lisi：开发库里他们在 `team_members` 里也是 `ROLE_ADMIN`，

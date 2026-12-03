@@ -82,6 +82,8 @@ export const CONDITION_LABEL: Record<string, string> = {
 /** 「什么情况下才能做」前提条件的人话文案（全部满足才允许） */
 export const PREREQUISITE_LABEL: Record<string, string> = {
   ACCEPTANCE_DONE: '验收标准已全部勾完',
+  HAS_COMMENT: '至少有一条评论',
+  CHILDREN_DONE: '子工作项全部完成',
 }
 
 export function listWorkflows(projectId: number) {

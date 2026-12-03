@@ -138,6 +138,9 @@
               <div class="board__column-title">
                 <span class="board__column-dot" :style="{ background: columnColors[idx] || columnColors[0] }" />
                 <span class="board__column-name">{{ col.name }}</span>
+                <el-tooltip v-if="col.isTerminal" content="终态列：拖进来就算完成（可以有多个终态列）">
+                  <span class="board__column-terminal">终态</span>
+                </el-tooltip>
               </div>
               <span class="board__column-count">{{ filteredIssues(col).length }}</span>
             </div>
@@ -921,6 +924,12 @@ onMounted(async () => {
   &__column-title { display: flex; align-items: center; gap: 8px; }
   &__column-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
   &__column-name { font-weight: 700; font-size: 13.5px; color: var(--text-primary); letter-spacing: -0.15px; }
+  /* 终态列的小标：告诉用户"拖进来就算完成"，多终态时也能一眼分开（12px 是版面探针的下限） */
+  &__column-terminal {
+    font-size: 12px; font-weight: 700; line-height: 1; padding: 3px 6px;
+    color: #059669; background: rgba(5, 150, 105, 0.1);
+    border: 1px solid rgba(5, 150, 105, 0.28); border-radius: 6px;
+  }
   &__column-count {
     font-size: 12px; font-weight: 700; color: var(--text-secondary);
     background: var(--bg-page); padding: 2px 9px;

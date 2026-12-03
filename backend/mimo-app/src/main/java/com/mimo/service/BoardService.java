@@ -80,6 +80,7 @@ public class BoardService {
             cvo.setName(col.getName());
             cvo.setColor(col.getColor());
             cvo.setSortOrder(col.getSortOrder());
+        cvo.setIsTerminal(BoardColumnRules.isTerminal(col));
             List<Issue> colIssues = issueMap.getOrDefault(col.getId(), new ArrayList<>());
             colIssues.sort(Comparator.comparing(Issue::getSortOrder, Comparator.nullsLast(Integer::compareTo)));
             cvo.setIssues(colIssues.stream().map(i -> toIssueVO(i, userMap, labelMap)).collect(Collectors.toList()));
@@ -101,6 +102,7 @@ public class BoardService {
                 new LambdaQueryWrapper<BoardColumn>().eq(BoardColumn::getProjectId, request.getProjectId()))
                 .stream().mapToInt(BoardColumn::getSortOrder).max().orElse(-1);
         col.setSortOrder(request.getSortOrder() != null ? request.getSortOrder() : maxSort + 1);
+        col.setIsTerminal(toTerminalFlag(request.getIsTerminal(), request.getName()));
         boardColumnMapper.insert(col);
         return col;
     }
@@ -111,7 +113,19 @@ public class BoardService {
         if (request.getName() != null) col.setName(request.getName());
         if (request.getColor() != null) col.setColor(request.getColor());
         if (request.getSortOrder() != null) col.setSortOrder(request.getSortOrder());
+        if (request.getIsTerminal() != null) col.setIsTerminal(request.getIsTerminal() ? 1 : 0);
         boardColumnMapper.updateById(col);
+    }
+
+    /**
+     * 建列时定下终态标记。
+     *
+     * <p>请求没指定就**按列名推断一次并写进去**：这是旧行为的延续（建一个叫「已完成」的列仍然是终态），
+     * 但一旦落库，以后改名字就不会再悄悄改变完成率与验收门禁。</p>
+     */
+    private Integer toTerminalFlag(Boolean explicit, String name) {
+        if (explicit != null) return explicit ? 1 : 0;
+        return BoardColumnRules.isTerminalName(name) ? 1 : 0;
     }
 
     public void deleteColumn(Long columnId) {
@@ -155,7 +169,7 @@ public class BoardService {
             }
             if ("BUG".equals(issue.getType())) {
                 // BUG 类型：根据目标列名映射 bugStatus
-                String newBugStatus = columnToBugStatus(targetCol.getName());
+                String newBugStatus = columnToBugStatus(targetCol);
                 // 验证 BUG 状态转换是否合法
                 String oldBugStatus = issue.getBugStatus();
                 if (oldBugStatus != null && !oldBugStatus.equals(newBugStatus)) {
@@ -170,7 +184,7 @@ public class BoardService {
                 issue.setStatus(bugStatusToGenericStatus(newBugStatus));
             } else {
                 // STORY/TASK 类型：映射通用 status
-                String newStatus = columnToStatus(targetCol.getName());
+                String newStatus = columnToStatus(targetCol);
                 issue.setStatus(newStatus);
             }
         }
@@ -190,8 +204,9 @@ public class BoardService {
     }
 
     private boolean isTerminalColumn(BoardColumn column) {
-        // 口径统一在 BoardColumnRules（趋势统计也要用同一把尺子，别各写一遍）
-        return BoardColumnRules.isTerminalName(column.getName());
+        // 口径统一在 BoardColumnRules（趋势统计也要用同一把尺子，别各写一遍）。
+        // v2.22.13 起看列上的 is_terminal，不再猜列名（BUG-171）。
+        return BoardColumnRules.isTerminal(column);
     }
 
     /**
@@ -264,10 +279,17 @@ public class BoardService {
         }
     }
 
-    private String columnToStatus(String colName) {
-        if (colName == null) return "TODO";
-        String lower = colName.toLowerCase();
-        if (lower.contains("done") || lower.contains("完成")) return "DONE";
+    /**
+     * 列 → 通用 status。
+     *
+     * <p><b>终态列一律 DONE，不看列名</b>（v2.22.13）：以前只认名字里有「done/完成」，
+     * 于是一个叫「已上线」的终态列拖进去反而变回 TODO——多终态根本没法存在。
+     * 现在只要列被标成终态，卡片进去就是完成；不是终态列才去推「进行中/待办」。</p>
+     */
+    private String columnToStatus(BoardColumn column) {
+        if (column == null) return "TODO";
+        if (BoardColumnRules.isTerminal(column)) return "DONE";
+        String lower = column.getName() == null ? "" : column.getName().toLowerCase();
         if (lower.contains("progress") || lower.contains("进行")) return "IN_PROGRESS";
         if (lower.contains("todo") || lower.contains("待办")) return "TODO";
         return "TODO";
@@ -277,10 +299,10 @@ public class BoardService {
      * 列名 → BUG 的 bugStatus 映射
      * 待办列 → NEW, 进行中列 → IN_PROGRESS, 完成列 → CLOSED/VERIFIED
      */
-    private String columnToBugStatus(String colName) {
-        if (colName == null) return "NEW";
-        String lower = colName.toLowerCase();
-        if (lower.contains("done") || lower.contains("完成")) return "CLOSED";
+    private String columnToBugStatus(BoardColumn column) {
+        if (column == null) return "NEW";
+        if (BoardColumnRules.isTerminal(column)) return "CLOSED";
+        String lower = column.getName() == null ? "" : column.getName().toLowerCase();
         if (lower.contains("progress") || lower.contains("进行")) return "IN_PROGRESS";
         return "NEW"; // 待办列默认 NEW
     }

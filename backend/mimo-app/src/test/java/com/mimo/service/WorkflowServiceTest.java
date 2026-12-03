@@ -13,7 +13,9 @@ import com.mimo.entity.Issue;
 import com.mimo.entity.Project;
 import com.mimo.entity.User;
 import com.mimo.entity.Workflow;
+import com.mimo.entity.Comment;
 import com.mimo.mapper.BoardColumnMapper;
+import com.mimo.mapper.CommentMapper;
 import com.mimo.mapper.IssueMapper;
 import com.mimo.mapper.ProjectMapper;
 import com.mimo.mapper.TeamMemberMapper;
@@ -54,6 +56,8 @@ class WorkflowServiceTest {
     private UserMapper userMapper;
     @Mock
     private IssueMapper issueMapper;
+    @Mock
+    private CommentMapper commentMapper;
     @Mock
     private RoleService roleService;
 
@@ -500,6 +504,185 @@ class WorkflowServiceTest {
         assertThat(transitions.get(0).getPrerequisites()).containsExactly("ACCEPTANCE_DONE");
     }
 
+    // ===== v2.22.13：前提条件又多了两条（评论 / 子工作项） =====
+
+    @Test
+    void shouldBlockWhenPrerequisiteAsksForCommentAndThereIsNone() {
+        when(workflowMapper.selectOne(any())).thenReturn(workflowWithPrerequisites(List.of("HAS_COMMENT")));
+        when(commentMapper.selectCount(any())).thenReturn(0L);
+
+        assertThatThrownBy(() -> service().validateTransition(issue(10L, 20L), 10L, 20L, 99L))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("至少有一条评论");
+    }
+
+    @Test
+    void shouldAllowWhenPrerequisiteAsksForCommentAndOneExists() {
+        when(workflowMapper.selectOne(any())).thenReturn(workflowWithPrerequisites(List.of("HAS_COMMENT")));
+        when(commentMapper.selectCount(any())).thenReturn(1L);
+
+        assertThat(service().validateTransition(issue(10L, 20L), 10L, 20L, 99L)).isTrue();
+    }
+
+    @Test
+    void shouldBlockWhenChildIssuesAreNotAllDone() {
+        when(workflowMapper.selectOne(any())).thenReturn(workflowWithPrerequisites(List.of("CHILDREN_DONE")));
+        when(issueMapper.selectList(any())).thenReturn(List.of(playerIssue("DONE"), playerIssue("IN_PROGRESS")));
+
+        assertThatThrownBy(() -> service().validateTransition(issue(10L, 20L), 10L, 20L, 99L))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("子工作项还有 1 个没完成（共 2 个）");
+    }
+
+    @Test
+    void shouldAllowWhenAllChildIssuesAreDone() {
+        when(workflowMapper.selectOne(any())).thenReturn(workflowWithPrerequisites(List.of("CHILDREN_DONE")));
+        when(issueMapper.selectList(any())).thenReturn(List.of(playerIssue("DONE")));
+
+        assertThat(service().validateTransition(issue(10L, 20L), 10L, 20L, 99L)).isTrue();
+    }
+
+    @Test
+    void shouldNotBlockChildrenPrerequisiteWhenIssueHasNoChildren() {
+        when(workflowMapper.selectOne(any())).thenReturn(workflowWithPrerequisites(List.of("CHILDREN_DONE")));
+        when(issueMapper.selectList(any())).thenReturn(List.of());
+
+        // 没拆过子任务的老任务不该被这条规则锁死（和"没写验收标准"同一条口径）
+        assertThat(service().validateTransition(issue(10L, 20L), 10L, 20L, 99L)).isTrue();
+    }
+
+    @Test
+    void shouldSayWhyChildrenBlockedInAvailableTransitions() {
+        when(workflowMapper.selectOne(any())).thenReturn(workflowWithPrerequisites(List.of("CHILDREN_DONE")));
+        Issue current = issue(10L, 20L);
+        when(issueMapper.selectById(5L)).thenReturn(current);
+        when(issueMapper.selectList(any())).thenReturn(List.of(playerIssue("TODO")));
+
+        List<AvailableTransitionVO> transitions =
+                service().getAvailableTransitions(7L, "STORY", 10L, 99L, 5L);
+
+        assertThat(transitions).hasSize(1);
+        assertThat(transitions.get(0).getAllowed()).isFalse();
+        assertThat(transitions.get(0).getReason()).contains("子工作项还有 1 个没完成");
+        assertThat(transitions.get(0).getPrerequisites()).containsExactly("CHILDREN_DONE");
+    }
+
+    @Test
+    void shouldKeepUnknownPrerequisiteFromBlockingAnyone() {
+        when(workflowMapper.selectOne(any())).thenReturn(workflowWithPrerequisites(List.of("SOME_FUTURE_RULE")));
+
+        // 未知条件只记日志、不拦人：旧版本写下的配置不该在新版本里把人锁死
+        assertThat(service().validateTransition(issue(10L, 20L), 10L, 20L, 99L)).isTrue();
+    }
+
+    // ===== v2.22.13：设计器里勾的「终态」要写回看板列 =====
+
+    @Test
+    void savingWorkflowShouldSyncTerminalFlagToColumn() {
+        BoardColumn column = column(20L, "已上线", 2);
+        column.setIsTerminal(0);                       // 改之前不是终态
+        when(boardColumnMapper.selectCount(any())).thenReturn(1L);   // validateConfig：列都属于这个项目
+        when(boardColumnMapper.selectById(20L)).thenReturn(column);
+        when(boardColumnMapper.selectBatchIds(any())).thenReturn(List.of(column)); // toVO 回填用
+        when(workflowMapper.selectOne(any())).thenReturn(null);
+
+        service().saveWorkflow(saveRequestWithTerminal(20L, true, null), 99L);
+
+        // 勾了终态 → 列上必须变成 1，否则"设计器说终态、看板说不是"就是两套事实
+        ArgumentCaptor<BoardColumn> captor = ArgumentCaptor.forClass(BoardColumn.class);
+        verify(boardColumnMapper).updateById(captor.capture());
+        assertThat(captor.getValue().getIsTerminal()).isEqualTo(1);
+    }
+
+    @Test
+    void savingWorkflowShouldNotTouchColumnTerminalWhenNodeDidNotSayAnything() {
+        BoardColumn silent = column(20L, "已上线", 2);
+        silent.setIsTerminal(0);
+        BoardColumn done = column(21L, "已完成", 3);
+        done.setIsTerminal(1);
+        when(boardColumnMapper.selectCount(any())).thenReturn(2L);
+        // 注意：这里**没有**给 selectById(20L) 打桩——"没表态"的节点根本不该去查它那一列，
+        // 真查了就是多一次没必要的查询（Mockito 的严格模式会当场报出来）
+        when(boardColumnMapper.selectById(21L)).thenReturn(done);
+        when(boardColumnMapper.selectBatchIds(any())).thenReturn(List.of(silent, done));
+        when(workflowMapper.selectOne(any())).thenReturn(null);
+
+        service().saveWorkflow(saveRequestWithTerminal(20L, null, 21L), 99L);
+
+        // 节点没表态（null）≠ 不是终态：别去动它；已对齐的那一列也不该被白写一次
+        verify(boardColumnMapper, never()).updateById(any());
+    }
+
+    private Workflow workflowWithPrerequisites(List<String> prerequisites) {
+        WorkflowTransition transition = new WorkflowTransition();
+        transition.setFromColumnId(10L);
+        transition.setToColumnId(20L);
+        transition.setConditions(List.of());
+        transition.setPrerequisites(prerequisites);
+
+        WorkflowConfig config = new WorkflowConfig();
+        config.setTransitions(List.of(transition));
+        try {
+            Workflow wf = new Workflow();
+            wf.setId(1L);
+            wf.setProjectId(7L);
+            wf.setIssueType("STORY");
+            wf.setIsActive(1);
+            wf.setIsDefault(0);
+            wf.setConfig(JSON.writeValueAsString(config));
+            return wf;
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private Issue playerIssue(String status) {
+        Issue child = new Issue();
+        child.setId(99L);
+        child.setStatus(status);
+        return child;
+    }
+
+    private SaveWorkflowRequest saveRequestWithTerminal(Long columnId, Boolean terminal) {
+        return saveRequestWithTerminal(columnId, terminal, null);
+    }
+
+    /**
+     * 造一份保存请求。
+     *
+     * @param terminal              第一个节点勾没勾终态（null = 没表态）
+     * @param secondTerminalColumnId 非 null 时再加一个"已勾终态"的节点——
+     *                               validateConfig 要求至少一个终态节点，而"没表态"这个用例正缺它
+     */
+    private SaveWorkflowRequest saveRequestWithTerminal(Long columnId, Boolean terminal, Long secondTerminalColumnId) {
+        WorkflowNode node = new WorkflowNode();
+        node.setNodeKey("col-" + columnId);
+        node.setColumnId(columnId);
+        node.setName("已上线");
+        node.setIsTerminal(terminal);
+
+        List<WorkflowNode> nodes = new ArrayList<>(List.of(node));
+        if (secondTerminalColumnId != null) {
+            WorkflowNode second = new WorkflowNode();
+            second.setNodeKey("col-" + secondTerminalColumnId);
+            second.setColumnId(secondTerminalColumnId);
+            second.setName("已完成");
+            second.setIsTerminal(true);
+            nodes.add(second);
+        }
+
+        WorkflowConfig config = new WorkflowConfig();
+        config.setNodes(nodes);
+        config.setTransitions(new ArrayList<>());
+
+        SaveWorkflowRequest request = new SaveWorkflowRequest();
+        request.setProjectId(7L);
+        request.setIssueType("STORY");
+        request.setName("带终态的工作流");
+        request.setConfig(config);
+        return request;
+    }
+
     private Workflow workflowWithPrerequisite() {
         WorkflowTransition transition = new WorkflowTransition();
         transition.setFromColumnId(10L);
@@ -562,7 +745,7 @@ class WorkflowServiceTest {
 
     private WorkflowService service() {
         return new WorkflowService(workflowMapper, boardColumnMapper, projectMapper, teamMemberMapper, userMapper,
-                issueMapper,
+                issueMapper, commentMapper,
                 new AccessControlService(roleService, userMapper, teamMemberMapper));
     }
 

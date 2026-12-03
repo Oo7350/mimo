@@ -413,6 +413,161 @@ async function main() {
         }
         if (issueId2) await api("DELETE", `/issues/${issueId2}`, null, token);
       }    }
+
+    // ---------- 5. 多终态 + 新前提条件（v2.22.13） ----------
+    {
+      // 5a/5b：终态不再是"列名里有没有完成"，而是列上的一格数据
+      let flippedColumnId = null;
+      let issueId3 = null;
+      const tempTitle = `${TITLE}上线`;
+      try {
+        const board1 = await api("GET", "/board/1", null, token);
+        const columns1 = board1?.data?.columns || [];
+        // 挑一个"名字里没有完成、当前也不是终态"的列（demo 里是「进行中」），临时标成终态——
+        // 这才是多终态真正要证明的事：任意一列都能成为完成列，不靠列名。
+        const target =
+          columns1.find((c) => c.isTerminal !== true && /进行中/.test(c.name)) ||
+          columns1.find((c) => c.isTerminal !== true);
+        if (!target) throw new Error("没有可用于翻转终态标记的列");
+
+        await api("PUT", "/board/column", { id: target.id, isTerminal: true }, token);
+        flippedColumnId = target.id;
+
+        const board1b = await api("GET", "/board/1", null, token);
+        const tempCol = (board1b?.data?.columns || []).find((c) => c.id === target.id);
+        record(
+          "看板列能自己标成终态（不看列名）",
+          tempCol?.isTerminal === true,
+          `列「${tempCol?.name}」isTerminal=${tempCol?.isTerminal}（名字里没有「完成」二字）`
+        );
+
+        const created3 = await api(
+          "POST",
+          "/issues",
+          { projectId: 1, type: "STORY", title: tempTitle, status: "TODO", columnId: 1, priority: "MEDIUM" },
+          token
+        );
+        issueId3 = created3?.data?.id;
+        if (!issueId3) throw new Error("第三张卡创建失败: " + JSON.stringify(created3).slice(0, 160));
+
+        const moved = await api(
+          "PUT",
+          "/board/issue/move",
+          { issueId: issueId3, targetColumnId: target.id, sortOrder: 0 },
+          token
+        );
+        const after3 = await api("GET", `/issues/${issueId3}`, null, token);
+        record(
+          "拖进被标成终态的列就算完成（列名里没有「完成」）",
+          moved?.code === 200 && after3?.data?.status === "DONE",
+          `moveCode=${moved?.code} status=${after3?.data?.status} 列=「${after3?.data?.columnName}」`
+        );
+
+        const doneCol = columns1.find((c) => c.isTerminal === true && c.id !== target.id);
+        if (!doneCol) throw new Error("项目里没有已存在的终态列，无法验证改名");
+        const originalName = doneCol.name;
+        await api("PUT", "/board/column", { id: doneCol.id, name: `${originalName}改名${STAMP}` }, token);
+        const board2 = await api("GET", "/board/1", null, token);
+        const renamed = (board2?.data?.columns || []).find((c) => c.id === doneCol.id);
+        record(
+          "列改名不会悄悄改掉「是不是完成列」",
+          renamed?.isTerminal === true,
+          `「${originalName}」改名后 isTerminal=${renamed?.isTerminal}（以前靠名字判，改完就不算完成了）`
+        );
+        await api("PUT", "/board/column", { id: doneCol.id, name: originalName }, token);
+      } catch (e) {
+        record("多终态（列自己标终态 / 改名不改口径）", false, `${oneLine(e)}`);
+      } finally {
+        if (issueId3) await api("DELETE", `/issues/${issueId3}`, null, token);
+        // 把临时翻转的标记改回去，别把 demo 项目留成"进行中也算完成"
+        if (flippedColumnId) await api("PUT", "/board/column", { id: flippedColumnId, isTerminal: false }, token);
+      }
+
+      // 5c：新前提条件「至少有一条评论」——没评论推不动，写一条就能推
+      let issueId4 = null;
+      try {
+        const wf5 = await api("GET", "/workflow/project/1/type/STORY", null, token);
+        const pristine = wf5?.data?.config;
+        if (!pristine) throw new Error("取不到项目 1 的 STORY 工作流");
+        const cfg5 = JSON.parse(JSON.stringify(pristine));
+        let patched = false;
+        cfg5.transitions.forEach((t) => {
+          if (t.fromColumnId === 1 && t.toColumnId === 2) {
+            t.prerequisites = ["HAS_COMMENT"];
+            patched = true;
+          }
+        });
+        if (!patched) throw new Error("工作流里没有「待办 → 进行中」这条规则");
+
+        const saved = await api(
+          "POST",
+          "/workflow",
+          { projectId: 1, issueType: "STORY", name: wf5.data.name, config: cfg5 },
+          token
+        );
+        if (saved?.code !== 200) throw new Error("保存带前提条件的工作流失败: " + JSON.stringify(saved).slice(0, 160));
+
+        const created4 = await api(
+          "POST",
+          "/issues",
+          { projectId: 1, type: "STORY", title: `${TITLE}评论门`, status: "TODO", columnId: 1, priority: "MEDIUM" },
+          token
+        );
+        issueId4 = created4?.data?.id;
+        if (!issueId4) throw new Error("第四张卡创建失败: " + JSON.stringify(created4).slice(0, 160));
+
+        const blocked = await api(
+          "PUT",
+          "/board/issue/move",
+          { issueId: issueId4, targetColumnId: 2, sortOrder: 0 },
+          token
+        );
+        record(
+          "要求「至少有一条评论」时，没评论的卡片推不动",
+          blocked?.code !== 200 && /评论/.test(blocked?.message || ""),
+          `code=${blocked?.code} 提示=「${blocked?.message}」`
+        );
+
+        await api(
+          "POST",
+          "/comments",
+          { issueId: issueId4, content: `前提条件用例留言 ${STAMP}` },
+          token
+        );
+        const passed = await api(
+          "PUT",
+          "/board/issue/move",
+          { issueId: issueId4, targetColumnId: 2, sortOrder: 0 },
+          token
+        );
+        record(
+          "写下一条评论之后就能推过去",
+          passed?.code === 200,
+          `code=${passed?.code}${passed?.message ? ` 提示=「${passed.message}」` : ""}`
+        );
+      } catch (e) {
+        record("前提条件「至少有一条评论」", false, `${oneLine(e)}`);
+      } finally {
+        if (issueId4) await api("DELETE", `/issues/${issueId4}`, null, token);
+        try {
+          const wf6 = await api("GET", "/workflow/project/1/type/STORY", null, token);
+          if (wf6?.data?.config) {
+            const restore = JSON.parse(JSON.stringify(wf6.data.config));
+            restore.transitions.forEach((t) => {
+              if (t.fromColumnId === 1 && t.toColumnId === 2) delete t.prerequisites;
+            });
+            await api(
+              "POST",
+              "/workflow",
+              { projectId: 1, issueType: "STORY", name: wf6.data.name, config: restore },
+              token
+            );
+          }
+        } catch {
+          console.warn("⚠ 工作流前提条件恢复失败（下次跑用例会覆盖）");
+        }
+      }
+    }
   } finally {
     const del = await api("DELETE", `/issues/${issueId}`, null, token);
     if (del?.code !== 200) console.warn(`⚠ 清理未成功 issue=${issueId}`);

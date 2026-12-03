@@ -49,6 +49,23 @@ function rec(name, ok, detail) {
 
 const browser = await chromium.launch({ headless: true });
 const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+/**
+ * 一开始就把三个主题的引导标成「已完成」（v2.22.13，BUG-172）。
+ *
+ * 为什么：其余 15 套用例都是这么干的，只有这套是"登录 → 杀掉引导 → 干活"。
+ * 杀引导靠的是"连续 0.6 秒看不到遮罩"，而看板引导是**数据回来之后**才启动的
+ * （`maybeAutoStart` 先等 400ms 再 `startTour`）。先在 /board 之外杀完引导、
+ * 再跳看板，遮罩就会在杀完之后重新长出来，`.driver-overlay` 把卡片盖住，
+ * 点卡片一路重试到超时。写进 localStorage 是确定的，不再和时序赛跑。
+ */
+await context.addInitScript(() => {
+  try {
+    const done = { status: "done", v: 2, at: new Date().toISOString() };
+    localStorage.setItem("mimo_tour_state", JSON.stringify({ welcome: done, board: done, collab: done }));
+  } catch {
+    /* 忽略 */
+  }
+});
 const page = await context.newPage();
 
 /**
@@ -190,8 +207,9 @@ try {
   // ---- 用例 3：润色失败不改写描述 ----
   try {
     await page.goto(`${BASE}/projects/1/board`, { waitUntil: "load" });
-    await killTour();
     await waitBoardReady();
+    // 顺序也换过来（BUG-172）：先等看板画出来、再确认引导不在，别在"还没渲染"时就宣布杀干净了
+    await killTour();
     const card = page.locator(".issue-card-wrapper").first();
     await clickStep("看板卡片", card);
     await page.waitForSelector(".el-dialog", { timeout: 8000 });
