@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.mimo.support.RowCaches;
 import com.mimo.common.BusinessException;
 import com.mimo.common.ResultCode;
 import com.mimo.dto.IssueDTO;
@@ -147,7 +148,8 @@ public class IssueService {
     }
 
     public IssueVO getById(Long issueId) {
-        Issue issue = issueMapper.selectById(issueId);
+        // 鉴权那一步（ProjectAccessService.requireIssue）已经取过这一行了，这里直接用缓存里的
+        Issue issue = RowCaches.issue(issueMapper, issueId);
         if (issue == null) throw new BusinessException(ResultCode.ISSUE_NOT_FOUND);
         // 批量预加载关联数据
         BatchContext ctx = buildBatchContext(List.of(issue));
@@ -344,6 +346,7 @@ public class IssueService {
     private void updateWithClearedFields(Issue issue, Set<String> clearFields) {
         if (clearFields.isEmpty()) {
             issueMapper.updateById(issue);
+            RowCaches.invalidateAll(); // 行缓存：写完就清，别让同一请求里的读拿到旧行
             return;
         }
         LambdaUpdateWrapper<Issue> update = new LambdaUpdateWrapper<Issue>()
@@ -454,11 +457,13 @@ public class IssueService {
             for (Issue child : childIssues) {
                 child.setParentId(null);
                 issueMapper.updateById(child);
+                RowCaches.invalidateAll(); // 行缓存：写完就清，别让同一请求里的读拿到旧行
             }
         } catch (Exception e) { log.error("处理任务{}的子任务失败", issueId, e); }
 
         // 最后删除任务本身
         issueMapper.deleteById(issueId);
+        RowCaches.invalidateAll(); // 行缓存：写完就清，别让同一请求里的读拿到旧行
 
         // WebSocket 广播
         if (projectId != null) {
@@ -511,6 +516,7 @@ public class IssueService {
         validateBugTransition(issue.getBugStatus(), request.getBugStatus());
         issue.setBugStatus(request.getBugStatus());
         issueMapper.updateById(issue);
+        RowCaches.invalidateAll(); // 行缓存：写完就清，别让同一请求里的读拿到旧行
     }
 
     private void validateBugTransition(String from, String to) {
@@ -539,6 +545,7 @@ public class IssueService {
 
         issue.setAcceptanceCriteria(IssueDTO.toJson(list));
         issueMapper.updateById(issue);
+        RowCaches.invalidateAll(); // 行缓存：写完就清，别让同一请求里的读拿到旧行
         issueVersionService.recordCurrent(issue, issue.getReporterId(), "ACCEPTANCE_CRITERIA", "添加验收标准");
         return list;
     }
@@ -560,6 +567,7 @@ public class IssueService {
 
         issue.setAcceptanceCriteria(IssueDTO.toJson(list));
         issueMapper.updateById(issue);
+        RowCaches.invalidateAll(); // 行缓存：写完就清，别让同一请求里的读拿到旧行
         issueVersionService.recordCurrent(issue, issue.getReporterId(), "ACCEPTANCE_CRITERIA", "更新验收标准");
         return list;
     }
@@ -575,6 +583,7 @@ public class IssueService {
 
         issue.setAcceptanceCriteria(IssueDTO.toJson(list));
         issueMapper.updateById(issue);
+        RowCaches.invalidateAll(); // 行缓存：写完就清，别让同一请求里的读拿到旧行
         issueVersionService.recordCurrent(issue, issue.getReporterId(), "ACCEPTANCE_CRITERIA", "删除验收标准");
         return list;
     }

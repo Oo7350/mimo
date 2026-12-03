@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.mimo.support.RowCaches;
 import com.mimo.ai.AiService;
 import com.mimo.ai.dto.AiChatRequest;
 import com.mimo.ai.dto.AiChatResponse;
@@ -220,6 +221,7 @@ public class SprintPlanningService {
             }
             issue.setSprintId(sprintId);
             issueMapper.updateById(issue);
+            RowCaches.invalidateAll(); // 行缓存：写完就清，别让同一请求里的读拿到旧行
             if (issue.getStoryPoints() != null) points += issue.getStoryPoints();
         }
         deliveryAnalyticsService.refreshTodaySnapshot(sprint.getProjectId());

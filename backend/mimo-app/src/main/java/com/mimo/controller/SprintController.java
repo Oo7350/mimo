@@ -1,5 +1,6 @@
 package com.mimo.controller;
 
+import com.mimo.support.RowCaches;
 import com.mimo.common.Result;
 import com.mimo.common.BusinessException;
 import com.mimo.common.ResultCode;
@@ -152,7 +153,7 @@ public class SprintController {
     }
 
     private void assertTeamMemberByProject(Long projectId, Long userId) {
-        Project project = projectMapper.selectById(projectId);
+        Project project = RowCaches.project(projectMapper, projectId);
         if (project == null) throw new BusinessException(ResultCode.PROJECT_NOT_FOUND);
         // 以前只认 成员/团队管理员，漏了系统管理员（BUG-117 一起收敛）
         if (!projectAccessService.canAccessProject(project.getId(), userId)) {
@@ -161,7 +162,7 @@ public class SprintController {
     }
 
     private void assertTeamMemberBySprint(Long sprintId, Long userId) {
-        Sprint sprint = sprintMapper.selectById(sprintId);
+        Sprint sprint = RowCaches.sprint(sprintMapper, sprintId);
         if (sprint == null) throw new BusinessException(ResultCode.PROJECT_NOT_FOUND);
         assertTeamMemberByProject(sprint.getProjectId(), userId);
     }

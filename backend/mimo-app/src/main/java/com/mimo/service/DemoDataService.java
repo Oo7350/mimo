@@ -1,6 +1,7 @@
 package com.mimo.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.mimo.support.RowCaches;
 import com.mimo.common.BusinessException;
 import com.mimo.common.ResultCode;
 import com.mimo.entity.ActivityLog;
@@ -213,9 +214,11 @@ public class DemoDataService {
         boardColumnMapper.delete(new LambdaQueryWrapper<BoardColumn>()
                 .eq(BoardColumn::getProjectId, projectId));
         sprintMapper.delete(new LambdaQueryWrapper<Sprint>().eq(Sprint::getProjectId, projectId));
+        RowCaches.invalidateAll(); // 行缓存：写完就清，别让同一请求里的读拿到旧行
         int issues = issueMapper.delete(new LambdaQueryWrapper<Issue>()
                 .eq(Issue::getProjectId, projectId));
         projectMapper.deleteById(projectId);
+        RowCaches.invalidateAll(); // 行缓存：写完就清，别让同一请求里的读拿到旧行
 
         // 团队：只有"除了这个示例项目没别的项目"时才删，避免连坐用户自己的团队
         boolean teamDeleted = false;
@@ -280,6 +283,7 @@ public class DemoDataService {
         project.setOwnerId(operatorId);
         project.setDeleted(0);
         projectMapper.insert(project);
+        RowCaches.invalidateAll(); // 行缓存：写完就清，别让同一请求里的读拿到旧行
 
         for (Long uid : actors) {
             if (projectMemberMapper.selectCount(new LambdaQueryWrapper<ProjectMember>()
@@ -489,6 +493,7 @@ public class DemoDataService {
         sprint.setIsActive(isActive);
         sprint.setStatus(status);
         sprintMapper.insert(sprint);
+        RowCaches.invalidateAll(); // 行缓存：写完就清，别让同一请求里的读拿到旧行
         return sprint;
     }
 

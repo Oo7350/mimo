@@ -2,6 +2,7 @@ package com.mimo.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.mimo.support.RowCaches;
 import com.mimo.common.BusinessException;
 import com.mimo.common.ResultCode;
 import com.mimo.dto.IssueClaimResult;
@@ -104,6 +105,7 @@ public class IssueClaimService {
 
         issue.setAssigneeId(userId);
         issueMapper.updateById(issue);
+        RowCaches.invalidateAll(); // 行缓存：写完就清，别让同一请求里的读拿到旧行
 
         if (toColumnId != null && !toColumnId.equals(issue.getColumnId())) {
             // 复用看板移动：工作流校验、计时、活动日志、WebSocket 广播一次到位

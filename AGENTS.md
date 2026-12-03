@@ -1,9 +1,9 @@
 # AGENTS.md
 
-> **当前状态（v2.22.11 · BUG-166~168 已收口）**
+> **当前状态（v2.22.12 · BUG-169 已收口）**
 >
-> - 后端单测 **255 项 / 36 套**全绿；e2e **15 套 148 检查点 + 3 探针**全绿（其中一轮特意带着 100 人压测数据跑），另有 `two-instance` 单独 job；空库启动自动建 **38 张表**、跑 **27 个迁移脚本**。
-> - Bug 账 **168 条全修**（Critical 6 / High 53 / Medium 66 / Low 43），**KNOWN 0**。
+> - 后端单测 **262 项（36 个测试类）**全绿；e2e **15 套 148 检查点 + 3 探针**全绿（其中一轮特意带着 100 人压测数据跑），另有 `two-instance` 单独 job；空库启动自动建 **38 张表**、跑 **27 个迁移脚本**。
+> - Bug 账 **170 条全修**（Critical 6 / High 53 / Medium 66 / Low 45），**KNOWN 0**。
 > - 写路径：`activity_logs` 索引 **6 → 5**（V26 删 `idx_project`；影子表 2 万行插入 1267.6 → 1126.3 ms）；**一次写落的日志 2 → 1**；`target_id` 指向对象本身、同请求共用一个 `request_id`。
 > - 第二轮补量（20 万 / 100 万行两档）：慢的不是"表太长"，是"排序键没进索引"——`idx_target`/`idx_user` 改成覆盖索引（**V27**，索引仍 5 个）：「历史动态」100 万行 **248ms → 0.058ms**、「按操作人筛审计」**211ms → 0.025ms**；写侧三轮 A/B 无退化（72.4 vs 63.9 ms / 2000 行）。
 > - **归档：量出来现在还不需要**——六条真实读查询都不随行数线性变慢，只有"按时间切老数据"线性涨（55 → 181ms）。触发条件写进决策表：行数 > 500 万或该扫描 > 500ms；现成脚本 `tools/archive-activity-logs.sql`（分批 5000 行搬进 `activity_logs_archive`，带 `@dry_run`），已在副本表上实跑验证（4 批搬走 6491 行）。
@@ -21,19 +21,36 @@
 > 但**现场丢了**——Playwright 的异常是多行的，注解里 `grep` 只剩第一行。已把 ai-degrade 的
 > 失败详情压成一行并带 `｜ url=… 页面="…"`，下次红先看这条注解；改完 **#55（`4a21e67`）11m29s 全绿**。
 >
-> **这一轮做了什么（v2.22.11，经过见 `bug-log.md` 同名小节）**
+> **这一轮做了什么（v2.22.12，经过见 `bug-log.md` 同名小节）**
 >
-> - **BUG-167（基础设施）**：权限判定是"纯函数式"写法——每次真查库，没有任何"这个请求里已经问过了"的记忆。新增 `com.mimo.support.RequestScopedCache`：挂在请求 attributes 上、请求结束即失效、**没有请求上下文（定时任务/WebSocket/单测）就不缓存**、**null 也记住**、键必须带"输入全貌"。接进去 7 个入口：`AccessControlService` 的 `isSystemAdmin/isTeamAdmin/resolveAdminScope/filterTeamAdmins` 与 `RoleService` 的 `hasPermission/usersWithPermission/usersWithPermissionInScope`。
-> - **BUG-166（纯浪费）**：`usersWithPermission(ids, code)` 内部固定追加"谁有 SUPER_ADMIN"，跟问哪个权限码无关——问两个码就把同一批人的超级管理员身份查两遍；`usersWithPermissionInScope` 又每个团队重跑一遍批量判定（N 个团队 = 2N 条重复）。拆出 `superAdminIds(ids)` 单独缓存 + 批量结果按 `(code, 排序后 ids)` 缓存：权限查询 **8 → 5**。
-> - **失效点必须写**：`RoleService.assignRole/revokeRole/saveRole/deleteRole`（RBAC）+ `TeamService` 建团队/加成员/改成员角色/转让群主 4 处 + `UserLevelService` 自动升管理员（旧字段）。漏一个，同一请求里"先改后判"就会读到旧答案。
-> - **数字**：`/workbench/team` **22 → 19**、`/workbench/my` **21 → 20**；同一请求里重复问 3 次的场景降到 1 次。
-> - **守住它**：`AccessControlServiceTest` +5 条、`RoleServiceTest` +3 条，钉三件事：同一请求只问一次库（`times(1)`）、**换个人答案不能串**、**没有请求上下文时每次都查**（`times(3)`），外加"null 也缓存""改权限后失效"。
-> - **BUG-168（用例侧）**：CI 只预热入口模块，而 Vite 按路由按需编译——本机量到登录页+入口首编 **9.7s**、看板首访 **1.85s**，runner 慢 4~10 倍就会撞上用例的 **20 秒**预算（run #57 的 `越界拖拽被拦`）。新增 `e2e/warm-frontend.mjs`（10 个路由预热，进 CI、`continue-on-error`），并给 `workflow-guard` 补 `oneLine`/`ctxNote`/`waitBoard`，失败时带上 URL 与页面文字。**没复现，不宣称修好**。
-> - **这一轮没修**：`/workbench/team` 的 18 条已到当前设计的底（13 条各是一次批量查询 + 5 条权限）；再降要合并"同表 × 多权限码/多团队"的查询。`/workbench/my` 里 `issues/projects/users WHERE id=?` 各 2 条，按语句形状分不出 id 是否相同，下一轮带参数再定。
+> - **先量，再改**：把上一轮的诊断脚本升级成**带参数**的第二版（`sql-trace2.mjs`，仓库外）——上一版只按语句形状分组，形状相同不等于同一行。结果**推翻了一半假设**：`/workbench/my` 那两对 `issues WHERE id=?`、`users WHERE id=?` 是**不同的行**（工作项 vs 指派人），只有 `projects WHERE id=24` 是真重复。
+> - **BUG-169（Low）真正的形状**：**Controller 为了鉴权取一次、Service 组装返回体又取一次**——`/sprints/{id}/stats`（project ×2 + sprint ×2）、`/issues/{id}`（issue ×2）、`/velocity`、`/cfd`、`/workbench/my`（pending 两个 VO 各取一次项目名）。
+> - **修法**：新增 `com.mimo.support.RowCaches`——按 id 的项目/迭代/工作项读缓存，复用 `RequestScopedCache` 的 `row` 命名空间（请求级、无上下文不缓存、null 也记住），把"鉴权端 + 组装端"都改成走它。
+> - **失效点**：写到这三张表就必须 `invalidateAll()`——在 8 个服务类、**30 处**写语句后各加一行；粒度是整命名空间，"宁可多清一次，不要漏一行"。
+> - **数字**：迭代概览 **8 → 6**、燃尽图 **7 → 6**、工作项详情 **8 → 7**、速率图 **7 → 6**、累积流图 **6 → 5**、我的工作台 **20 → 19**（共少 7 条）；量过的接口里**重复组全部归零**。
+> - **守卫本身也修了一处（BUG-170）**：全量跑时 `工作流守卫` 红过一次——页面渲染了但没有看板列，真因是 `/teams/invite` 悄悄失败（用例没看返回码），症状被拖成 20 秒超时。现在前置三步各自检查返回码，下次会在第 1 秒说出真因。
+> - **守住它**：`RowCachesTest` 7 条（同 id 只查一次 / 换 id 不串 / 查不到也记住 / **写完必须重查** / 无请求不缓存 / null id 不查库）。
+> - **这一轮没修**：`/workbench/team` 仍是 18 条——它没有"同一行取两次"，是 13 次批量查询 + 5 次权限判定，再降得走合并查询（计划书第 2 优先项）。
 >
 > **更早的版本**：往下每条一段（v2.22.8 → v2.19.6），不删。
 >
 > **写这一段的规矩**：「当前状态」只放当轮的数字与结论，条目化、别超过 10 行；完整经过写进 `bug-log.md` 版本段，原文塞进下面的 `<details>` 折叠起来——**不删**。这样新加一段不用重写上面全部内容。
+
+<details>
+<summary>v2.22.11 的「这一轮做了什么」（原样保留，不删）</summary>
+
+**这一轮做了什么（v2.22.11，经过见 `bug-log.md` 同名小节）**
+>
+- **BUG-167（基础设施）**：权限判定是"纯函数式"写法——每次真查库，没有任何"这个请求里已经问过了"的记忆。新增 `com.mimo.support.RequestScopedCache`：挂在请求 attributes 上、请求结束即失效、**没有请求上下文（定时任务/WebSocket/单测）就不缓存**、**null 也记住**、键必须带"输入全貌"。接进去 7 个入口：`AccessControlService` 的 `isSystemAdmin/isTeamAdmin/resolveAdminScope/filterTeamAdmins` 与 `RoleService` 的 `hasPermission/usersWithPermission/usersWithPermissionInScope`。
+- **BUG-166（纯浪费）**：`usersWithPermission(ids, code)` 内部固定追加"谁有 SUPER_ADMIN"，跟问哪个权限码无关——问两个码就把同一批人的超级管理员身份查两遍；`usersWithPermissionInScope` 又每个团队重跑一遍批量判定（N 个团队 = 2N 条重复）。拆出 `superAdminIds(ids)` 单独缓存 + 批量结果按 `(code, 排序后 ids)` 缓存：权限查询 **8 → 5**。
+- **失效点必须写**：`RoleService.assignRole/revokeRole/saveRole/deleteRole`（RBAC）+ `TeamService` 建团队/加成员/改成员角色/转让群主 4 处 + `UserLevelService` 自动升管理员（旧字段）。漏一个，同一请求里"先改后判"就会读到旧答案。
+- **数字**：`/workbench/team` **22 → 19**、`/workbench/my` **21 → 20**；同一请求里重复问 3 次的场景降到 1 次。
+- **守住它**：`AccessControlServiceTest` +5 条、`RoleServiceTest` +3 条，钉三件事：同一请求只问一次库（`times(1)`）、**换个人答案不能串**、**没有请求上下文时每次都查**（`times(3)`），外加"null 也缓存""改权限后失效"。
+- **BUG-168（用例侧）**：CI 只预热入口模块，而 Vite 按路由按需编译——本机量到登录页+入口首编 **9.7s**、看板首访 **1.85s**，runner 慢 4~10 倍就会撞上用例的 **20 秒**预算（run #57 的 `越界拖拽被拦`）。新增 `e2e/warm-frontend.mjs`（10 个路由预热，进 CI、`continue-on-error`），并给 `workflow-guard` 补 `oneLine`/`ctxNote`/`waitBoard`，失败时带上 URL 与页面文字。**没复现，不宣称修好**。
+- **这一轮没修**：`/workbench/team` 的 18 条已到当前设计的底（13 条各是一次批量查询 + 5 条权限）；再降要合并"同表 × 多权限码/多团队"的查询。`/workbench/my` 里 `issues/projects/users WHERE id=?` 各 2 条，按语句形状分不出 id 是否相同，下一轮带参数再定。
+>
+
+</details>
 
 <details>
 <summary>v2.22.10 的「这一轮做了什么」（原样保留，不删）</summary>
@@ -228,6 +245,8 @@ Mimo is a lightweight Trello-like project management platform for small teams. I
 | **列表里的关联字段一律批量取** | 列表 DTO 要显示"谁负责 / 属于哪个团队"时，先把 `ownerId`/`teamId` 去重、各做一次 `selectBatchIds`，再在内存里拼 | `stream().map(this::toVO)` 里放 `selectById` 就是隐藏的 N+1：7 个项目 14 条单行查询，项目越多越贵，而它看起来完全无害（BUG-163）。同一病在 `buildTrend` 里也有一个（每个项目查一次看板列，BUG-164） | 批量后要处理"查不到"（孤儿行、老板被删）——按空串渲染，别让 `null` 冒到界面；单条的 `toVO` 转调批量版就不会有两套口径 |
 | **读接口不写库** | 聚合/快照交给**写事件**去刷新（看板移动、验收提交、迭代规划），读路径最多"发现今天还没有就补一次"，绝不每次重算 | 累积流图每次 GET 都 `DELETE` + 4 条 `INSERT` 重算今天的快照，还把整个项目的工作项搬进内存——读接口在写库，项目越大越慢（BUG-165） | "补一次"的判据要便宜（一条命中索引的 `EXISTS`）；跨天、新项目这类"确实没有"的情况必须能补上，否则图会少一截 |
 | **阈值要量出来再定，别拍** | 探针的判据分档前先看实测分布：本项目 26 个接口大多数落在 2~5 条，所以 `≤5 正常 / 6~9 偏多 / ≥10 要解释` | 第一版把 ≥5 一律标成「疑似 N+1」，把 `工作流配置 5`、`评论列表 5` 这种"鉴权 + 主查询 + 关联"的正常接口也喊成 N+1——判据太严会让真问题淹没在噪声里 | 分档理由要写在脚本头部；数据量改变后分布会变，重新量再调 |
+| **按 id 取的行缓存：写到那三张表就得清** | `com.mimo.support.RowCaches` 缓存「项目/迭代/工作项按 id 取的一行」，与权限缓存分命名空间（`row`）；`ProjectService`/`SprintService`/`IssueService`/`BoardService`/`SprintPlanningService`/`IssueClaimService`/`IssueReviewService`/`DemoDataService` 里共 30 处写语句后调 `invalidateAll()` | Controller 为了鉴权先 `selectById` 一次，Service 组装返回体又取一次，同一行白读一遍（BUG-169 量出 6 个接口各 1~2 组）；用 `IN` 批量压不掉（只有一个 id），权限缓存也不管（那是另一个问题） | 粒度是整命名空间而不是单行：**宁可多清一次，也不要漏一行**；漏清的后果是"同一请求里先改后读拿到旧值"，所以新增写这三张表的代码必须同时加一行清理 |
+| **形状相同 ≠ 同一行：量重复必须带参数** | 诊断脚本从"按语句形状分组"升级成"形状 + 参数一起分组"（`sql-trace2.mjs`，机器专属、留在仓库外） | v2.22.11 用形状分组时把 `/workbench/my` 的 `issues WHERE id=?` ×2 判成"同一行取两次"，带上参数才发现是**工作项与被指派人两行**——差点为不存在的问题改代码 | 这轮的 6 个真重复全部是"同 id 同参数"；以后判断"是不是重复劳动"先看参数，别只看形状 |
 | **权限判定按请求缓存，写入必须失效** | `com.mimo.support.RequestScopedCache` 挂在请求 attributes 上，「问过就不再问」；`RoleService` 的授权/撤权/改角色与 `TeamService` 的成员角色变更、`UserLevelService` 的自动升级都要 `invalidate(Namespace.PERMISSION)` | 同一个「这人是不是管理员」在一个请求里会被问 3~5 遍（切面一次、页面范围一次、成员徽标一次），每次 1~6 条 SQL；问的是同一件事，用 `IN` 批量压不掉（BUG-167）。而进程级缓存会让"刚收回的权限还能用"成为真漏洞 | 失效点漏一处，同一请求里"先改后判"会读到旧答案；所以**新增写权限的代码必须同时写失效**，宁可在测试里用手写请求属性（`ServletRequestAttributes`）钉住 |
 | **请求缓存不许在无请求线程里生效** | `RequestScopedCache.get` 拿不到 `RequestContextHolder` 时**直接调 loader**，不缓存也不报错 | 定时任务、WebSocket 推送、单元测试里没有请求边界，也就没有"请求结束"这个失效时机；那种场景下缓存 = 一个没人清的进程缓存 | 这些线程会比 Web 请求多打几条 SQL，这是刻意的取舍；判据写在类注释里 |
 | **同一批人 × 多个权限码，先拆公共部分** | `superAdminIds(ids)` 与权限码解耦；批量结果按 `(code, 排序后的 ids)` 缓存；键里放排序值，同一批人换个顺序算同一个问题 | 问 `role.manage` 和 `team.manage` 时各查一次"谁是 SUPER_ADMIN"是纯浪费（`/workbench/team` 实测 2 条一模一样的 SQL，BUG-166） | 合并成 `code IN (…)` 的自定义 SQL 还能再省，但每多一个团队才省 1 条，当前最多 2 个团队——收益不够就不加 SQL |
@@ -584,6 +603,34 @@ All v2.15 AI roadmap items are implemented. Future work may replace the lexical 
   多实例部署需要共享 Redis，否则在线人数与实时消息各算各的（接口会如实下发 `presenceShared=false`，界面写「仅本实例」）。
 
 ## Version History
+
+### v2.22.12 — 同一行被取了两次 + 用例不检查前置返回码（BUG-169~170）(2026-12-03)
+
+上一轮的下一步写的是"先让诊断脚本带上参数"。这轮照做了，**量出来的结果推翻了一半假设**：
+`/workbench/my` 里 `issues WHERE id=?`、`users WHERE id=?` 那两对是**不同的行**（工作项 vs 指派人），
+只有 `projects WHERE id=24` 是真重复。真正普遍的形状在别处——**Controller 鉴权取一次、
+Service 组装再取一次**。
+
+1. **诊断脚本第二版**（`sql-trace2.mjs`）：把 `==> Preparing:` 与随后的 `==> Parameters:` 配对，
+   按"形状 + 参数"分组，并支持 `--dup`（只看重复）与 `--table`。它把"是不是同一行"这件事变成可读的数字。
+2. **BUG-169**：`/sprints/{id}/stats` 的 `projects`/`sprints` 各 2 条、`/issues/{id}` 的 issue 2 条、
+   `/velocity` 与 `/cfd` 的项目 2 条、`/workbench/my` 的项目 2 条。新增 `RowCaches`（`RequestScopedCache`
+   的 `row` 命名空间），把鉴权端与组装端统一到它：`ProjectAccessService` 四个方法、
+   `SprintController`/`IssueController`/`DeliveryAnalyticsController` 的 `assertXxx`、
+   `IssueService.getById`、`SprintService.getSprintStats`、`WorkbenchService.projectName`、
+   待审批/待验收的 VO。
+3. **失效**：8 个服务类、30 处写语句后 `invalidateAll()`。粒度整命名空间——宁可多清一次。
+4. **数字**：迭代概览 8→6、燃尽图 7→6、工作项详情 8→7、速率图 7→6、累积流图 6→5、我的工作台 20→19；
+   量过的接口里重复组全部归零。后端 **262 项**全绿（新增 `RowCachesTest` 7 条）。
+
+5. **BUG-170（用例侧）**：全量跑时 `工作流守卫` 红一次——页面渲染了但没有看板列，真因是
+   `/teams/invite` 没成功而用例没检查返回码（后端日志里有两条 403「无权访问该项目」）。
+   前置三步（注册 / 搜索 / 邀请）改成每步看返回码并带上返回体，失败在第 1 秒就说清原因。
+   这与 BUG-168 是同一类问题的两面：一个是"等得不够久"，一个是"前提没成立却报成等超时"。
+
+**还没做**：`/workbench/team` 的 18 条不是"重复取行"，是 13 次批量查询 + 5 次权限判定；
+再降要走"同表 × 多权限码/多团队合并成一条 SQL"（计划书第 2 优先项），收益随团队数放大，
+当前 2 个团队还值不当。
 
 ### v2.22.11 — 权限判定改成「一次请求只问一次」（BUG-166~167）(2026-12-03)
 

@@ -1,5 +1,6 @@
 package com.mimo.controller;
 
+import com.mimo.support.RowCaches;
 import com.mimo.common.BusinessException;
 import com.mimo.common.Result;
 import com.mimo.common.ResultCode;
@@ -52,7 +53,7 @@ public class DeliveryAnalyticsController {
     }
 
     private void assertMember(Long projectId, Long userId) {
-        Project project = projectMapper.selectById(projectId);
+        Project project = RowCaches.project(projectMapper, projectId);
         if (project == null) throw new BusinessException(ResultCode.PROJECT_NOT_FOUND);
         // 口径与"看"一致：系统管理员 / 团队成员 / 团队管理员都能查看（BUG-117）
         if (!projectAccessService.canAccessProject(project.getId(), userId)) {

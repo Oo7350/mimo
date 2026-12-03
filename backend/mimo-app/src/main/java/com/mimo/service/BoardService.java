@@ -1,6 +1,7 @@
 package com.mimo.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.mimo.support.RowCaches;
 import com.mimo.common.BusinessException;
 import com.mimo.common.ResultCode;
 import com.mimo.dto.BoardDTO.*;
@@ -178,6 +179,7 @@ public class BoardService {
         IssueTimerUtil.apply(issue, oldStatus);
 
         issueMapper.updateById(issue);
+        RowCaches.invalidateAll(); // 行缓存：写完就清，别让同一请求里的读拿到旧行
         logMoveActivity(issue, oldColumnId, targetCol, operatorId);
         try {
             deliveryAnalyticsService.refreshTodaySnapshot(issue.getProjectId());

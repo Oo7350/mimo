@@ -3,6 +3,7 @@ package com.mimo.service;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.mimo.support.RowCaches;
 import com.mimo.common.BusinessException;
 import com.mimo.common.ResultCode;
 import com.mimo.dto.IssueGovernanceDTO.ReviewVO;
@@ -102,7 +103,7 @@ public class IssueReviewService {
         for (IssueReview review : pending) {
             Issue issue = issueMapper.selectById(review.getIssueId());
             if (issue == null || Objects.equals(review.getSubmitterId(), userId)) continue;
-            Project project = projectMapper.selectById(issue.getProjectId());
+            Project project = RowCaches.project(projectMapper, issue.getProjectId());
             // 用同一把尺子：不这么写会把"不在成员表里、但确实是团队管理员"的人挡在待验收之外（BUG-117）
             if (project == null || !projectAccessService.canAccessProject(project.getId(), userId)) continue;
             if (isAdmin(issue, userId) || Objects.equals(issue.getReporterId(), userId)) {
@@ -171,6 +172,7 @@ public class IssueReviewService {
             issue.setColumnId(target.getId());
         }
         issueMapper.updateById(issue);
+        RowCaches.invalidateAll(); // 行缓存：写完就清，别让同一请求里的读拿到旧行
         try {
             webSocketService.sendBoardUpdate(issue.getProjectId(), BoardSyncEvent.moved(
                     issue.getProjectId(), issue.getId(), issue.getColumnId(), issue.getSortOrder()));
@@ -244,7 +246,7 @@ public class IssueReviewService {
 
     private boolean isAdmin(Issue issue, Long userId) {
         if (accessControlService.isSystemAdmin(userId)) return true;
-        Project project = projectMapper.selectById(issue.getProjectId());
+        Project project = RowCaches.project(projectMapper, issue.getProjectId());
         return project != null && (Objects.equals(project.getOwnerId(), userId)
                 || teamService.isTeamAdmin(project.getTeamId(), userId));
     }

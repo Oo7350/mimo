@@ -282,15 +282,32 @@ async function main() {
         // 坑：开发库里 zhangsan / lisi 在 team_members 里都是 ROLE_ADMIN，
         // 而"管理员永远能推进"是设计内的逃生口，用他们根本测不出拦截。
         const outsider = `e2e-wfowner${STAMP}`;
-        await api("POST", "/auth/register", {
+        // 这三步是后面所有断言的前提，**每步都要看返回码**（v2.22.12，BUG-170）。
+        // 以前它们都是裸 `await api(...)`：邀请要是悄悄失败，症状会跑到 20 秒后变成
+        // 「看板列没出现」——2026-12-03 的全量跑就红在这里，注解里只有 URL 和页面文字，
+        // 看不出真正的错因（后端日志里那两条 403「无权访问该项目」才是）。
+        const reg = await api("POST", "/auth/register", {
           username: outsider,
           password: "123456",
           email: `${outsider}@example.com`,
         });
+        if (reg?.code !== 200) {
+          throw new Error(`注册待验证账号失败：${JSON.stringify(reg).slice(0, 160)}`);
+        }
         const found = await api("GET", `/user/search?keyword=${encodeURIComponent(outsider)}`, null, token);
         const outsiderId = (found?.data || []).find((u) => u.username === outsider)?.id;
-        if (outsiderId) {
-          await api("POST", "/teams/invite", { teamId: 1, userId: outsiderId, role: "ROLE_MEMBER" }, token);
+        if (!outsiderId) {
+          throw new Error(`刚注册的账号在搜索里找不到：${JSON.stringify(found).slice(0, 160)}`);
+        }
+        const invite = await api(
+          "POST",
+          "/teams/invite",
+          { teamId: 1, userId: outsiderId, role: "ROLE_MEMBER" },
+          token
+        );
+        if (invite?.code !== 200) {
+          // 到这一步失败，后面必然表现为"看板空白"——直接把真正的原因说出来
+          throw new Error(`把账号加进团队失败（后面会表现为看板空白）：${JSON.stringify(invite).slice(0, 160)}`);
         }
 
         // 把「待办」这一节点的责任人设成 admin

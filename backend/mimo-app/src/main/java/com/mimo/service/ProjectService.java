@@ -1,6 +1,7 @@
 package com.mimo.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.mimo.support.RowCaches;
 import com.mimo.common.BusinessException;
 import com.mimo.common.ResultCode;
 import com.mimo.dto.ProjectDTO.*;
@@ -54,6 +55,7 @@ public class ProjectService {
         project.setTeamId(request.getTeamId());
         project.setOwnerId(ownerId);
         projectMapper.insert(project);
+        RowCaches.invalidateAll(); // 行缓存：写完就清，别让同一请求里的读拿到旧行
 
         // 创建者加入项目(作为项目管理员)
         ProjectMember pm = new ProjectMember();
@@ -124,6 +126,7 @@ public class ProjectService {
         project.setName(request.getName());
         project.setDescription(request.getDescription());
         projectMapper.updateById(project);
+        RowCaches.invalidateAll(); // 行缓存：写完就清，别让同一请求里的读拿到旧行
 
         User operator = userMapper.selectById(operatorId);
         ActivityLog log = new ActivityLog();
@@ -194,11 +197,14 @@ public class ProjectService {
         // 级联删除关联数据
         boardColumnMapper.delete(new LambdaQueryWrapper<BoardColumn>().eq(BoardColumn::getProjectId, projectId));
         issueMapper.delete(new LambdaQueryWrapper<Issue>().eq(Issue::getProjectId, projectId));
+        RowCaches.invalidateAll(); // 行缓存：写完就清，别让同一请求里的读拿到旧行
         projectMemberMapper.delete(new LambdaQueryWrapper<ProjectMember>().eq(ProjectMember::getProjectId, projectId));
         reportMapper.delete(new LambdaQueryWrapper<Report>().eq(Report::getProjectId, projectId));
         sprintMapper.delete(new LambdaQueryWrapper<Sprint>().eq(Sprint::getProjectId, projectId));
+        RowCaches.invalidateAll(); // 行缓存：写完就清，别让同一请求里的读拿到旧行
         // 删除项目
         projectMapper.deleteById(projectId);
+        RowCaches.invalidateAll(); // 行缓存：写完就清，别让同一请求里的读拿到旧行
     }
 
     private ProjectVO toVO(Project project) {

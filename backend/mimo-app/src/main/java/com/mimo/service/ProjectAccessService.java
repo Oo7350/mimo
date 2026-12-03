@@ -1,5 +1,6 @@
 package com.mimo.service;
 
+import com.mimo.support.RowCaches;
 import com.mimo.common.BusinessException;
 import com.mimo.common.ResultCode;
 import com.mimo.entity.Issue;
@@ -22,7 +23,7 @@ public class ProjectAccessService {
     private final AccessControlService accessControlService;
 
     public Project requireProject(Long projectId, Long userId) {
-        Project project = projectMapper.selectById(projectId);
+        Project project = RowCaches.project(projectMapper, projectId);
         if (project == null) throw new BusinessException(ResultCode.PROJECT_NOT_FOUND);
         if (!isSystemAdmin(userId)
                 && !teamService.isTeamMember(project.getTeamId(), userId)
@@ -41,7 +42,7 @@ public class ProjectAccessService {
     }
 
     public Issue requireIssue(Long issueId, Long userId) {
-        Issue issue = issueMapper.selectById(issueId);
+        Issue issue = RowCaches.issue(issueMapper, issueId);
         if (issue == null) throw new BusinessException(ResultCode.ISSUE_NOT_FOUND);
         requireProject(issue.getProjectId(), userId);
         return issue;
@@ -60,7 +61,7 @@ public class ProjectAccessService {
      */
     public boolean canAccessProject(Long projectId, Long userId) {
         if (projectId == null || userId == null) return false;
-        Project project = projectMapper.selectById(projectId);
+        Project project = RowCaches.project(projectMapper, projectId);
         if (project == null) return false;
         if (isSystemAdmin(userId)) return true;
         Long teamId = project.getTeamId();
@@ -86,7 +87,7 @@ public class ProjectAccessService {
      */
     public boolean canManageProject(Long projectId, Long userId) {
         if (projectId == null || userId == null) return false;
-        Project project = projectMapper.selectById(projectId);
+        Project project = RowCaches.project(projectMapper, projectId);
         if (project == null) return false;
         if (isSystemAdmin(userId)) return true;
         if (userId.equals(project.getOwnerId())) return true;

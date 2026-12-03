@@ -1,6 +1,7 @@
 package com.mimo.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.mimo.support.RowCaches;
 import com.mimo.common.BusinessException;
 import com.mimo.common.ResultCode;
 import com.mimo.dto.SprintDTO.*;
@@ -44,6 +45,7 @@ public class SprintService {
         sprint.setIsActive(0);
         sprint.setStatus("PLANNING");
         sprintMapper.insert(sprint);
+        RowCaches.invalidateAll(); // 行缓存：写完就清，别让同一请求里的读拿到旧行
         return toVO(sprint);
     }
 
@@ -77,6 +79,7 @@ public class SprintService {
         sprint.setStartDate(request.getStartDate());
         sprint.setEndDate(request.getEndDate());
         sprintMapper.updateById(sprint);
+        RowCaches.invalidateAll(); // 行缓存：写完就清，别让同一请求里的读拿到旧行
         return toVO(sprint);
     }
 
@@ -90,6 +93,7 @@ public class SprintService {
         sprint.setIsActive(1);
         sprint.setStatus("ACTIVE");
         sprintMapper.updateById(sprint);
+        RowCaches.invalidateAll(); // 行缓存：写完就清，别让同一请求里的读拿到旧行
         // 生成首日快照
         generateSnapshot(sprintId);
     }
@@ -100,6 +104,7 @@ public class SprintService {
         sprint.setIsActive(0);
         sprint.setStatus("COMPLETED");
         sprintMapper.updateById(sprint);
+        RowCaches.invalidateAll(); // 行缓存：写完就清，别让同一请求里的读拿到旧行
     }
 
     public SprintVO createQuickSprint(Long projectId) {
@@ -115,6 +120,7 @@ public class SprintService {
         sprint.setIsActive(1);
         sprint.setStatus("ACTIVE");
         sprintMapper.insert(sprint);
+        RowCaches.invalidateAll(); // 行缓存：写完就清，别让同一请求里的读拿到旧行
 
         // Deactivate other active sprints
         sprintMapper.selectList(new LambdaQueryWrapper<Sprint>()
@@ -157,6 +163,7 @@ public class SprintService {
                 if (added >= quickCreateTasks) break;
                 issue.setSprintId(sprint.getId());
                 issueMapper.updateById(issue);
+                RowCaches.invalidateAll(); // 行缓存：写完就清，别让同一请求里的读拿到旧行
                 added++;
             }
         }
@@ -179,6 +186,7 @@ public class SprintService {
             for (Issue issue : undoneIssues) {
                 issue.setSprintId(targetSprintId);
                 issueMapper.updateById(issue);
+                RowCaches.invalidateAll(); // 行缓存：写完就清，别让同一请求里的读拿到旧行
             }
         } else {
             BoardColumn firstCol = null;
@@ -196,12 +204,14 @@ public class SprintService {
                     issue.setStatus("TODO");
                 }
                 issueMapper.updateById(issue);
+                RowCaches.invalidateAll(); // 行缓存：写完就清，别让同一请求里的读拿到旧行
             }
         }
 
         sprint.setIsActive(0);
         sprint.setStatus("COMPLETED");
         sprintMapper.updateById(sprint);
+        RowCaches.invalidateAll(); // 行缓存：写完就清，别让同一请求里的读拿到旧行
     }
 
     public void addIssueToSprint(Long issueId, Long sprintId) {
@@ -209,6 +219,7 @@ public class SprintService {
         if (issue == null) throw new BusinessException(ResultCode.NOT_FOUND);
         issue.setSprintId(sprintId);
         issueMapper.updateById(issue);
+        RowCaches.invalidateAll(); // 行缓存：写完就清，别让同一请求里的读拿到旧行
     }
 
     public BurndownVO getBurndown(Long sprintId) {
@@ -298,7 +309,7 @@ public class SprintService {
     }
 
     public SprintStatsVO getSprintStats(Long sprintId) {
-        Sprint sprint = sprintMapper.selectById(sprintId);
+        Sprint sprint = RowCaches.sprint(sprintMapper, sprintId);
         if (sprint == null) throw new BusinessException(ResultCode.SPRINT_NOT_FOUND);
 
         List<Issue> issues = issueMapper.selectList(

@@ -49,6 +49,14 @@ public final class RequestScopedCache {
     public static final class Namespace {
         public static final String PERMISSION = "permission";
 
+        /**
+         * 按 id 取到的行（项目/迭代/工作项），见 {@code com.mimo.support.RowCaches}。
+         *
+         * <p>单独一个命名空间：行失效的时机跟权限完全不同——权限在"改授权"时变，
+         * 行在"改数据"时变，混在一起只会让两边都清得过勤或不清。
+         */
+        public static final String ROW = "row";
+
         private Namespace() {
         }
     }

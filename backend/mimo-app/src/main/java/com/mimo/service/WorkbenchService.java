@@ -3,6 +3,7 @@ package com.mimo.service;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.mimo.support.RowCaches;
 import com.mimo.common.BusinessException;
 import com.mimo.common.ResultCode;
 import com.mimo.dto.IssueGovernanceDTO.ChangeRequestVO;
@@ -803,7 +804,7 @@ public class WorkbenchService {
         if (project == null) {
             // 待审批/待验收可能来自"我不在这个项目里、但我有资格审批"的工作项，
             // 名字要现查一次，不能因为不在缓存里就显示空白。
-            project = projectMapper.selectById(projectId);
+            project = RowCaches.project(projectMapper, projectId);
             if (project == null) return "";
             projects.put(projectId, project);
         }

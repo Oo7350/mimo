@@ -3,6 +3,7 @@ package com.mimo.service;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.mimo.support.RowCaches;
 import com.mimo.common.BusinessException;
 import com.mimo.common.ResultCode;
 import com.mimo.dto.IssueGovernanceDTO.ChangeRequestVO;
@@ -238,7 +239,7 @@ public class IssueChangeRequestService {
 
     private boolean isAdmin(Issue issue, Long userId) {
         if (accessControlService.isSystemAdmin(userId)) return true;
-        Project project = projectMapper.selectById(issue.getProjectId());
+        Project project = RowCaches.project(projectMapper, issue.getProjectId());
         return project != null && (Objects.equals(project.getOwnerId(), userId)
                 || teamService.isTeamAdmin(project.getTeamId(), userId));
     }

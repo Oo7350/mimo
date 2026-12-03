@@ -1,5 +1,6 @@
 package com.mimo.controller;
 
+import com.mimo.support.RowCaches;
 import com.mimo.common.Result;
 import com.mimo.common.BusinessException;
 import com.mimo.common.ResultCode;
@@ -152,9 +153,9 @@ public class IssueController {
 
     /** 校验当前用户能操作该任务所在项目（系统管理员 / 团队成员 / 团队管理员） */
     private void assertProjectMember(Long issueId, Long userId) {
-        Issue issue = issueMapper.selectById(issueId);
+        Issue issue = RowCaches.issue(issueMapper, issueId);
         if (issue == null) throw new BusinessException(ResultCode.PROJECT_NOT_FOUND);
-        Project project = projectMapper.selectById(issue.getProjectId());
+        Project project = RowCaches.project(projectMapper, issue.getProjectId());
         if (project == null) throw new BusinessException(ResultCode.PROJECT_NOT_FOUND);
         // 口径与"看"一致（BUG-117）
         if (!projectAccessService.canAccessProject(project.getId(), userId)) {
