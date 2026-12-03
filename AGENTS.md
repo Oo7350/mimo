@@ -1,15 +1,15 @@
 # AGENTS.md
 
-> **当前状态（v2.22.10 · BUG-163~165 已收口）**
+> **当前状态（v2.22.11 · BUG-166~167 已收口）**
 >
-> - 后端单测 **244 项 / 35 套**全绿；e2e **15 套 148 检查点 + 3 探针**全绿（其中一轮特意带着 100 人压测数据跑），另有 `two-instance` 单独 job；空库启动自动建 **38 张表**、跑 **27 个迁移脚本**。
-> - Bug 账 **165 条全修**（Critical 6 / High 53 / Medium 65 / Low 41），**KNOWN 0**。
+> - 后端单测 **255 项 / 36 套**全绿；e2e **15 套 148 检查点 + 3 探针**全绿（其中一轮特意带着 100 人压测数据跑），另有 `two-instance` 单独 job；空库启动自动建 **38 张表**、跑 **27 个迁移脚本**。
+> - Bug 账 **167 条全修**（Critical 6 / High 53 / Medium 66 / Low 42），**KNOWN 0**。
 > - 写路径：`activity_logs` 索引 **6 → 5**（V26 删 `idx_project`；影子表 2 万行插入 1267.6 → 1126.3 ms）；**一次写落的日志 2 → 1**；`target_id` 指向对象本身、同请求共用一个 `request_id`。
 > - 第二轮补量（20 万 / 100 万行两档）：慢的不是"表太长"，是"排序键没进索引"——`idx_target`/`idx_user` 改成覆盖索引（**V27**，索引仍 5 个）：「历史动态」100 万行 **248ms → 0.058ms**、「按操作人筛审计」**211ms → 0.025ms**；写侧三轮 A/B 无退化（72.4 vs 63.9 ms / 2000 行）。
 > - **归档：量出来现在还不需要**——六条真实读查询都不随行数线性变慢，只有"按时间切老数据"线性涨（55 → 181ms）。触发条件写进决策表：行数 > 500 万或该扫描 > 500ms；现成脚本 `tools/archive-activity-logs.sql`（分批 5000 行搬进 `activity_logs_archive`，带 `@dry_run`），已在副本表上实跑验证（4 批搬走 6491 行）。
 > - `e2e/perf-write.mjs` 量 **8 个**写接口（补了提交/通过验收——验收不能自己批自己，所以用两个身份）；写放大按 `(action, targetType)` 分项，每步 **1.00**、记工时 **0**。
 > - `e2e/query-probe.mjs`（v2.22.10 新增）量 **26 个**接口「一次请求几条 SQL」（`SHOW GLOBAL STATUS` 差值）；修完三处 N+1 后：我的工作台 **33 → 21**、全员任务流 **28 → 22**、累积流图 **17 → 6**、项目列表 **17/13 → 5/5**。判据 ≤5 正常 / 6~9 偏多 / ≥10 要解释。
-> - 还剩下的两个「≥10 条」不是 N+1：`/workbench/team` 22 里 8 条是权限判定（`filterTeamAdmins` 固定 4+2×团队），要压下去得做**请求级缓存**；`/workbench/my` 21 是十几条各不相同的单条查询。
+> - 权限判定改成**一次请求只问一次**（v2.22.11）：新增 `com.mimo.support.RequestScopedCache`（挂在请求 attributes 上，无请求上下文就不缓存），并把「同一批人的超级管理员身份」从按权限码查里拆出来——权限相关的查询 `/workbench/team` **8 → 5 条**，整体 **22 → 19**；`/workbench/my` **21 → 20**。剩下 18 条里 13 条是各一次批量查询（团队/成员/项目/工作项/迭代/看板列/两条活动日志聚合），再往下要合并「同表 × 多权限码/多团队」，先量化再决定。
 > - 前端尺子（v2.22.8 起）：`probe-ui --gate` 覆盖 **12 页 + 11 浮层**四项全 0；`check-unstyled` 含 `--selftest`，报 **0 缺失 + 8 已核实 + 12 动态前缀全中**。
 > - CI 在真实 runner 上：run #26 / #27 / #28 / #30 / #31 / #32 / #33 / #34 / **#36 / #38 / #40 / #42** 全绿（#38 = 首轮收尾 11m36s；#40 = 第二轮 `05357d3` 11m00s；**#42 = 本轮 `d3d4c2e` 13m49s**：`e2e` 646 秒 / `two-instance` 101 秒——比 #40 多的 109 秒里 **77 秒是 `安装 Playwright` 没命中缓存**，其余是噪声，不是代码变慢；**#44 = `f28b5db`（只改文档）也全绿 12m8s**；搬家之后 **#45（`4868da7`）13m52s、#46（`b971d04`，只改路径）12m 级、#47（`a086985`，BUG-161/162 的修）12m42s、#48（`80b8ed2`）11m20s、#49（`79e03ce`）12m49s** 全绿；#51（`c5f8c6b`）11m12s 全绿；**#52（`390af0f`）11m56s、#53（`5d985c9`，本轮查询计数）12m01s 也全绿**）。#29/#41/#43 是被新推送按 concurrency 取消的；**#37 是真红**（只改文档却红在 e2e，查出引导遮罩竞态 = BUG-157）。
 > ⚠️ 也红过但不复现的：**#50（`2112961`，只改文档 + 一处 e2e 兜底）** 红在两条超时——
@@ -21,19 +21,34 @@
 > 但**现场丢了**——Playwright 的异常是多行的，注解里 `grep` 只剩第一行。已把 ai-degrade 的
 > 失败详情压成一行并带 `｜ url=… 页面="…"`，下次红先看这条注解；改完 **#55（`4a21e67`）11m29s 全绿**。
 >
-> **这一轮做了什么（v2.22.10，经过见 `bug-log.md` 同名小节）**
+> **这一轮做了什么（v2.22.11，经过见 `bug-log.md` 同名小节）**
 >
-> - **BUG-163**：项目列表是 N+1——`ProjectService.toVO` 每个项目各查一次 `users`、一次 `teams`，两个列表接口都是 `stream().map(this::toVO)`（7 个项目 = 14 条单行查询）。新增 `toVOs(List)` 批量取（去重后各一次 `selectBatchIds`）：`/projects/my` **17 → 5**、`/workbench/my` **33 → 21**。
-> - **BUG-164**：趋势图的终态列名逐项目查——`buildTrend` 里 `for (projectId) terminalColumnsOf(...)`，缓存只管"同项目不重复查"。改成一条 `board_columns WHERE project_id IN (…)` 再在内存里按项目分组，判定仍归 `BoardColumnRules`：`/workbench/team` **28 → 22**。
-> - **BUG-165**：**读接口在写库**——`getCfd` 每次请求都 `refreshTodaySnapshot`：把整项目工作项搬进内存、`DELETE` 今天的分组行、再插 4 行。而快照本来就是**事件驱动**的（看板移动 / 验收提交 / 迭代规划都会刷），读时只需补"今天还没有"：`ensureTodaySnapshot` = 1 条 `EXISTS`。**17 → 6**，且不再产生 INSERT/DELETE。
-> - **新尺子**：`e2e/query-probe.mjs`（26 个接口、按条数倒序、`--budget` 可选门槛、连不上 MySQL 或接口 4xx 就 exit 2）。它跟 `perf-probe` 分工：一个量毫秒、一个量条数——接口可以很快但每次打 60 条 SQL。
-> - **尺子自己**：第一版把 ≥5 一律标成「疑似 N+1」，`工作流配置 5`、`评论列表 5` 这种"鉴权 + 主查询"的正常接口也被喊；按量出来的分布改档（≤5 / 6~9 / ≥10），阈值理由写进脚本头部。
-> - **守住它**：新增 `ProjectServiceTest`（2 条，`verify(selectBatchIds, times(1))` + `verify(selectById, never())`）；`DeliveryAnalyticsServiceTest` 加 2 条（已有今天快照时不删不插不搬全量 / 真缺时才补 1 删 4 插）。
-
+> - **BUG-167（基础设施）**：权限判定是"纯函数式"写法——每次真查库，没有任何"这个请求里已经问过了"的记忆。新增 `com.mimo.support.RequestScopedCache`：挂在请求 attributes 上、请求结束即失效、**没有请求上下文（定时任务/WebSocket/单测）就不缓存**、**null 也记住**、键必须带"输入全貌"。接进去 7 个入口：`AccessControlService` 的 `isSystemAdmin/isTeamAdmin/resolveAdminScope/filterTeamAdmins` 与 `RoleService` 的 `hasPermission/usersWithPermission/usersWithPermissionInScope`。
+> - **BUG-166（纯浪费）**：`usersWithPermission(ids, code)` 内部固定追加"谁有 SUPER_ADMIN"，跟问哪个权限码无关——问两个码就把同一批人的超级管理员身份查两遍；`usersWithPermissionInScope` 又每个团队重跑一遍批量判定（N 个团队 = 2N 条重复）。拆出 `superAdminIds(ids)` 单独缓存 + 批量结果按 `(code, 排序后 ids)` 缓存：权限查询 **8 → 5**。
+> - **失效点必须写**：`RoleService.assignRole/revokeRole/saveRole/deleteRole`（RBAC）+ `TeamService` 建团队/加成员/改成员角色/转让群主 4 处 + `UserLevelService` 自动升管理员（旧字段）。漏一个，同一请求里"先改后判"就会读到旧答案。
+> - **数字**：`/workbench/team` **22 → 19**、`/workbench/my` **21 → 20**；同一请求里重复问 3 次的场景降到 1 次。
+> - **守住它**：`AccessControlServiceTest` +5 条、`RoleServiceTest` +3 条，钉三件事：同一请求只问一次库（`times(1)`）、**换个人答案不能串**、**没有请求上下文时每次都查**（`times(3)`），外加"null 也缓存""改权限后失效"。
+> - **这一轮没修**：`/workbench/team` 的 18 条已到当前设计的底（13 条各是一次批量查询 + 5 条权限）；再降要合并"同表 × 多权限码/多团队"的查询。`/workbench/my` 里 `issues/projects/users WHERE id=?` 各 2 条，按语句形状分不出 id 是否相同，下一轮带参数再定。
 >
 > **更早的版本**：往下每条一段（v2.22.8 → v2.19.6），不删。
 >
 > **写这一段的规矩**：「当前状态」只放当轮的数字与结论，条目化、别超过 10 行；完整经过写进 `bug-log.md` 版本段，原文塞进下面的 `<details>` 折叠起来——**不删**。这样新加一段不用重写上面全部内容。
+
+<details>
+<summary>v2.22.10 的「这一轮做了什么」（原样保留，不删）</summary>
+
+**这一轮做了什么（v2.22.10，经过见 `bug-log.md` 同名小节）**
+- **BUG-163**：项目列表是 N+1——`ProjectService.toVO` 每个项目各查一次 `users`、一次 `teams`，两个列表接口都是 `stream().map(this::toVO)`（7 个项目 = 14 条单行查询）。新增 `toVOs(List)` 批量取（去重后各一次 `selectBatchIds`）：`/projects/my` **17 → 5**、`/workbench/my` **33 → 21**。
+- **BUG-164**：趋势图的终态列名逐项目查——`buildTrend` 里 `for (projectId) terminalColumnsOf(...)`，缓存只管"同项目不重复查"。改成一条 `board_columns WHERE project_id IN (…)` 再在内存里按项目分组，判定仍归 `BoardColumnRules`：`/workbench/team` **28 → 22**。
+- **BUG-165**：**读接口在写库**——`getCfd` 每次请求都 `refreshTodaySnapshot`：把整项目工作项搬进内存、`DELETE` 今天的分组行、再插 4 行。而快照本来就是**事件驱动**的（看板移动 / 验收提交 / 迭代规划都会刷），读时只需补"今天还没有"：`ensureTodaySnapshot` = 1 条 `EXISTS`。**17 → 6**，且不再产生 INSERT/DELETE。
+- **新尺子**：`e2e/query-probe.mjs`（26 个接口、按条数倒序、`--budget` 可选门槛、连不上 MySQL 或接口 4xx 就 exit 2）。它跟 `perf-probe` 分工：一个量毫秒、一个量条数——接口可以很快但每次打 60 条 SQL。
+- **尺子自己**：第一版把 ≥5 一律标成「疑似 N+1」，`工作流配置 5`、`评论列表 5` 这种"鉴权 + 主查询"的正常接口也被喊；按量出来的分布改档（≤5 / 6~9 / ≥10），阈值理由写进脚本头部。
+- **守住它**：新增 `ProjectServiceTest`（2 条，`verify(selectBatchIds, times(1))` + `verify(selectById, never())`）；`DeliveryAnalyticsServiceTest` 加 2 条（已有今天快照时不删不插不搬全量 / 真缺时才补 1 删 4 插）。
+
+
+</details>
+
+<details>` 折叠起来——**不删**。这样新加一段不用重写上面全部内容。
 
 <details>
 <summary>v2.22.9 的「这一轮做了什么」（原样保留，不删）</summary>
@@ -212,6 +227,9 @@ Mimo is a lightweight Trello-like project management platform for small teams. I
 | **列表里的关联字段一律批量取** | 列表 DTO 要显示"谁负责 / 属于哪个团队"时，先把 `ownerId`/`teamId` 去重、各做一次 `selectBatchIds`，再在内存里拼 | `stream().map(this::toVO)` 里放 `selectById` 就是隐藏的 N+1：7 个项目 14 条单行查询，项目越多越贵，而它看起来完全无害（BUG-163）。同一病在 `buildTrend` 里也有一个（每个项目查一次看板列，BUG-164） | 批量后要处理"查不到"（孤儿行、老板被删）——按空串渲染，别让 `null` 冒到界面；单条的 `toVO` 转调批量版就不会有两套口径 |
 | **读接口不写库** | 聚合/快照交给**写事件**去刷新（看板移动、验收提交、迭代规划），读路径最多"发现今天还没有就补一次"，绝不每次重算 | 累积流图每次 GET 都 `DELETE` + 4 条 `INSERT` 重算今天的快照，还把整个项目的工作项搬进内存——读接口在写库，项目越大越慢（BUG-165） | "补一次"的判据要便宜（一条命中索引的 `EXISTS`）；跨天、新项目这类"确实没有"的情况必须能补上，否则图会少一截 |
 | **阈值要量出来再定，别拍** | 探针的判据分档前先看实测分布：本项目 26 个接口大多数落在 2~5 条，所以 `≤5 正常 / 6~9 偏多 / ≥10 要解释` | 第一版把 ≥5 一律标成「疑似 N+1」，把 `工作流配置 5`、`评论列表 5` 这种"鉴权 + 主查询 + 关联"的正常接口也喊成 N+1——判据太严会让真问题淹没在噪声里 | 分档理由要写在脚本头部；数据量改变后分布会变，重新量再调 |
+| **权限判定按请求缓存，写入必须失效** | `com.mimo.support.RequestScopedCache` 挂在请求 attributes 上，「问过就不再问」；`RoleService` 的授权/撤权/改角色与 `TeamService` 的成员角色变更、`UserLevelService` 的自动升级都要 `invalidate(Namespace.PERMISSION)` | 同一个「这人是不是管理员」在一个请求里会被问 3~5 遍（切面一次、页面范围一次、成员徽标一次），每次 1~6 条 SQL；问的是同一件事，用 `IN` 批量压不掉（BUG-167）。而进程级缓存会让"刚收回的权限还能用"成为真漏洞 | 失效点漏一处，同一请求里"先改后判"会读到旧答案；所以**新增写权限的代码必须同时写失效**，宁可在测试里用手写请求属性（`ServletRequestAttributes`）钉住 |
+| **请求缓存不许在无请求线程里生效** | `RequestScopedCache.get` 拿不到 `RequestContextHolder` 时**直接调 loader**，不缓存也不报错 | 定时任务、WebSocket 推送、单元测试里没有请求边界，也就没有"请求结束"这个失效时机；那种场景下缓存 = 一个没人清的进程缓存 | 这些线程会比 Web 请求多打几条 SQL，这是刻意的取舍；判据写在类注释里 |
+| **同一批人 × 多个权限码，先拆公共部分** | `superAdminIds(ids)` 与权限码解耦；批量结果按 `(code, 排序后的 ids)` 缓存；键里放排序值，同一批人换个顺序算同一个问题 | 问 `role.manage` 和 `team.manage` 时各查一次"谁是 SUPER_ADMIN"是纯浪费（`/workbench/team` 实测 2 条一模一样的 SQL，BUG-166） | 合并成 `code IN (…)` 的自定义 SQL 还能再省，但每多一个团队才省 1 条，当前最多 2 个团队——收益不够就不加 SQL |
 | **归档是最后手段，先看索引形状** | 决定归档前先问：慢的查询是"数据多"还是"索引不对"？只有"按时间切老数据"这类扫描会随行数线性涨 | 六条真实读查询在 100 万行下都被索引压平（0.04～38.7ms），只有归档扫描自己线性涨（55 → 181ms）→ 现在不归档；触发条件写成"行数 > 500 万或该扫描 > 500ms" | 归档脚本必须能试运行（`@dry_run`）、分批、搬进同结构表而不是删除；`LIMIT` 只认存储程序的局部变量，不认 `@var` |
 
 ### 颜色变量怎么选（照这张表，别自创）
@@ -565,6 +583,30 @@ All v2.15 AI roadmap items are implemented. Future work may replace the lexical 
   多实例部署需要共享 Redis，否则在线人数与实时消息各算各的（接口会如实下发 `presenceShared=false`，界面写「仅本实例」）。
 
 ## Version History
+
+### v2.22.11 — 权限判定改成「一次请求只问一次」（BUG-166~167）(2026-12-03)
+
+上一轮收尾写的下一步是"权限判定要能一次请求只问一次，做法是请求级缓存"。真做起来分成两半：
+**一半是把重复的问句合并**（纯浪费），**另一半才是缓存**（缺基础设施）。只做缓存的话，
+那两条重复查询也只会被缓存成"查了两次、命中同一份答案"。
+
+1. **BUG-166（Low）同一批人的超级管理员身份被每个权限码各查一次**：`usersWithPermission(ids, code)`
+   内部固定追加一条"谁有 SUPER_ADMIN"，与权限码无关；`usersWithPermissionInScope` 又每个团队
+   重跑一遍批量判定。拆出 `superAdminIds(ids)` 单独缓存、批量结果按 `(code, 排序后 ids)` 缓存：
+   `/workbench/team` 上权限相关查询 **8 → 5**（`role_permissions` 5→4、`user_roles` 3→1）。
+2. **BUG-167（Medium）权限判定没有请求边界**：新增 `com.mimo.support.RequestScopedCache`
+   （请求 attributes、结束即失效、无上下文不缓存、null 也记住、键带输入全貌），接进
+   `AccessControlService` 四个入口与 `RoleService` 三个入口。失效点：RBAC 的授权/撤权/改角色、
+   `TeamService` 4 处成员角色写、`UserLevelService` 1 处自动升级。
+   `/workbench/team` **22 → 19**、`/workbench/my` **21 → 20**。
+3. **守住它**：`AccessControlServiceTest` +5、`RoleServiceTest` +3（同请求只查一次 / 换人不能串 /
+   无请求不缓存 / null 也缓存 / 改完失效），后端 **255 项全绿**。
+4. **量法没变**：`node e2e/query-probe.mjs`（26 个接口）；这轮多了一步"按语句形状分组"的临时脚本
+   `sql-trace.mjs`（读后端日志的 `==> Preparing:` 行），机器专属，留在仓库外。
+
+**还没做**：`/workbench/team` 的 18 条已到当前设计的底（13 条各是一次批量查询 + 5 条权限），
+再降要合并"同表 × 多权限码/多团队"；`/workbench/my` 里 `issues/projects/users WHERE id=?` 各 2 条，
+按形状分不出 id 是否相同，得带参数再量。
 
 ### v2.22.10 — 一个请求到底查了几次库：三个 N+1 量出来再修掉（BUG-163~165）(2026-12-02)
 

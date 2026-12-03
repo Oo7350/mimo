@@ -5,6 +5,7 @@ import com.mimo.entity.TeamMember;
 import com.mimo.entity.User;
 import com.mimo.mapper.TeamMemberMapper;
 import com.mimo.mapper.UserMapper;
+import com.mimo.support.RequestScopedCache;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
@@ -72,18 +73,34 @@ public class AccessControlService {
     @Value("${mimo.access.legacy-role-fallback:true}")
     private boolean legacyRoleFallback = true;
 
-    /** 是否为系统管理员（全局） */
+    /**
+     * 是否为系统管理员（全局）。
+     *
+     * <p>v2.22.11（BUG-167）：一个请求里这个判定会被问很多遍（每个受保护接口的切面、
+     * 每个 Service 的"能不能改"），每次 1~2 条 SQL。答案在一次请求内不会变（变了由写入路径
+     * 主动失效），所以挂请求级缓存。
+     */
     public boolean isSystemAdmin(Long userId) {
         if (userId == null) return false;
+        return RequestScopedCache.get(RequestScopedCache.Namespace.PERMISSION,
+                "isSystemAdmin:" + userId, () -> computeIsSystemAdmin(userId));
+    }
+
+    private boolean computeIsSystemAdmin(Long userId) {
         if (legacyRoleFallback && hasLegacySystemRole(userId)) return true;
         return roleService.hasPermission(userId, PERM_SYSTEM_ADMIN);
     }
 
-    /** 是否为团队管理员（含系统管理员） */
+    /** 是否为团队管理员（含系统管理员）；同样按请求缓存，口径不变 */
     public boolean isTeamAdmin(Long userId, Long teamId) {
         if (userId == null) return false;
         if (isSystemAdmin(userId)) return true;
         if (teamId == null) return false;
+        return RequestScopedCache.get(RequestScopedCache.Namespace.PERMISSION,
+                "isTeamAdmin:" + userId + "|" + teamId, () -> computeIsTeamAdmin(userId, teamId));
+    }
+
+    private boolean computeIsTeamAdmin(Long userId, Long teamId) {
         if (legacyRoleFallback && hasLegacyTeamAdminRole(userId, teamId)) return true;
         return roleService.hasPermission(userId, PERM_TEAM_ADMIN, SCOPE_TEAM, teamId);
     }
@@ -99,9 +116,15 @@ public class AccessControlService {
      * 判定留在后端一处，前端只读结论。
      *
      * <p>成本：1 次成员关系查询 + 每个所在团队最多 2 次判定，用户通常只在少数几个团队里。
+     * 结论同样按请求缓存（`/workbench/my` 与登录后的首屏会各问一次）。
      */
     public String resolveAdminScope(Long userId) {
         if (userId == null) return ADMIN_SCOPE_NONE;
+        return RequestScopedCache.get(RequestScopedCache.Namespace.PERMISSION,
+                "adminScope:" + userId, () -> computeAdminScope(userId));
+    }
+
+    private String computeAdminScope(Long userId) {
         if (isSystemAdmin(userId)) return ADMIN_SCOPE_SYSTEM;
         List<TeamMember> memberships = teamMemberMapper.selectList(
                 new LambdaQueryWrapper<TeamMember>().eq(TeamMember::getUserId, userId));
@@ -129,10 +152,19 @@ public class AccessControlService {
      * 条数固定：4 条 + 每个团队 2 条，与成员数无关。
      */
     public Set<Long> filterTeamAdmins(Collection<Long> userIds, Collection<Long> teamIds) {
+        if (userIds == null || userIds.isEmpty()) return new HashSet<>();
+        List<Long> ids = userIds.stream().filter(Objects::nonNull).distinct().sorted().toList();
+        if (ids.isEmpty()) return new HashSet<>();
+        List<Long> teams = teamIds == null ? List.of()
+                : teamIds.stream().filter(Objects::nonNull).distinct().sorted().toList();
+        String key = "teamAdmins:" + ids + "|" + teams;
+        // 同一请求里可能既算"管理员标记"又算"能不能看团队设置"——同一批人问两次是一次浪费
+        return new HashSet<>(RequestScopedCache.get(RequestScopedCache.Namespace.PERMISSION, key,
+                () -> Set.copyOf(computeTeamAdmins(ids, teams))));
+    }
+
+    private Set<Long> computeTeamAdmins(List<Long> ids, List<Long> scopedTeamIds) {
         Set<Long> admins = new HashSet<>();
-        if (userIds == null || userIds.isEmpty()) return admins;
-        List<Long> ids = userIds.stream().filter(Objects::nonNull).distinct().toList();
-        if (ids.isEmpty()) return admins;
 
         if (legacyRoleFallback) {
             userMapper.selectList(new LambdaQueryWrapper<User>()
@@ -144,8 +176,6 @@ public class AccessControlService {
         // 系统管理员等价（含 SUPER_ADMIN 直通）
         admins.addAll(roleService.usersWithPermission(ids, PERM_SYSTEM_ADMIN));
 
-        if (teamIds == null || teamIds.isEmpty()) return admins;
-        List<Long> scopedTeamIds = teamIds.stream().filter(Objects::nonNull).distinct().toList();
         if (scopedTeamIds.isEmpty()) return admins;
 
         if (legacyRoleFallback) {

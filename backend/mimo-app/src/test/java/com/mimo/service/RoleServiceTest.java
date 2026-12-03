@@ -17,6 +17,9 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
 
 import java.util.List;
 
@@ -25,6 +28,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -163,6 +167,74 @@ class RoleServiceTest {
         String sql = captor.getValue().getSqlSegment();
         assertThat(sql).containsIgnoringCase("scope_id =");
         assertThat(sql).doesNotContainIgnoringCase("scope_id IS NULL");
+    }
+
+    // ==================== 请求级缓存（v2.22.11，BUG-167） ====================
+
+    /**
+     * `@Permission` 切面与业务代码在同一个请求里问的是同一件事，`hasPermission` 每次要 2 条 SQL
+     * （角色 + 权限）。缓存挂在请求上，所以这里必须自己造一个请求边界。
+     */
+    @Test
+    void sameRequestShouldQueryPermissionOnlyOnce() {
+        RequestContextHolder.setRequestAttributes(
+                new ServletRequestAttributes(new MockHttpServletRequest()));
+        try {
+            when(userRoleMapper.findByUser(2L)).thenReturn(List.of());
+
+            boolean first = service().hasPermission(2L, "team.manage", "TEAM", 3L);
+            boolean second = service().hasPermission(2L, "team.manage", "TEAM", 3L);
+
+            assertThat(first).isEqualTo(second).isFalse();
+            verify(userRoleMapper, times(1)).findByUser(2L);
+        } finally {
+            RequestContextHolder.resetRequestAttributes();
+        }
+    }
+
+    @Test
+    void permissionAnswerShouldBeInvalidatedAfterGrant() {
+        RequestContextHolder.setRequestAttributes(
+                new ServletRequestAttributes(new MockHttpServletRequest()));
+        try {
+            when(userRoleMapper.findByUser(2L)).thenReturn(List.of());
+            assertThat(service().hasPermission(2L, "team.manage", "TEAM", 3L)).isFalse();
+            verify(userRoleMapper, times(1)).findByUser(2L);
+
+            // 同一个请求里"先授权、再判定"：写入路径必须让缓存失效，否则读到的是旧答案
+            RoleService svc = service();
+            when(roleMapper.selectById(1)).thenReturn(role("DEVELOPER"));
+            when(userRoleMapper.selectCount(any())).thenReturn(0L);
+            AssignRoleRequest request = new AssignRoleRequest();
+            request.setUserId(2L);
+            request.setRoleId(1);
+            request.setScopeType("GLOBAL");
+            svc.assignRole(request);
+
+            svc.hasPermission(2L, "team.manage", "TEAM", 3L);
+            verify(userRoleMapper, times(2)).findByUser(2L);
+        } finally {
+            RequestContextHolder.resetRequestAttributes();
+        }
+    }
+
+    @Test
+    void batchPermissionSetShouldBeCachedPerRequest() {
+        RequestContextHolder.setRequestAttributes(
+                new ServletRequestAttributes(new MockHttpServletRequest()));
+        try {
+            when(permissionMapper.findUserIdsWithGlobalPermission(any(), any()))
+                    .thenReturn(List.of(2L));
+            when(userRoleMapper.findUserIdsByRoleCode(any(), any())).thenReturn(List.of());
+
+            service().usersWithPermission(List.of(2L, 3L), "team.manage");
+            service().usersWithPermission(List.of(3L, 2L), "team.manage"); // 换个顺序，同一个问题
+
+            // 批量判定以前在 `usersWithPermissionInScope` 里被每个团队各调一次（BUG-166）
+            verify(permissionMapper, times(1)).findUserIdsWithGlobalPermission(any(), any());
+        } finally {
+            RequestContextHolder.resetRequestAttributes();
+        }
     }
 
     private RoleService service() {

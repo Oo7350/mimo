@@ -4,6 +4,95 @@
 
 ---
 
+## v2.22.11 — 权限判定改成「一次请求只问一次」（BUG-166~167）(2026-12-03)
+
+#### 这一轮一览（BUG-166~167）
+
+| # | 严重度 | 一句话 | 关键数字 / 落点 |
+|---|---|---|---|
+| 166 | Low | **同一批人的超级管理员身份被每个权限码各查一次**：`usersWithPermissionInScope` 每个团队都重跑一遍批量判定 | `/workbench/team` 上 `user_roles … WHERE r.code=?` **3 条**、`role_permissions … WHERE p.code=?` **5 条**，其中**完全重复的 2 条** |
+| 167 | Medium | **权限判定没有请求边界**：同一个「这人是不是管理员」在一个请求里被问多遍，每次 1~6 条 SQL | 一次 `/workbench/team` 里 `isSystemAdmin` 被问 2 遍、批量判定被问 2 遍；新增 `RequestScopedCache` 后 **22 → 19**、`/workbench/my` **21 → 20** |
+
+**这一轮用的还是上一轮那支尺子**（`e2e/query-probe.mjs`），但在压测数据上多了两步：
+先 `node C:\...\sql-trace.mjs /workbench/team`（仓库外的临时脚本，见下）把「一个请求的 SQL 清单」
+按语句形状分组，看清**哪几句是同一件事被问了多次**，再决定缓存什么。
+
+| 接口 | 修前 | 修后 | 说明 |
+|---|---|---|---|
+| 全员任务流（分页 8 人） | 22 | **19** | 权限相关的 8 条里 3 条是重复问 |
+| 我的工作台 | 21 | **20** | 少的那条是 `users WHERE id=?`（旧字段判定被复用） |
+| 累积流图（CFD） | 6 | 6 | 上一轮已收口 |
+| 其余 23 个接口 | — | 不变 | 每个请求只问一两次，缓存命中不了第二次 |
+
+**分组**：真重复 = 166（同一批人、不同权限码）｜ 缺基础设施 = 167（没有请求级缓存）｜
+判据/工具类改动 = 见末尾（`sql-trace` 只在仓库外，临时诊断用）。
+
+> 上一轮收尾写的下一步是「权限判定要能『一次请求只问一次』，做法是请求级缓存」。
+> 真做起来发现要分成两半：**一半是把重复的问句合并**（166，纯浪费），
+> **另一半才是缓存**（167）。只做缓存的话，166 那两条重复查询也只会被缓存成「查了两次、命中的是同一份答案」。
+
+### BUG-166: 同一批人的超级管理员身份被每个权限码各查一次 [Low]
+
+- **现象**：`/workbench/team` 的 SQL 清单里，`select … from user_roles ur JOIN roles r ON r.id = ur.role_id
+  WHERE r.code = ? AND ur.user_id IN (…100 多个 id…)` 出现 **3 次**，`… JOIN permissions p … WHERE p.code = ?`
+  出现 **5 次**。同一个批次（同一批成员）、同一时刻，问的却是同一件事的不同措辞。
+- **根因**两处：
+  1. `usersWithPermission(userIds, code)` 内部固定追加一条「谁有 SUPER_ADMIN 角色」的查询，而这跟
+     **问的是哪个权限码无关**——`filterTeamAdmins` 先问 `role.manage`、再问 `team.manage`，
+     同一批人的超级管理员身份就被查了两遍。
+  2. `usersWithPermissionInScope` 里每个团队都 `new HashSet<>(usersWithPermission(...))` 重算一遍，
+     N 个团队 = 2N 条完全重复的查询（上一轮记的「4 + 2×团队」里那个 `2×` 就是这么来的）。
+- **修复**：把「超级管理员身份」从 `usersWithPermission` 里拆出来，单独按**这批人**缓存
+  （`superAdminIds(userIds)`，键与权限码无关）；`usersWithPermission(ids, code)` 的结果本身也按
+  `(code, 排序后的 ids)` 缓存——于是第二个团队拿的是同一份答案，`2×` 直接消失。
+- **数字**：`/workbench/team` 里权限相关的查询 **8 → 5**（`role_permissions` 5→4、`user_roles` 3→1）。
+
+### BUG-167: 权限判定没有请求边界，同一个问题在一个请求里被问多遍 [Medium]
+
+- **现象**：`/workbench/team` 一次请求里，`isSystemAdmin(operator)` 被问 2 遍（页面范围判定 + 成员标记），
+  `filterTeamAdmins` 也被算了两遍（一次给"能不能看团队设置"、一次给成员徽标）。
+  `/workbench/my` 里同理：`users WHERE id=?` 出现 3 次，其中一次就是旧字段管理员判定。
+  每次判定 1~6 条 SQL（旧字段 1 条；RBAC 角色 + 权限 2 条）。
+- **根因**：`AccessControlService` / `RoleService` 的判定是**纯函数式**写法——每次都真去查库，
+  没有任何"这个请求里已经问过了"的记忆。这不是 N+1（问的是同一件事，不是一件事问 N 个不同对象），
+  用 `IN` 批量也压不掉。
+- **修复**：新增 `com.mimo.support.RequestScopedCache`——挂在当前请求的 attributes 上，
+  提供 `get(namespace, key, loader)` / `invalidate(namespace)`：
+  - **请求结束即失效**（容器丢弃 attributes），不跨请求、不跨用户；
+  - **没有请求上下文时不缓存**（定时任务 / WebSocket 推送 / 单元测试）：宁可多查一条，
+    也不要在无请求线程里持有一份可能过期的判定；
+  - 缓存 **null 也要记住**（"查不到"也是一种答案，否则会一直重问）；
+  - 键一律带"输入全貌"（用户 id + 权限码 + 作用域 + 排序后的 id 集合），**写入路径主动失效**。
+  接进去的五处：`AccessControlService.isSystemAdmin/isTeamAdmin/resolveAdminScope/filterTeamAdmins`、
+  `RoleService.hasPermission/usersWithPermission/usersWithPermissionInScope`。
+- **失效点**（写权限的地方必须立刻清缓存，否则"同一个请求里先改后判"会读到旧答案）：
+  `RoleService.assignRole/revokeRole/saveRole/deleteRole`（RBAC 侧）、
+  `TeamService` 建团队/加成员/改成员角色/转让群主 4 处、`UserLevelService` 自动升管理员 1 处（旧字段侧）。
+- **数字**：`/workbench/team` **22 → 19**、`/workbench/my` **21 → 20**；
+  单点重复的判定（同一请求里问 3 次的场景）从 3 次查询降到 1 次。
+- **守住它**：`AccessControlServiceTest` 加 5 条、`RoleServiceTest` 加 3 条，钉三件事——
+  ① 同一请求内只问一次库（`verify(userMapper, times(1))`）；
+  ② **换个用户就是另一个问题**（答案不能串，这是这种缓存最危险的失效方式）；
+  ③ **没有请求上下文时每次都查**（`times(3)`）——外加"null 也要缓存""改权限后缓存失效"。
+
+**这一轮没修的、以及为什么**：
+
+- **`/workbench/team` 剩下 19 条的地板**：18 条里 5 条是权限（`role.manage` 全局、`team.manage` 全局、
+  `team.manage` × 2 个团队、超级管理员身份），其余 13 条各是一次批量查询（团队/成员/项目/工作项/
+  迭代/看板列/两条活动日志聚合）。再往下要合并的是"同一张表同一批人 × 多个权限码/多个团队"——
+  得给 `PermissionMapper` 加 `code IN (…)` / `scope_id IN (…)` 的合并查询。收益是每多一个团队省 1 条，
+  本项目当前最多 2 个团队，先不为此加自定义 SQL（计划书里立了条目）。
+- **`/workbench/my` 的 20 条**：`issues WHERE id=?` 2 条、`projects WHERE id=?` 2 条、`users WHERE id=?` 2 条——
+  看着像"同一行取两次"，但按语句形状分组**看不出 id 是否相同**，得逐句带上参数才能定。
+  这件事（同一请求内同一行只取一次）留给下一轮：它需要在服务层做"读穿透缓存"，风险比权限判定大
+  （工作项是会被改的对象），要么按 id 缓存并在更新处失效，要么先把调用点合并。
+- **`sql-trace.mjs` 没进仓库**：它是诊断用的临时脚本（读后端日志里 `==> Preparing:` 行，
+  按语句形状分组），依赖本机日志路径，属于"机器专属"，按项目规矩留在仓库外。
+- **CI**：见本节末尾（跑完再补），本轮代码改动涉及权限，`authz.mjs`（25 条）与 `admin-flow.mjs`（26 条）
+  是主要回归面。
+
+---
+
 ## v2.22.10 — 一个请求到底查了几次库：三个 N+1 量出来再修掉（BUG-163~165）(2026-12-02)
 
 #### 这一轮一览（BUG-163~165）
@@ -4182,14 +4271,15 @@ KNOWN-024 剩下的唯一风险是"Windows 上绿、Linux runner 上红"。既�
 |---------|------|
 | Critical | 6 |
 | High | 53 |
-| Medium | 65 |
-| Low | 41 |
-| **已修复（BUG 条目）** | **165** |
+| Medium | 66 |
+| Low | 42 |
+| **已修复（BUG 条目）** | **167** |
 | **已知未修复（KNOWN 条目）** | **0** |
-| **总计** | **165** |
+| **总计** | **167** |
 
 | 版本段 | BUG 条数 |
 |--------|---------|
+| v2.22.11 — 权限判定「一次请求只问一次」：超级管理员身份按权限码重复查 / 判定没有请求边界（BUG-166~167）(2026-12-03) | 2 |
 | v2.22.10 — 一个请求到底查了几次库：项目列表 N+1 / 趋势图逐项目查列 / 累积流图读接口写库（BUG-163~165）(2026-12-02) | 3 |
 | v2.22.9 — 写路径：一次写落两条日志 / 切面 target_id 填错 / 索引纯交税 / 排序键没进索引 / 尺子自己撒谎（BUG-150~162）(2026-12-01) | 13 |
 | v2.22.8 — 静态尺子扩到动态类名：SCSS 嵌套真解析 + 动态前缀反查 + 尺子自测进 CI（BUG-147~149）(2026-11-29) | 3 |

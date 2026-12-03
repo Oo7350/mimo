@@ -9,6 +9,7 @@ import com.mimo.entity.UserLevel;
 import com.mimo.mapper.UserLevelMapper;
 import com.mimo.mapper.UserMapper;
 import com.mimo.mapper.TeamMemberMapper;
+import com.mimo.support.RequestScopedCache;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -154,6 +155,7 @@ public class UserLevelService {
         for (com.mimo.entity.TeamMember member : memberships) {
             if (!"ROLE_ADMIN".equals(member.getRole())) {
                 member.setRole("ROLE_ADMIN");
+                RequestScopedCache.invalidate(RequestScopedCache.Namespace.PERMISSION);
                 teamMemberMapper.updateById(member);
             }
         }

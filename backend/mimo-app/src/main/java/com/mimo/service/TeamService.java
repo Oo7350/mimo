@@ -19,6 +19,7 @@ import com.mimo.mapper.UserMapper;
 import com.mimo.mapper.ActivityLogMapper;
 import com.mimo.mapper.UserLevelMapper;
 import com.mimo.entity.ActivityLog;
+import com.mimo.support.RequestScopedCache;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -60,6 +61,7 @@ public class TeamService {
         member.setUserId(ownerId);
         member.setRole("ROLE_ADMIN");
         teamMemberMapper.insert(member);
+        RequestScopedCache.invalidate(RequestScopedCache.Namespace.PERMISSION);
         return toVO(team);
     }
 
@@ -150,6 +152,7 @@ public class TeamService {
         member.setUserId(request.getUserId());
         member.setRole(role);
         teamMemberMapper.insert(member);
+        RequestScopedCache.invalidate(RequestScopedCache.Namespace.PERMISSION);
     }
 
     public List<MemberVO> listMembers(Long teamId) {
@@ -303,6 +306,7 @@ public class TeamService {
         if (!"ROLE_ADMIN".equals(newOwnerMember.getRole())) {
             newOwnerMember.setRole("ROLE_ADMIN");
             teamMemberMapper.updateById(newOwnerMember);
+            RequestScopedCache.invalidate(RequestScopedCache.Namespace.PERMISSION);
         }
     }
 
@@ -330,6 +334,7 @@ public class TeamService {
         
         member.setRole(newRole);
         teamMemberMapper.updateById(member);
+        RequestScopedCache.invalidate(RequestScopedCache.Namespace.PERMISSION);
     }
 
     private TeamVO toVO(Team team) {

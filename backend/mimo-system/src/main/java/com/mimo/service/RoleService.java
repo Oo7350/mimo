@@ -12,6 +12,7 @@ import com.mimo.mapper.PermissionMapper;
 import com.mimo.mapper.RoleMapper;
 import com.mimo.mapper.RolePermissionMapper;
 import com.mimo.mapper.UserRoleMapper;
+import com.mimo.support.RequestScopedCache;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -57,6 +58,7 @@ public class RoleService {
             r.setSortOrder(req.getSortOrder() == null ? 99 : req.getSortOrder());
             roleMapper.insert(r);
             replaceRolePermissions(r.getId(), req.getPermissions());
+            RequestScopedCache.invalidate(RequestScopedCache.Namespace.PERMISSION);
             return getRole(r.getId());
         }
         // 更新
@@ -73,6 +75,7 @@ public class RoleService {
         r.setSortOrder(req.getSortOrder() == null ? r.getSortOrder() : req.getSortOrder());
         roleMapper.updateById(r);
         replaceRolePermissions(r.getId(), req.getPermissions());
+        RequestScopedCache.invalidate(RequestScopedCache.Namespace.PERMISSION);
         return getRole(r.getId());
     }
 
@@ -93,6 +96,7 @@ public class RoleService {
         rolePermissionMapper.delete(
                 Wrappers.<RolePermission>lambdaQuery().eq(RolePermission::getRoleId, id));
         roleMapper.deleteById(id);
+        RequestScopedCache.invalidate(RequestScopedCache.Namespace.PERMISSION);
     }
 
     // ==================== 权限查询 ====================
@@ -138,6 +142,8 @@ public class RoleService {
         ur.setScopeType(req.getScopeType());
         ur.setScopeId(req.getScopeId());
         userRoleMapper.insert(ur);
+        // 同一个请求里"先授权、再判定"不能读到旧答案
+        RequestScopedCache.invalidate(RequestScopedCache.Namespace.PERMISSION);
     }
 
     @Transactional
@@ -147,6 +153,7 @@ public class RoleService {
                 .eq(UserRole::getRoleId, roleId)
                 .eq(UserRole::getScopeType, scopeType)
                 .eq(scopeId != null, UserRole::getScopeId, scopeId));
+        RequestScopedCache.invalidate(RequestScopedCache.Namespace.PERMISSION);
     }
 
     public List<RoleDTO.RoleVO> listUserRoles(Long userId) {
@@ -199,6 +206,14 @@ public class RoleService {
      *                  - TEAM scope 时为 teamId，叠加 GLOBAL
      */
     public boolean hasPermission(Long userId, String code, String scopeType, Long scopeId) {
+        // 一次请求里同一个问题只问一次（v2.22.11，BUG-167）：`@Permission` 切面、各个 Service 的
+        // "我能不能改这个"、批量判定内部的逐团队调用，问的是同一件事；每次 2~3 条 SQL。
+        return RequestScopedCache.get(RequestScopedCache.Namespace.PERMISSION,
+                "has:" + userId + "|" + code + "|" + scopeType + "|" + scopeId,
+                () -> computeHasPermission(userId, code, scopeType, scopeId));
+    }
+
+    private boolean computeHasPermission(Long userId, String code, String scopeType, Long scopeId) {
         // SUPER_ADMIN 直通（查找 GLOBAL 角色中是否有 SUPER_ADMIN）
         List<RoleDTO.RoleVO> userRoles = listUserRoles(userId);
         boolean isSuper = userRoles.stream().anyMatch(r -> "SUPER_ADMIN".equals(r.getCode()));
@@ -234,9 +249,28 @@ public class RoleService {
      */
     public Set<Long> usersWithPermission(Collection<Long> userIds, String code) {
         if (userIds == null || userIds.isEmpty()) return Collections.emptySet();
-        Set<Long> result = new HashSet<>(permissionMapper.findUserIdsWithGlobalPermission(userIds, code));
-        result.addAll(userRoleMapper.findUserIdsByRoleCode(userIds, SUPER_ADMIN_CODE));
-        return result;
+        // 键里放排好序的 id：同一批人换个顺序问，答案一样，应该命中同一条
+        String key = "batch:" + code + "|" + sortedKey(userIds);
+        Set<Long> cached = RequestScopedCache.get(RequestScopedCache.Namespace.PERMISSION, key, () -> {
+            Set<Long> result = new HashSet<>(permissionMapper.findUserIdsWithGlobalPermission(userIds, code));
+            result.addAll(superAdminIds(userIds));
+            return Set.copyOf(result);
+        });
+        // 返回可变副本：调用方（filterTeamAdmins 等）会往里 addAll，共享一份会互相污染
+        return new HashSet<>(cached);
+    }
+
+    /**
+     * 这批人里谁是 SUPER_ADMIN。
+     *
+     * <p>它跟"问哪个权限码"无关，但以前被塞在 {@link #usersWithPermission} 里，于是问两个权限码
+     * 就把同一批人的超级管理员身份查了两遍（`/workbench/team` 上实测 2 条一模一样的 SQL，BUG-166）。
+     * 现在按"这批人"缓存，与权限码解耦。
+     */
+    private Set<Long> superAdminIds(Collection<Long> userIds) {
+        return RequestScopedCache.get(RequestScopedCache.Namespace.PERMISSION,
+                "superAdmins:" + sortedKey(userIds),
+                () -> Set.copyOf(userRoleMapper.findUserIdsByRoleCode(userIds, SUPER_ADMIN_CODE)));
     }
 
     /**
@@ -248,12 +282,22 @@ public class RoleService {
     public Set<Long> usersWithPermissionInScope(Collection<Long> userIds, String code,
                                                 String scopeType, Long scopeId) {
         if (userIds == null || userIds.isEmpty()) return Collections.emptySet();
+        // 这里以前每个作用域都重跑一遍 `usersWithPermission`（2 条 SQL），N 个团队就是 2N 条
+        // 完全重复的查询（BUG-166）。现在那次调用自己也走请求级缓存，只剩作用域这一条是真新的。
         Set<Long> result = new HashSet<>(usersWithPermission(userIds, code));
         if (scopeId == null || (!"TEAM".equals(scopeType) && !"PROJECT".equals(scopeType))) {
             return result;
         }
-        result.addAll(permissionMapper.findUserIdsWithPermissionInScope(userIds, code, scopeId));
+        String key = "scope:" + code + "|" + scopeType + "|" + scopeId + "|" + sortedKey(userIds);
+        result.addAll(RequestScopedCache.get(RequestScopedCache.Namespace.PERMISSION, key,
+                () -> Set.copyOf(permissionMapper.findUserIdsWithPermissionInScope(userIds, code, scopeId))));
         return result;
+    }
+
+    /** 把 id 集合拼成稳定 key（排序后逗号连），顺序不同不该算两个问题 */
+    private static String sortedKey(Collection<Long> ids) {
+        return ids.stream().filter(Objects::nonNull).distinct().sorted()
+                .map(String::valueOf).collect(Collectors.joining(","));
     }
 
     // ==================== 辅助方法 ====================

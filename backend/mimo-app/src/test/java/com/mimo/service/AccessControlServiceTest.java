@@ -8,12 +8,16 @@ import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
 
 import java.util.List;
 import java.util.Set;
@@ -66,7 +70,14 @@ class AccessControlServiceTest {
 
     @BeforeEach
     void setUp() {
+        RequestContextHolder.resetRequestAttributes();
         service = new AccessControlService(roleService, userMapper, teamMemberMapper);
+    }
+
+    @AfterEach
+    void tearDown() {
+        // 缓存挂在请求属性上，用例之间必须清掉，否则后一个用例会命中前一个的答案
+        RequestContextHolder.resetRequestAttributes();
     }
 
     private User user(String role) {
@@ -314,6 +325,97 @@ class AccessControlServiceTest {
         assertThat(service.filterTeamAdmins(List.of(), List.of(TEAM))).isEmpty();
         verify(roleService, never()).usersWithPermission(any(), any());
         verify(userMapper, never()).selectList(any());
+    }
+
+    // ==================== 请求级缓存（v2.22.11，BUG-167） ====================
+
+    /**
+     * 为什么要缓存：同一个请求里"这个人是不是管理员"会被问很多遍（每个受保护接口的切面、
+     * 每个 Service 的"能不能改"），每次 1~6 条 SQL。下面的用例钉住三条不变的约定：
+     * <ol>
+     *   <li>同一请求内同一个人只问一次库（第 2、3 次走缓存）</li>
+     *   <li>换个人就是另一个问题，答案不能串（权限缓存最危险的失效方式）</li>
+     *   <li><b>没有请求上下文就不缓存</b>（定时任务/WebSocket/单测里没有请求边界，宁可多查）</li>
+     * </ol>
+     */
+
+    /** 模拟"当前有一个 HTTP 请求在跑"：缓存就挂在它的 attributes 上 */
+    private void bindRequest() {
+        RequestContextHolder.setRequestAttributes(
+                new ServletRequestAttributes(new MockHttpServletRequest()));
+    }
+
+    @Test
+    void sameRequestShouldAskDatabaseOnlyOnce() {
+        bindRequest();
+        when(userMapper.selectById(USER)).thenReturn(user("ROLE_MEMBER"));
+        when(roleService.hasPermission(USER, AccessControlService.PERM_SYSTEM_ADMIN)).thenReturn(false);
+
+        assertThat(service.isSystemAdmin(USER)).isFalse();
+        assertThat(service.isSystemAdmin(USER)).isFalse();
+        assertThat(service.isSystemAdmin(USER)).isFalse();
+
+        verify(userMapper, times(1)).selectById(USER);
+        verify(roleService, times(1)).hasPermission(USER, AccessControlService.PERM_SYSTEM_ADMIN);
+    }
+
+    @Test
+    void differentUsersShouldNotShareAnswers() {
+        bindRequest();
+        long other = 42L;
+        when(userMapper.selectById(USER)).thenReturn(user("ROLE_ADMIN"));
+        when(userMapper.selectById(other)).thenReturn(userOf(other, "ROLE_MEMBER"));
+        when(roleService.hasPermission(other, AccessControlService.PERM_SYSTEM_ADMIN)).thenReturn(false);
+
+        assertThat(service.isSystemAdmin(USER)).isTrue();
+        assertThat(service.isSystemAdmin(other)).isFalse();
+        assertThat(service.isSystemAdmin(USER)).isTrue();
+
+        verify(userMapper, times(1)).selectById(USER);
+        verify(userMapper, times(1)).selectById(other);
+    }
+
+    @Test
+    void withoutRequestContextNothingIsCached() {
+        RequestContextHolder.resetRequestAttributes();
+        when(userMapper.selectById(USER)).thenReturn(user("ROLE_MEMBER"));
+        when(roleService.hasPermission(USER, AccessControlService.PERM_SYSTEM_ADMIN)).thenReturn(false);
+
+        service.isSystemAdmin(USER);
+        service.isSystemAdmin(USER);
+        service.isSystemAdmin(USER);
+
+        // 没有请求边界就没有"请求结束"这个失效时机，宁可每次现查
+        verify(userMapper, times(3)).selectById(USER);
+    }
+
+    @Test
+    void missingUserAnswerShouldAlsoBeCached() {
+        bindRequest();
+        when(userMapper.selectById(USER)).thenReturn(null);
+        when(roleService.hasPermission(USER, AccessControlService.PERM_SYSTEM_ADMIN)).thenReturn(false);
+
+        assertThat(service.isSystemAdmin(USER)).isFalse();
+        assertThat(service.isSystemAdmin(USER)).isFalse();
+
+        // "查不到"也是一种答案，不该被当成未命中再问一遍
+        verify(userMapper, times(1)).selectById(USER);
+    }
+
+    @Test
+    void batchAdminQueryShouldBeCachedAcrossCallsInSameRequest() {
+        bindRequest();
+        when(userMapper.selectList(any())).thenReturn(List.of());
+        when(roleService.usersWithPermission(any(), any())).thenReturn(Set.of());
+        when(teamMemberMapper.selectList(any())).thenReturn(List.of());
+        when(roleService.usersWithPermissionInScope(any(), any(), any(), any())).thenReturn(Set.of());
+
+        service.filterTeamAdmins(List.of(USER), List.of(TEAM));
+        service.filterTeamAdmins(List.of(USER), List.of(TEAM));
+
+        // 同一批人 + 同一批团队：第二次数都不该数（顺序不同也算同一批）
+        verify(roleService, times(1)).usersWithPermission(any(), any());
+        verify(teamMemberMapper, times(1)).selectList(any());
     }
 
     private User userOf(long id, String role) {
