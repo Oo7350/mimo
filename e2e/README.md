@@ -175,6 +175,10 @@ CI：`.github/workflows/e2e.yml`，**已在真实 runner 上跑通**（v2.22.3 �
 | job | 干什么 | 说明 |
 |---|---|---|
 | `e2e`（19 step） | 原链路 + 末尾「造量级数据 → 性能探针 → 清量级数据」 | 探针只出数字、**不设门槛**（机器规格会变，设成红线只会随机红） |
+
+> **v2.22.15 实测（run #70，`3e53193`）**：`e2e` **10m23s** 全绿（含「并发探针」当门槛），
+> `two-instance` **2m01s** 全绿——新加的「装 mysql-client → 灌量级数据 → 跨实例写探针 → 清理」
+> 四步第一次在真实 runner 上跑过，探针是**门槛**（不通过即红）。
 | `two-instance`（13 step，`needs: e2e`） | mysql + redis 两个 service，jar 从主 job 的 artifact 取回，起 8080/8081 两个后端共用一个 Redis，先跑 `two-instance-presence.mjs`（跨实例**读**：在线 + 广播），再跑 `perf-multi-instance.mjs --concurrency 20`（跨实例**写**，v2.22.15 起**当门槛**） | 单独一个 job：主回归跑的是 `store=memory`，两种语义混在一个进程里会互相干扰。写探针需要 `mysql-client` 与量级数据，所以那两步先装客户端、灌 `tools/seed-load.sql`，跑完用 `tools/cleanup-load.sql` 收尾（`if: always()`） |
 
 **v2.22.4 的第一次真实跑（run #12）**：主 job 8 分 35 秒全绿（含量级数据 + 探针三步），
