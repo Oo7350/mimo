@@ -44,7 +44,7 @@ node e2e/warm-frontend.mjs http://localhost:5173 1   # 第二个参数是项目 
   预热失败不该让整轮变红，该红的事由用例去红。
 - 它顺手会打印每个路由的首帧毫秒；看板忽然从 1.8s 变成 18s，说明该查前端依赖或磁盘了。
 
-当前清单（**15 套 153 条 + 3 探针**，另有 probe-ui.mjs / perf-probe.mjs / perf-write.mjs / query-probe.mjs / perf-concurrent.mjs 五个单独跑的探针）：
+当前清单（**15 套 153 条 + 3 探针**，另有 probe-ui.mjs / perf-probe.mjs / perf-write.mjs / query-probe.mjs / perf-multi-instance.mjs / perf-concurrent.mjs 五个单独跑的探针）：
 
 | 套件 | 条数 | 覆盖 |
 |---|---|---|
@@ -68,12 +68,35 @@ node e2e/warm-frontend.mjs http://localhost:5173 1   # 第二个参数是项目 
 
 ```bash
 node e2e/two-instance-presence.mjs            # A:8080 / B:8081 共用一个 Redis
+
+# 跨实例「写」探针（v2.22.15）：两个进程共用一个 MySQL，一半请求打 A、一半打 B
+# 前置：两台后端都起着（:8080 / :8081）+ 灌过 tools/seed-load.sql（脚本会自己找「压测团队」）
+MYSQL_BIN=/path/to/mysql MIMO_DB_PASSWORD=*** node e2e/perf-multi-instance.mjs --concurrency 20
+node e2e/perf-multi-instance.mjs --concurrency 30 --rounds 2   # 更狠一档
+node e2e/perf-multi-instance.mjs --keep                        # 留着造出来的卡，方便手动看
 node e2e/two-instance-presence.mjs --local    # 反向对照：探针实例用 MIMO_REALTIME_STORE=memory
 ```
 
 `two-instance-presence.mjs` 用 STOMP 客户端连 B 实例，然后问 A 实例的
 `/teams/{id}/presence`、通过 A 发团队聊天，验证"跨实例在线"与"跨实例广播"；
 `--local` 模式把 A 换成进程内实现，同样的两项**应当不成立**——用来证明测的是真共享。
+
+#### `perf-multi-instance.mjs` 断言什么（v2.22.15）
+
+跨实例**写**路径：一半请求打 A、一半打 B，两个进程共用一个 MySQL。五个场景 13 条断言：
+
+| 场景 | 断言 | 为什么不是"看着像"就行 |
+|---|---|---|
+| S1 抢编号 | 库里行数对得上、编号唯一、编号连号 | 判据**以库为准**（按标题回查 `issues`），不信响应——上一轮 BUG-180 就是响应丢了、库里其实全在 |
+| S2 抢排序位（不同位置） | 全部落到目标列、列内排序位不重复 | 位置对不上是并发挪动的必然结果，只作观察行打印，不当断言 |
+| S2b 抢同一个位置 | 全部成功且**不留并列排序位** | 两个进程同时钉第 0 位，是"同列插入被串行化"这件事的最小复现 |
+| S3 抢同一张卡 | 不 500、连接不断、最终列与状态自洽、计时没被写坏 | 同一行被两台机器抢着改，最终状态必须能自圆其说 |
+| S4 混合移动 | 全部成功、死锁 +0、一次移动仍只落**一条**活动日志 | 日志放大是写路径最容易被忽略的退化 |
+| S5 AI 额度 | 两台实例报的「已用次数」都等于库里那次 | 限额记在进程里时两台各报各的（BUG-181） |
+
+跑之前要有：两台后端（`MIMO_API_A` / `MIMO_API_B`，默认 `http://localhost:8080/api` 与 `:8081/api`）、
+一个 MySQL 客户端（`MYSQL_BIN`）、库里的「压测团队」（`tools/seed-load.sql`）。没有「压测团队」时脚本
+**直接 exit 2**，不会去动真实项目。跑完会删掉自己造的卡（`--keep` 可保留）。
 
 > **套件不是彼此独立的**：它们共用同一个开发库。曾经出现过"单独跑绿、连起来红"——
 > `admin-flow` 挑了"最后一个成员列"，而别的套件注册的空闲账号正好排在最后（BUG-118）。
@@ -152,7 +175,7 @@ CI：`.github/workflows/e2e.yml`，**已在真实 runner 上跑通**（v2.22.3 �
 | job | 干什么 | 说明 |
 |---|---|---|
 | `e2e`（19 step） | 原链路 + 末尾「造量级数据 → 性能探针 → 清量级数据」 | 探针只出数字、**不设门槛**（机器规格会变，设成红线只会随机红） |
-| `two-instance`（9 step，`needs: e2e`） | mysql + redis 两个 service，jar 从主 job 的 artifact 取回，起 8080/8081 两个后端共用一个 Redis，跑 `two-instance-presence.mjs` | 单独一个 job：主回归跑的是 `store=memory`，两种语义混在一个进程里会互相干扰 |
+| `two-instance`（13 step，`needs: e2e`） | mysql + redis 两个 service，jar 从主 job 的 artifact 取回，起 8080/8081 两个后端共用一个 Redis，先跑 `two-instance-presence.mjs`（跨实例**读**：在线 + 广播），再跑 `perf-multi-instance.mjs --concurrency 20`（跨实例**写**，v2.22.15 起**当门槛**） | 单独一个 job：主回归跑的是 `store=memory`，两种语义混在一个进程里会互相干扰。写探针需要 `mysql-client` 与量级数据，所以那两步先装客户端、灌 `tools/seed-load.sql`，跑完用 `tools/cleanup-load.sql` 收尾（`if: always()`） |
 
 **v2.22.4 的第一次真实跑（run #12）**：主 job 8 分 35 秒全绿（含量级数据 + 探针三步），
 `two-instance` **红在第 7 步「灌演示账号」**——我把顺序写成了"先灌种子再起后端"，

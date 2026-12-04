@@ -1,10 +1,21 @@
 # CLAUDE.md
 
+> **当前状态（v2.22.15 · BUG-181 已收口）** — 后端 **294 项（39 个测试类）**单测全绿；e2e **15 套 153 检查点 + 3 探针**全绿（另有 `two-instance` 单独 job，**现在也验写路径**）；空库启动自动建 **40 张表**、跑 **31 个迁移脚本**；Bug 账 **181 条全修**（Critical 6 / High 55 / Medium 72 / Low 48）、KNOWN **0**。**跨实例写这轮才第一次量**（新探针 `e2e/perf-multi-instance.mjs`，A/B 各一半请求、共用一个 MySQL、五个场景 13 条断言）：建卡 40/40 编号唯一且连号、拖拽（不同位置 / 同一位置）全成功且列内排序位不重号、抢同一张卡 12/12 无 500、MOVE 日志 +20 没放大、死锁 +0 —— 写路径在两个进程上**站得住**。唯一红的是 **BUG-181（Medium）**：AI 每日额度记在 `AiService` 的 `ConcurrentHashMap` 里，两个实例各算一份（用户能用 2 倍额度、`/api/ai/usage` 的数随问到哪台而变、重启清零）；迁移 **V31** 建 `ai_usage_daily`（一人一天一行、唯一键）+ `INSERT ... ON DUPLICATE KEY UPDATE used = used + 1`，修后两台实例都报 `used=3 / remaining=97`。顺手把一条老"没做"量成了"不会发生"：「并发钉同一位会留下并列排序位」——单实例 40 并发 × 2 轮、跨实例 40 并发 × 2 轮并列**始终 0**（腾地方那句区间 UPDATE 的 next-key 锁本来就把同列插入串行化了），为此加过的列锁**已撤掉**，改由探针断言钉住。查询条数、写路径、前端尺子维持上一轮水平（我的工作台 19、全员任务流 18、`activity_logs` 5 个索引、一次写 1 条日志、`probe-ui --gate` 四项全 0）。
+>
+> **这一轮（v2.22.15）在干什么**：上一轮收尾写的下一步是「① 跨实例并发：两个进程同时写同一个项目」。单实例的并发能靠进程里的东西（请求级行缓存、代理、重试）兜住一半，跨进程只剩数据库自己（唯一键、行锁、`LAST_INSERT_ID` 的会话归属），而"接口 500 但单机复现不出来"多半待在这条缝里。做法照旧：**先造尺子，再让数字决定改什么**。① 新探针 `e2e/perf-multi-instance.mjs`：一半请求打 :8080、一半打 :8081，五个场景（抢编号 / 抢排序位（不同位置 + 同一个位置）/ 抢同一张卡 / 快照与日志 / AI 额度），判据一律**以库为准**、每个请求一条新连接（`Connection: close`，沿用 BUG-180 的教训）。② **接进 CI**：`two-instance` job 以前只验"读"（跨实例在线、跨实例广播），现在补「装 mysql-client → 灌量级数据 → 跑跨实例写探针（**当门槛**）→ 清理」，失败把 `FAIL` 行打成注解（`if: failure() || cancelled()`）。③ **BUG-181**：限额这类计数记在进程里就等于没有——两个实例各算一份，界面上的「剩余次数」还随负载均衡变。落库（V31）+ 原子 +1 之后两台报同一个数。④ **一条"没做"被量成了"不会发生"**：并列排序位真去量是 0，多出来的列锁只会白付延迟，撤掉、改成探针断言。**教训**：上一轮是"没复现就不算修好"，这一轮补另一半——**没复现就别急着修**。⑤ **仍然没做到**：`checkQuota` 是"先读再写"，两台机器同一瞬间各自读到 99 会双双放行，极端并发下可能多用一两次（比"各算一份"收窄两个数量级）；要硬上限得把"占额度"做成一次原子操作，记在 bug-log 里。
+>
+> **写这一段的规矩**：「当前状态」只放当轮的数字与结论，条目化、别超过 10 行；完整经过写进 `bug-log.md` 版本段，原文塞进下面的 `<details>` 折叠起来——**不删**。这样新加一段不用重写上面全部内容。
+
+<details>
+<summary>v2.22.14 的「当前状态」段（原样保留，不删）</summary>
+
 > **当前状态（v2.22.14 · BUG-173~180 已收口）** — 后端 **292 项（39 个测试类）**单测全绿；e2e **15 套 153 检查点 + 3 探针**全绿（另有 `two-instance` 单独 job）；空库启动自动建 **39 张表**、跑 **29 个迁移脚本**；Bug 账 **180 条全修**（Critical 6 / High 55 / Medium 71 / Low 48）、KNOWN **0**；**并发写这轮才第一次量**（新探针 `e2e/perf-concurrent.mjs`，20 并发 × 2 轮）：修前同一项目同时建卡 **7/20、13 个 500**，修后 **40/40**；同批移动 18/20 → **20/20**；40 并发 × 3 轮 **12/12 断言全绿**（建卡 p95 909ms / 移动 1221ms）。三处根因各一句：编号从「MAX+1」换成**序列表原子自增**（迁移 **V29**，`issue_key_sequences`）；统计快照挪到**事务提交之后**（派生数据不许否掉用户的写）；`sortOrder` 现在会**给别人腾位**（`shiftSortOrdersFrom`，拖到列顶真的排第一）。死锁在 **Controller 层重试 3 次**（事务外），三次都用尽才如实报 409「并发冲突…请重试」。查询条数、写路径、前端尺子维持上一轮水平（我的工作台 19、全员任务流 18、`activity_logs` 5 个索引、一次写 1 条日志、`probe-ui --gate` 四项全 0）；CI：**#58 / #59 / #60 / #61 连续全绿**（12m20s / 12m08s / 9m51s / 10m16s）。
 >
 > **这一轮（v2.22.14）在干什么**：上一轮收尾的"还没做"里有一条一直搁着——写路径的**并发**压力。串行的 `perf-write` 只证明"一次写多快"，证明不了抢号、抢排序位、抢同一份快照行、死锁这些只在同时发生时才出现的事。所以先造尺子：`e2e/perf-concurrent.mjs` 四个并发场景 + 一条串行语义检查，一跑就红，四个 BUG 全是它指出来的。① **BUG-173（High）**：`MAX+1` 让同一瞬间的请求算出同一个号，一起往 `uk_issue_key` 上插 → 间隙锁互等成死锁，而分配器只 catch 了撞键 → **13/20 是 500**；换取号方式（不是加大重试——死锁是事务级回滚，重试救不了）。② **BUG-174**：一次拖动曾在同一事务里重算整份交付快照（先删后插 8 行），并发时抢锁牺牲掉的是用户的移动；挪到 `afterCommit`。③ **BUG-175**：`sortOrder` 原样写库不挪别人 → "拖到最上面"显示在最下面（界面撒谎）；加了一句 UPDATE。④ **BUG-176**：挪位让锁顺序更易绕成环 → Controller 层事务外重试。单测 276 → **292**，迁移 28 → **30**，表 38 → 39。收尾时又挖出 **BUG-178（High）**：把库清干净重灌量级数据后 S1 只剩 **9/20**——`issue_key_sequences` 里**行不存在**时，20 条 upsert 全压在一个还不存在的唯一键上，间隙锁互等成死锁；修法是「行必须早于并发存在」（迁移 `V30` 补齐所有项目 + 建项目时 `initIssueSeq` + SQL 种子末尾回填）+ `ConcurrentWriteRetry` 兜底，修后 12/12、40/40。最后还有 **BUG-179（Medium，尺子侧）**：只改文档的 run #66 卡在「跑全部 e2e」、静默 40 分钟被取消且零现场 → `run-all.mjs` 加单套看门狗（默认 6 分钟、SIGKILL、说清"卡住了不是断言失败"），注解与产物改成 `failure() || cancelled()`。再往后 **BUG-180（Medium，尺子侧）**：run #67 的并发探针红在`TypeError: terminated` 与"编号有空洞"，而库里 40 行都在 —— 修法是 `Connection: close` + S1 **以库为准**。**run #68（`0e95d44`）两个 job 全绿**（`e2e` 9m35s 含并发探针 / `two-instance` 2m06s）。推送后 CI run #63 红了一次（**BUG-177**，用例侧）：`验收矩阵` 的 K 用固定 `sleep(3000)` 等「待我处理」那一行，runner 慢一点就是"行=0"，而且失败详情缩进在 `FAIL` 下一行、注解只捞 `FAIL` 开头的行 → 现场丢了；改成等行出现/消失 + 一行带现场，本机连跑 2 次 13/13，**没在 runner 上复现，不声称确认根因**。
 >
-> **写这一段的规矩**：「当前状态」只放当轮的数字与结论，条目化、别超过 10 行；完整经过写进 `bug-log.md` 版本段，原文塞进下面的 `<details>` 折叠起来——**不删**。这样新加一段不用重写上面全部内容。
+
+</details>
+
 
 <details>
 <summary>v2.22.13 的「当前状态」段（原样保留，不删）</summary>
@@ -263,7 +274,7 @@ vuedraggable 不吃 `locator.dragTo`）见 `e2e/README.md`。
 v2.22.2 之前这个文件叫 `db/init.sql` 且**从没被程序执行过**（BUG-123）。
 
 ```bash
-# 起后端即可（空库自建 39 张表）
+# 起后端即可（空库自建 40 张表）
 java -jar backend/mimo-app/target/mimo-app-1.0.0-SNAPSHOT.jar
 
 # 只有要演示账号/团队时才灌种子（含默认口令，生产别跑）
@@ -403,6 +414,27 @@ All v2.15 AI roadmap items are implemented; see `项目功能完善计划.md` §
 - **Board Sync Flow**: Drag → `PUT /api/board/issue/move` → backend updates issue + logs + WebSocket broadcast → all board subscribers receive event → optimistic UI update
 
 ## Version History
+
+### v2.22.15 — 两台机器同时写：跨实例探针 + AI 额度只有一份账（BUG-181）(2026-12-04)
+
+**做法（可复现）**：
+1. **先造尺子**：`e2e/perf-multi-instance.mjs` —— 一半请求打 A（`MIMO_API_A`，默认 `:8080`）、
+   一半打 B（`MIMO_API_B`，默认 `:8081`），共用一个 MySQL；五个场景 13 条断言：
+   S1 抢编号（跨实例建卡，按库回查唯一且连号）、S2 抢排序位（不同位置）、S2b 抢同一个位置
+   （都拖到第 0 位，断言不留并列排序位）、S3 抢同一张卡（12 个请求）、S4 快照与日志（MOVE +N、死锁 +0）、
+   S5 AI 额度（两台实例必须报同一个数）。跑法见 `e2e/README.md`。
+2. **接进 CI**：`.github/workflows/e2e.yml` 的 `two-instance` job 里，在「双实例验证」之后
+   加「装 mysql-client → 灌 `tools/seed-load.sql` → 跑跨实例写探针（门槛）→ 清理」，
+   失败注解覆盖 `two-instance-run.log` 与 `probe-multi.log`，产物也带上探针日志，
+   两步都用 `if: failure() || cancelled()`。
+3. **BUG-181 修法**：迁移 `V31__ai_usage_daily.sql` 建 `ai_usage_daily (user_id, usage_date, used)`，
+   唯一键 `uk_ai_usage_user_date`；`AiUsageMapper.addOne` = `INSERT ... ON DUPLICATE KEY UPDATE used = used + 1`，
+   `usedToday` 读当天那行；`AiService` 删掉 `ConcurrentHashMap`，`checkQuota`/`getRemainingQuota`/`recordUsage` 全部读库。
+4. **撤掉列锁**：曾经为"并列排序位"加过 `board_columns ... FOR UPDATE`，摘掉再量（单实例 40 并发 × 2 轮、
+   跨实例 40 并发 × 2 轮）并列始终 0 → 锁是白付的延迟，删掉；不变式改由探针断言
+   `并发拖到列顶不留并列排序位` 钉住。
+5. **数字**：单测 292 → **294**（+2 AI 额度）；迁移 30 → **31**；表 39 → **40**；e2e 153 检查点不变；
+   单独跑的探针 5 → **6** 支（`probe-ui` / `perf-probe` / `perf-write` / `query-probe` / `perf-concurrent` / `perf-multi-instance`）。
 
 ### v2.22.14 — 二十个人同时点：并发下的 500、慢半拍的排序位、被统计否掉的写（BUG-173~176）(2026-12-03)
 

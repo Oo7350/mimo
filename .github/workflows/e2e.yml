@@ -461,18 +461,55 @@ jobs:
           set -o pipefail
           node e2e/two-instance-presence.mjs 2>&1 | tee two-instance-run.log
 
-      - name: 双实例失败原因写进注解
-        if: failure()
+      # ---------------------------------------------------------------- 跨实例写（v2.22.15）
+      # 为什么加这一步：`two-instance` 以前只验"读"（在线状态、广播），**写路径一次都没在
+      # 两个进程上量过**。而线上"接口 500 但单机复现不出来"多数落在这条缝里：单实例能靠进程内的
+      # 行缓存/代理兜住的地方，跨进程只剩数据库自己（唯一键、行锁、LAST_INSERT_ID 的会话归属）。
+      - name: 装 MySQL 客户端（跨实例写探针要读 InnoDB 锁计数与落库结果）
         run: |
-          if [ ! -f two-instance-run.log ]; then
-            echo "::error::two-instance-run.log 不存在，脚本没跑起来"; exit 0
-          fi
-          tail -5 two-instance-run.log | while IFS= read -r line; do
-            echo "::error::${line:0:900}"
+          command -v mysql >/dev/null && mysql --version || (
+            sudo apt-get update -qq && sudo apt-get install -y -qq mysql-client
+          )
+
+      - name: 造量级测试数据（跨实例写探针只打量级数据）
+        run: |
+          docker exec -i ${{ job.services.mysql.id }} \
+            mysql -umimo -pmimo123 --default-character-set=utf8mb4 mimo \
+            < tools/seed-load.sql
+
+      - name: 跨实例写探针（两个进程同时写同一项目，断言不通过即红）
+        run: |
+          set -o pipefail
+          MYSQL_BIN="$(command -v mysql)" MIMO_DB_PASSWORD=mimo123 \
+            node e2e/perf-multi-instance.mjs --concurrency 20 2>&1 | tee probe-multi.log
+
+      - name: 双实例失败原因写进注解
+        if: failure() || cancelled()
+        run: |
+          for f in two-instance-run.log probe-multi.log; do
+            if [ -f "$f" ]; then
+              grep -E "FAIL |---|=== " "$f" | tail -6 | while IFS= read -r line; do
+                echo "::error::${line:0:900}"
+              done
+            fi
+          done
+          for f in two-instance-run.log probe-multi.log; do
+            if [ -f "$f" ]; then
+              tail -3 "$f" | while IFS= read -r line; do
+                echo "::error::${line:0:900}"
+              done
+            fi
           done
 
+      - name: 清理量级测试数据
+        if: always()
+        run: |
+          docker exec -i ${{ job.services.mysql.id }} \
+            mysql -umimo -pmimo123 --default-character-set=utf8mb4 mimo \
+            < tools/cleanup-load.sql || true
+
       - name: 失败时留存日志
-        if: failure()
+        if: failure() || cancelled()
         uses: actions/upload-artifact@v4
         with:
           name: two-instance-logs
@@ -480,4 +517,5 @@ jobs:
             backend-a.log
             backend-b.log
             two-instance-run.log
+            probe-multi.log
           if-no-files-found: ignore

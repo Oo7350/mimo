@@ -1,6 +1,7 @@
 package com.mimo.ai;
 
 import com.mimo.ai.dto.AiChatRequest;
+import com.mimo.mapper.AiUsageMapper;
 import com.mimo.ai.dto.AiChatResponse;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -16,7 +17,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyDouble;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -32,6 +36,10 @@ class AiServiceTest {
     @Mock
     private AiProvider aiProvider;
 
+    /** 每日用量现在记在库里（V31），所以这里换成 mapper 的桩 */
+    @Mock
+    private AiUsageMapper aiUsageMapper;
+
     private AiService aiService;
 
     private static AiChatRequest req() {
@@ -40,7 +48,7 @@ class AiServiceTest {
 
     @BeforeEach
     void setUp() {
-        aiService = new AiService(aiProvider);
+        aiService = new AiService(aiProvider, aiUsageMapper);
         ReflectionTestUtils.setField(aiService, "dailyLimitPerUser", 100);
     }
 
@@ -78,7 +86,39 @@ class AiServiceTest {
 
         assertThat(response.hasError()).isFalse();
         assertThat(response.getContent()).isEqualTo("润色后的描述");
-        assertThat(aiService.getRemainingQuota(2L)).isEqualTo(99);
+        // 用量写库：恰好 +1 一次
+        verify(aiUsageMapper, times(1)).addOne(2L);
+    }
+
+    /**
+     * 限额只有一份账（v2.22.15）。
+     *
+     * 为什么这条要单独钉：以前用量记在 `AiService` 的 `ConcurrentHashMap` 里，
+     * 两台实例各算一份 —— 用户实际能用 2 倍额度，界面上「剩余次数」还随"问到哪个实例"变。
+     * 现在两个 AiService（= 两个进程）读的是同一个 mapper，看到的一定是同一个数。
+     */
+    @Test
+    void quotaIsSharedBetweenInstances() {
+        when(aiUsageMapper.usedToday(7L)).thenReturn(42);
+
+        AiService instanceB = new AiService(aiProvider, aiUsageMapper);
+        // 两个进程读同一份配置（限额），只是各自跑在自己的 JVM 里
+        ReflectionTestUtils.setField(instanceB, "dailyLimitPerUser", 100);
+
+        assertThat(aiService.getRemainingQuota(7L)).isEqualTo(58);
+        assertThat(instanceB.getRemainingQuota(7L)).isEqualTo(58);
+    }
+
+    @Test
+    void quotaExhaustedRefusesWithoutRecordingAnotherUse() {
+        when(aiProvider.isConfigured()).thenReturn(true);
+        when(aiUsageMapper.usedToday(8L)).thenReturn(100);
+
+        AiChatResponse response = aiService.chatWithQuota(8L, req());
+
+        assertThat(response.hasError()).isTrue();
+        assertThat(response.getContent()).contains("已达上限");
+        verify(aiUsageMapper, never()).addOne(anyLong());
     }
 
     @Test

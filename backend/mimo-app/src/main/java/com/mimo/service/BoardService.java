@@ -160,6 +160,16 @@ public class BoardService {
         // 工作流校验：如果项目定义了该类型的工作流，检查转换是否合法
         workflowService.validateTransition(issue, oldColumnId, targetColumnId, operatorId);
 
+        // 这里**没有**再加一把列锁（v2.22.15 量过之后决定不加）。
+        // 曾经担心"两张卡同时拖到第 0 位会都写成 0"（并列排序位），于是加过
+        // `SELECT ... FROM board_columns WHERE id=? FOR UPDATE`。摘掉再量：
+        // 单实例 40 并发 × 2 轮、跨实例 40 并发 × 2 轮，并列排序位**始终是 0**——
+        // 因为下面这条 shiftSortOrdersFrom 是对"目标列里 >= 位置"的区间 UPDATE，
+        // InnoDB 会给这段区间加 next-key 锁，同列插入本来就被它串行化了。
+        // 也就是说并列这件事从来不是"没做"，而是**量了不成立**；锁只会白付延迟。
+        // 现在这条不变式由探针钉着（`并发拖到列顶不留并列排序位`）：
+        // 哪天漏了会红在探针上，而不是靠一把多余的锁兜着。
+
         // 先给"插进第 sortOrder 位"腾地方，再写自己（v2.22.14）。
         // 以前原样写前端给的 sortOrder，于是"拖到最上面"会和原位那张共用排序位，
         // 并列时按取出的顺序显示 —— 用户看到的是卡片没上去（界面在撒谎，只是平时不盯着看）。

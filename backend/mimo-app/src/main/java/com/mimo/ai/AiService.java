@@ -3,12 +3,11 @@ package com.mimo.ai;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mimo.ai.dto.AiChatRequest;
 import com.mimo.ai.dto.AiChatResponse;
+import com.mimo.mapper.AiUsageMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
-
-import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * AI 服务层 - 统一入口
@@ -26,11 +25,17 @@ public class AiService {
 
     private final AiProvider aiProvider;
 
+    /**
+     * 每日用量存在**库里**而不是进程里（v2.22.15）。
+     *
+     * <p>原来这里是 `ConcurrentHashMap<Long, Integer>`：单进程时够用，一部署两个实例就各算一份——
+     * 用户实际能用 2 倍额度，`/api/ai/usage` 给出的「剩余次数」还会随"问到哪个实例"变，
+     * 重启更是直接清零。限额这种东西必须只有一份账。
+     */
+    private final AiUsageMapper aiUsageMapper;
+
     @Value("${ai.daily-limit-per-user:100}")
     private int dailyLimitPerUser;
-
-    /** 用户当日用量计数 (userId → count) */
-    private final ConcurrentHashMap<Long, Integer> dailyUsage = new ConcurrentHashMap<>();
 
     /**
      * 普通对话
@@ -158,7 +163,7 @@ public class AiService {
      * 获取用户剩余用量
      */
     public int getRemainingQuota(Long userId) {
-        int used = dailyUsage.getOrDefault(userId, 0);
+        int used = aiUsageMapper.usedToday(userId);
         return Math.max(0, dailyLimitPerUser - used);
     }
 
@@ -177,11 +182,10 @@ public class AiService {
     }
 
     private boolean checkQuota(Long userId) {
-        int used = dailyUsage.getOrDefault(userId, 0);
-        return used < dailyLimitPerUser;
+        return aiUsageMapper.usedToday(userId) < dailyLimitPerUser;
     }
 
     private void recordUsage(Long userId) {
-        dailyUsage.merge(userId, 1, Integer::sum);
+        aiUsageMapper.addOne(userId);
     }
 }

@@ -349,8 +349,10 @@ console.log("\n── S2 抢排序位：多张卡同时拖进同一列 ──");
     landed === okIds.length && okIds.length > 0,
     `目标列里找到 ${landed}/${okIds.length} 张`,
   );
-  // 并发同时钉在同一个位置，理论上仍可能并列（服务端只保证"单个请求把别人挪开"）。
-  // 这里如实报数字，但**不作为失败**——单机并发钉同一位不是用户会做的事，也不影响数据正确性。
+  // 并发同时钉在同一个位置会不会留下并列排序位（v2.22.15 起是**断言**）。
+  // 以前这里是"如实报数字但不判红"，因为两张卡同时看到"列里没别人"、都写 0 是必然的；
+  // 服务端"给别人腾地方"那句区间 UPDATE 会把同列的插入串行化，所以这件事不该发生——
+  // 用户看到的是自己那张没上去。
   const batchedDup = okIds.length
     ? sqlScalar(
         `SELECT IFNULL(SUM(c - 1), 0) FROM (SELECT sort_order, COUNT(1) c FROM issues ` +
@@ -358,8 +360,10 @@ console.log("\n── S2 抢排序位：多张卡同时拖进同一列 ──");
           `GROUP BY sort_order HAVING c > 1) t`,
       )
     : 0;
-  console.log(
-    `  （观察）这批卡之间并列排序位 ${batchedDup} 个 —— 并发钉同一位的极端情形，不判红`,
+  record(
+    "并发拖到列顶不留并列排序位（同列插入被区间锁串行化）",
+    okIds.length > 0 && batchedDup === 0,
+    `${okIds.length} 张卡，并列排序位 ${batchedDup} 个`,
   );
   record(
     "并发移动没有因为抢排序位而失败",
