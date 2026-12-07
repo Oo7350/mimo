@@ -20,6 +20,41 @@
     <!-- Hover 快捷操作 -->
     <Transition name="actions-fade">
       <div v-if="hovering" class="issue-card__actions" @click.stop @mousedown.stop>
+        <!-- 「这一步能推到哪 / 缺什么」（v2.22.19）：以前只有拖过去被拦下才知道，
+             规则写在设计器里、拦的理由藏在拖拽失败里，看板上没有任何预告 -->
+        <el-popover placement="right" :width="300" trigger="click" @show="loadRoute">
+          <template #reference>
+            <button
+              class="issue-card__action issue-card__action--route"
+              data-test="card-route"
+              title="这一步能推到哪"
+              aria-label="这一步能推到哪"
+              @click.stop
+            >
+              <el-icon :size="14"><Guide /></el-icon>
+            </button>
+          </template>
+          <div class="route-panel" data-test="card-route-panel">
+            <div class="route-panel__title">这一步能推到哪</div>
+            <div v-if="routeLoading" class="route-panel__hint">正在算…</div>
+            <template v-else-if="routeItems.length">
+              <div
+                v-for="item in routeItems"
+                :key="item.toColumnId"
+                :class="['route-panel__row', { 'is-blocked': !item.allowed }]"
+                :data-allowed="item.allowed ? '1' : '0'"
+              >
+                <span class="route-panel__mark">{{ item.allowed ? '✓' : '✗' }}</span>
+                <span class="route-panel__text">
+                  <template v-if="item.allowed">可以推到「{{ item.toColumnName }}」</template>
+                  <template v-else>推不到「{{ item.toColumnName }}」：{{ item.reason || '条件不满足' }}</template>
+                </span>
+              </div>
+              <div class="route-panel__foot">带「✗」的只能等条件补齐；具体规则在项目 →「工作流」里</div>
+            </template>
+            <div v-else class="route-panel__hint">{{ routeEmptyText }}</div>
+          </div>
+        </el-popover>
         <el-tooltip v-if="!isDone" content="标记完成" placement="top">
           <button class="issue-card__action issue-card__action--done" @click.stop="$emit('complete', issue)">
             <el-icon :size="14"><Check /></el-icon>
@@ -41,15 +76,63 @@ import type { IssueCard } from '@/types'
 import StoryCard from './story/StoryCard.vue'
 import BugCard from './bug/BugCard.vue'
 import TaskCard from './task/TaskCard.vue'
-import { EditPen, Check, Timer } from '@element-plus/icons-vue'
+import { EditPen, Check, Timer, Guide } from '@element-plus/icons-vue'
 import { useIssueTimer } from '@/composables/useIssueTimer'
+import { getAvailableTransitions } from '@/api/workflow'
 
-const props = defineProps<{ issue: IssueCard }>()
+const props = defineProps<{ issue: IssueCard; projectId?: number }>()
 defineEmits<{
   click: [issue: IssueCard]
   edit: [issue: IssueCard]
   complete: [issue: IssueCard]
 }>()
+
+// ===== 「这一步能推到哪 / 缺什么」（v2.22.19） =====
+// 后端 /workflow/transitions 本来就逐条给了 allowed + reason（含"验收标准还差几项"这类），
+// 以前只有拖拽被拦下时前端才调它；现在点卡片上那个路牌就能先看一眼。
+type RouteItem = { toColumnId: number; toColumnName: string; allowed: boolean; reason?: string }
+const routeItems = ref<RouteItem[]>([])
+/** 初值是 true：第一帧还没有答案，此时说"没有配下一步"就是撒谎（这轮 e2e 就是这么抓到它的） */
+const routeLoading = ref(true)
+const routeFailed = ref(false)
+/** 缓存键：同一个 id + 同一列才算"同一份规则"，卡片换列后要重新算 */
+let routeLoadedFor = ''
+
+const routeEmptyText = computed(() => {
+  if (routeFailed.value) return '算不出来（接口报错），稍后再试'
+  return '这一步没有配下一步 —— 需要项目管理员在「工作流」里连线'
+})
+
+async function loadRoute() {
+  const key = `${props.issue.id}:${props.issue.columnId}`
+  if (routeLoadedFor === key) {
+    routeLoading.value = false
+    return
+  }
+  const projectId = props.projectId ?? props.issue.projectId
+  if (!projectId) {
+    routeFailed.value = true
+    routeItems.value = []
+    return
+  }
+  routeLoading.value = true
+  routeFailed.value = false
+  try {
+    const res = await getAvailableTransitions(
+      projectId,
+      props.issue.type || 'TASK',
+      props.issue.columnId,
+      props.issue.id
+    )
+    routeItems.value = (res?.data || []) as RouteItem[]
+    routeLoadedFor = key
+  } catch {
+    routeFailed.value = true
+    routeItems.value = []
+  } finally {
+    routeLoading.value = false
+  }
+}
 
 // 进行中自动计时（v2.16.0）
 const {
@@ -166,5 +249,63 @@ const hovering = ref(false)
 .actions-fade-leave-to {
   opacity: 0;
   transform: translateY(-6px) scale(0.85);
+}
+
+/* 「这一步能推到哪」面板（v2.22.19） */
+.issue-card__action--route:hover {
+  color: var(--color-warning, #f59e0b);
+}
+
+.route-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.route-panel__title {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: var(--text-primary);
+}
+
+.route-panel__row {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-regular);
+
+  &.is-blocked {
+    color: var(--text-secondary);
+  }
+}
+
+.route-panel__mark {
+  flex: none;
+  width: 14px;
+  text-align: center;
+  font-weight: 700;
+}
+
+.route-panel__text {
+  flex: 1;
+  word-break: break-word;
+}
+
+.route-panel__hint {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.route-panel__foot {
+  margin-top: 2px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border-color-light);
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-muted);
 }
 </style>

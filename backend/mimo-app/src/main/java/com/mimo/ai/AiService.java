@@ -83,17 +83,19 @@ public class AiService {
         if (!aiProvider.isConfigured()) {
             return AiChatResponse.error(MSG_NOT_CONFIGURED);
         }
-        if (!checkQuota(userId)) {
-            return AiChatResponse.error("今日 AI 使用次数已达上限 (" + dailyLimitPerUser + "次)");
+        // 先占后退（v2.22.19）：占额度与判断上限是同一条语句，占不到就直接拒
+        if (!reserveQuota(userId)) {
+            return AiChatResponse.error(overQuotaMessage());
         }
         AiChatResponse response;
         try {
             response = chat(request);
         } catch (AiUnavailableException e) {
+            // 调用没成功就把刚占的那一次还回去——"失败不扣配额"是既有承诺，不能因为改了顺序就变
+            releaseQuota(userId);
             log.warn("AI 不可用, userId={}: {}", userId, e.getMessage());
             return AiChatResponse.error(e.getMessage());
         }
-        recordUsage(userId);
         return response;
     }
 
@@ -113,18 +115,18 @@ public class AiService {
             callback.onText(MSG_NOT_CONFIGURED, true);
             return false;
         }
-        if (!checkQuota(userId)) {
-            callback.onText("今日 AI 使用次数已达上限 (" + dailyLimitPerUser + "次)", true);
+        if (!reserveQuota(userId)) {
+            callback.onText(overQuotaMessage(), true);
             return false;
         }
         try {
             chatStream(request, callback);
         } catch (AiUnavailableException e) {
+            releaseQuota(userId);
             log.warn("AI 流式对话不可用, userId={}: {}", userId, e.getMessage());
             callback.onText(e.getMessage(), true);
             return false;
         }
-        recordUsage(userId);
         return true;
     }
 
@@ -181,11 +183,22 @@ public class AiService {
         return text.length() <= 300 ? text : text.substring(0, 300) + "…";
     }
 
-    private boolean checkQuota(Long userId) {
-        return aiUsageMapper.usedToday(userId) < dailyLimitPerUser;
+    /**
+     * 占一次额度。占到了 true，今天已经用满返回 false。
+     *
+     * <p>⚠ 这里**故意**不是"先查再用"：`usedToday() &lt; limit` 之后到 +1 之间是窗口期，
+     * 只剩 1 次时 N 个并发能全过（bug-log v2.22.19 有实测数字）。判断和 +1 必须在
+     * 同一条 SQL 里，才不会出现"界面上写着还剩 0 次，却还能用"。
+     */
+    private boolean reserveQuota(Long userId) {
+        return aiUsageMapper.reserveOne(userId, dailyLimitPerUser) > 0;
     }
 
-    private void recordUsage(Long userId) {
-        aiUsageMapper.addOne(userId);
+    private void releaseQuota(Long userId) {
+        aiUsageMapper.releaseOne(userId);
+    }
+
+    private String overQuotaMessage() {
+        return "今日 AI 使用次数已达上限 (" + dailyLimitPerUser + "次)";
     }
 }

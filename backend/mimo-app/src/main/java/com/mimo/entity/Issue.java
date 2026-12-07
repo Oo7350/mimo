@@ -57,4 +57,7 @@ public class Issue {
     private LocalDateTime updatedAt;
     @TableLogic
     private Integer deleted;
+
+    /** 逻辑删除的时间（v2.22.19）：保留期从这一刻算，物理清理脚本按它筛。 */
+    private LocalDateTime deletedAt;
 }

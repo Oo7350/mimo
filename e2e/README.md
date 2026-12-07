@@ -44,7 +44,7 @@ node e2e/warm-frontend.mjs http://localhost:5173 1   # 第二个参数是项目 
   预热失败不该让整轮变红，该红的事由用例去红。
 - 它顺手会打印每个路由的首帧毫秒；看板忽然从 1.8s 变成 18s，说明该查前端依赖或磁盘了。
 
-当前清单（**17 套 187 条 + 3 探针**，另有 probe-ui.mjs / perf-probe.mjs / perf-write.mjs / query-probe.mjs / perf-multi-instance.mjs / perf-concurrent.mjs 六支单独跑的探针）：
+当前清单（**17 套 191 条 + 3 探针**，另有 probe-ui.mjs / perf-probe.mjs / perf-write.mjs / query-probe.mjs / perf-multi-instance.mjs / perf-concurrent.mjs 六支单独跑的探针）：
 
 | 套件 | 条数 | 覆盖 |
 |---|---|---|
@@ -53,10 +53,10 @@ node e2e/warm-frontend.mjs http://localhost:5173 1   # 第二个参数是项目 
 | `review-matrix.mjs` | 13 | 验收权限矩阵（谁能通过/打回/提交） |
 | `next-step.mjs` | 6 | 详情页「下一步」建议 |
 | `chain-links.mjs` | 5 | 链路口径一致性 |
-| `workflow-guard.mjs` | 19 | 工作流转换守卫（含节点责任人 / 多终态 / 前提条件：评论·截止日期·附件 / 未知配置被拒，v2.22.18） |
+| `workflow-guard.mjs` | 21 | 工作流转换守卫（含节点责任人 / 多终态 / 前提条件：评论·截止日期·附件 / 未知配置被拒 / 卡片上的「这一步缺什么」预览，v2.22.19） |
 | `workflow-canvas.mjs` | 11 | 工作流画布：自由节点投影成列 + 拖连线 + 前提条件（下拉里真有 5 条） |
 | `board-column-settings.mjs` | 17 | 看板列设置：改名不改语义 / 终态开关 / 新建列 / 有卡的列删不掉（v2.22.16） |
-| `board-column-order.mjs` | 8 | 看板列顺序：拖列换顺序落库、刷新仍在、**卡片拖拽没被抢走**（v2.22.17） |
+| `board-column-order.mjs` | 10 | 看板列顺序：拖列换顺序落库、刷新仍在、**卡片拖拽没被抢走**（v2.22.17） |
 | `sprint-plan-empty.mjs` | 6 | 迭代规划的空态说清三种原因并给出路（v2.22.1，BUG-122） |
 | `admin-flow.mjs` | 26 | 管理员视角（徽标/全员流/分页/筛选/趋势/抽屉/主题/权限/代提交） |
 | `presence.mjs` | 4 | 在线人数按会话算 |
@@ -1043,13 +1043,13 @@ Playwright 装在仓库外时靠 `PLAYWRIGHT_MODULE` 指过去；直接装在仓
 - 配置了真实 Key 后的 AI 正常返回路径（RAG 引用质量、AI Sprint 规划）
 - 多角色验收矩阵（`main-chain.mjs` 目前只跑"创建者 + 一名管理员"这一种角色组合）
 
-## 看板列顺序（`board-column-order.mjs`，v2.22.17）
+## 看板列顺序（`board-column-order.mjs`，v2.22.17 / v2.22.19）
 
 ```bash
 node e2e/board-column-order.mjs http://localhost:5173
 ```
 
-盯着 "看板上拖整列换顺序" 这件事真的生效，而不是"拖拽动画播了"。8 条断言：
+盯着 "看板上换列顺序" 这件事真的生效，而不是"拖拽动画播了"。10 条断言：
 
 | 断言 | 判据 |
 |---|---|
@@ -1060,6 +1060,8 @@ node e2e/board-column-order.mjs http://localhost:5173
 | 库里的 `sort_order` 是 `0..n-1` 连续递增 | 同上 |
 | 刷新页面后新顺序还在 | reload 后重新读列名 |
 | 拖回原位：界面与库都回到跑之前的顺序 | 两边同时比对 |
+| 点列头「左移」按钮也能换位（v2.22.19，键盘可达） | 界面列名数组 + `GET /board/1`（**以库为准**） |
+| 第一列的「左移」/ 最后一列的「右移」是 `disabled` | `isDisabled()` |
 | 拖列用的把手没抢走卡片拖拽 | 拖一张卡后，**库里那张卡的 `column_id`** 是否换到目标列 |
 
 收尾两条保险：`finally` 里用 `PUT /board/column/sort` 把列顺序写回跑之前的样子；

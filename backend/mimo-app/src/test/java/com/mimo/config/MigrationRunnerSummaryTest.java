@@ -22,13 +22,13 @@ class MigrationRunnerSummaryTest {
     @Test
     @DisplayName("全部成功时说「全部迁移完成: N 个脚本」")
     void reportsSuccess() {
-        assertThat(MigrationRunner.summary(25, 0)).isEqualTo("全部迁移完成: 25 个脚本");
+        assertThat(MigrationRunner.summary(25, 0, 0)).isEqualTo("全部迁移完成: 25 个脚本");
     }
 
     @Test
     @DisplayName("有失败时必须报失败数，且不能出现「全部迁移完成」")
     void reportsFailures() {
-        String msg = MigrationRunner.summary(25, 25);
+        String msg = MigrationRunner.summary(25, 25, 0);
         assertThat(msg).contains("有 25 个脚本失败").contains("别当成就绪");
         assertThat(msg).doesNotContain("全部迁移完成");
     }
@@ -36,8 +36,24 @@ class MigrationRunnerSummaryTest {
     @Test
     @DisplayName("部分失败也算失败（3/25 失败不能说成完成）")
     void partialFailureIsStillFailure() {
-        String msg = MigrationRunner.summary(25, 3);
+        String msg = MigrationRunner.summary(25, 3, 0);
         assertThat(msg).contains("有 3 个脚本失败").contains("共 25 个");
+        assertThat(msg).doesNotContain("全部迁移完成");
+    }
+
+    @Test
+    @DisplayName("只有语句级失败也不能说成完成（BUG-154：V2 每次启动 failed=2，收尾却报全部完成）")
+    void statementLevelFailureIsStillFailure() {
+        String msg = MigrationRunner.summary(31, 0, 2);
+        assertThat(msg).contains("2 条语句失败").contains("共 31 个");
+        assertThat(msg).doesNotContain("全部迁移完成");
+    }
+
+    @Test
+    @DisplayName("脚本级和语句级同时失败时两个数字都要在句子里")
+    void bothLevelsAreReported() {
+        String msg = MigrationRunner.summary(31, 1, 4);
+        assertThat(msg).contains("1 个脚本失败").contains("4 条语句失败");
         assertThat(msg).doesNotContain("全部迁移完成");
     }
 }

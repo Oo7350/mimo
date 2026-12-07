@@ -19,6 +19,7 @@ import static org.mockito.ArgumentMatchers.anyDouble;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -50,6 +51,9 @@ class AiServiceTest {
     void setUp() {
         aiService = new AiService(aiProvider, aiUsageMapper);
         ReflectionTestUtils.setField(aiService, "dailyLimitPerUser", 100);
+        // 默认"还有额度"（v2.22.19）：几乎每个用例都只是顺路走一遍配额，
+        // 只有专门测配额的用例才覆盖这一条；lenient 是因为不涉及配额的用例用不上它
+        lenient().when(aiUsageMapper.reserveOne(anyLong(), anyInt())).thenReturn(1);
     }
 
     @Test
@@ -60,13 +64,15 @@ class AiServiceTest {
 
         assertThat(response.hasError()).isTrue();
         assertThat(response.getContent()).isEqualTo(AiService.MSG_NOT_CONFIGURED);
-        // 失败的调用不扣配额
+        // 失败的调用不扣配额：占都不占
         assertThat(aiService.getRemainingQuota(1L)).isEqualTo(100);
+        verify(aiUsageMapper, never()).reserveOne(anyLong(), anyInt());
     }
 
     @Test
     void chatWithQuotaFlagsErrorWhenProviderFailsMidCall() {
         when(aiProvider.isConfigured()).thenReturn(true);
+        when(aiUsageMapper.reserveOne(4L, 100)).thenReturn(1);
         when(aiProvider.chat(anyString(), anyString(), anyDouble(), anyInt()))
                 .thenThrow(new AiUnavailableException("AI 服务暂时不可用，请稍后重试"));
 
@@ -75,19 +81,23 @@ class AiServiceTest {
         assertThat(response.hasError()).isTrue();
         assertThat(response.getContent()).contains("不可用");
         assertThat(aiService.getRemainingQuota(4L)).isEqualTo(100);
+        // v2.22.19：先占后退——占到了但调用失败，必须把这一次还回去
+        verify(aiUsageMapper, times(1)).releaseOne(4L);
     }
 
     @Test
     void chatWithQuotaConsumesQuotaOnlyOnSuccess() {
         when(aiProvider.isConfigured()).thenReturn(true);
         when(aiProvider.chat(anyString(), anyString(), anyDouble(), anyInt())).thenReturn("润色后的描述");
+        when(aiUsageMapper.reserveOne(2L, 100)).thenReturn(1);
 
         AiChatResponse response = aiService.chatWithQuota(2L, req());
 
         assertThat(response.hasError()).isFalse();
         assertThat(response.getContent()).isEqualTo("润色后的描述");
-        // 用量写库：恰好 +1 一次
-        verify(aiUsageMapper, times(1)).addOne(2L);
+        // 用量写库：恰好占一次额度，且不用还
+        verify(aiUsageMapper, times(1)).reserveOne(2L, 100);
+        verify(aiUsageMapper, never()).releaseOne(anyLong());
     }
 
     /**
@@ -112,13 +122,35 @@ class AiServiceTest {
     @Test
     void quotaExhaustedRefusesWithoutRecordingAnotherUse() {
         when(aiProvider.isConfigured()).thenReturn(true);
-        when(aiUsageMapper.usedToday(8L)).thenReturn(100);
+        // reserveOne 返回 0 = 这一条 INSERT..ON DUPLICATE 没占到（已经到上限）
+        when(aiUsageMapper.reserveOne(8L, 100)).thenReturn(0);
 
         AiChatResponse response = aiService.chatWithQuota(8L, req());
 
         assertThat(response.hasError()).isTrue();
         assertThat(response.getContent()).contains("已达上限");
-        verify(aiUsageMapper, never()).addOne(anyLong());
+        // 没占到就一次模型调用都不该发生，也不该反过来再退一次
+        verify(aiProvider, never()).chat(anyString(), anyString(), anyDouble(), anyInt());
+        verify(aiUsageMapper, never()).releaseOne(anyLong());
+    }
+
+    /**
+     * 硬上限靠"一条语句"而不是"先查后写"（v2.22.19）。
+     *
+     * <p>这条用例盯的是**形状**：放行路径上只能有一次 {@code reserveOne}，不能再出现
+     * 「先 usedToday 再 addOne」那种两趟写法——那正是并发下超额的原因。
+     */
+    @Test
+    void chatWithQuotaReservesAtomicallyInsteadOfReadThenWrite() {
+        when(aiProvider.isConfigured()).thenReturn(true);
+        when(aiProvider.chat(anyString(), anyString(), anyDouble(), anyInt())).thenReturn("ok");
+        when(aiUsageMapper.reserveOne(9L, 100)).thenReturn(2); // 2 = 更新且真的 +1 了
+
+        AiChatResponse response = aiService.chatWithQuota(9L, req());
+
+        assertThat(response.hasError()).isFalse();
+        verify(aiUsageMapper).reserveOne(9L, 100);
+        verify(aiUsageMapper, never()).usedToday(anyLong()); // 不再先读一遍
     }
 
     @Test

@@ -461,8 +461,13 @@ public class IssueService {
             }
         } catch (Exception e) { log.error("处理任务{}的子任务失败", issueId, e); }
 
-        // 最后删除任务本身
-        issueMapper.deleteById(issueId);
+        // 最后删除任务本身（v2.22.19：顺手写下"什么时候删的"）
+        // 为什么不用 deleteById：逻辑删除只置 deleted=1，不碰任何时间列，
+        // 而"保留期到没到"需要删除时间这个事实（见迁移 V32 的注释）。
+        issueMapper.update(null, new LambdaUpdateWrapper<Issue>()
+                .eq(Issue::getId, issueId)
+                .set(Issue::getDeleted, 1)
+                .set(Issue::getDeletedAt, java.time.LocalDateTime.now()));
         RowCaches.invalidateAll(); // 行缓存：写完就清，别让同一请求里的读拿到旧行
 
         // WebSocket 广播

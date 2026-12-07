@@ -3,11 +3,13 @@
  *
  * v2.22.16 把"列的属性"补齐了（改名 / 终态 / 新建 / 删），但**顺序**还是只有后端：
  * `PUT /api/board/column/sort` 前端一次都没调过，列序只能去工作流设计器里排。
- * 这一套盯住四件事：
+ * 这一套盯住六件事：
  *   1. 每个任务列头都是把手（有 grip 图标、cursor 是 grab）；
  *   2. 拖动之后界面的顺序变了，**库里的 `sort_order` 也跟着变**（以库为准）；
  *   3. 刷新页面顺序仍在（落库，不是只改了内存）；
- *   4. 拖列没把卡片拖拽抢走 —— 拖一张卡仍然落到别的列（加了 draggable 包一层最大的风险）。
+ *   4. 拖列没把卡片拖拽抢走 —— 拖一张卡仍然落到别的列（加了 draggable 包一层最大的风险）；
+ *   5. 列头上的「左移 / 右移」按钮也能换位（v2.22.19）：拖动只有鼠标和触屏手势，键盘够不着；
+ *   6. 边界上的按钮是 disabled —— 不制造"看着能点、点了没反应"的操作。
  *
  * 收尾：不管哪条红了，都按跑之前的列顺序写回去（`PUT /column/sort`）；
  * 第 6 条动过的卡也用 `PUT /board/issue/move` 挪回原列。
@@ -262,6 +264,44 @@ async function main() {
         const idxInSrc = (snapBefore[srcIdx].issues || []).findIndex((i) => i.id === backId);
         movedCard = { issueId: backId, columnId: srcId, sortOrder: idxInSrc < 0 ? 0 : idxInSrc };
       }
+    }
+
+    // 7. 左移按钮：不用拖也能换位（v2.22.19，键盘可达）。判据同样是"以库为准"。
+    {
+      const before = await uiOrder(page);
+      const beforeIds = (await board(token)).map((c) => c.id);
+      await page.locator(COLUMN).nth(1).locator('[data-test="column-move-left"]').click();
+      await page.waitForTimeout(1400);
+      const after = await uiOrder(page);
+      const afterIds = (await board(token)).map((c) => c.id);
+      const expectNames = [before[1], before[0], ...before.slice(2)];
+      const expectIds = [beforeIds[1], beforeIds[0], ...beforeIds.slice(2)];
+      check(
+        "点列头上的「左移」按钮就能换位（不用拖，键盘也够得着）",
+        JSON.stringify(after) === JSON.stringify(expectNames) &&
+          JSON.stringify(afterIds) === JSON.stringify(expectIds),
+        `界面 ${JSON.stringify(before)} → ${JSON.stringify(after)} / 库 ${JSON.stringify(afterIds)}`,
+      );
+
+      // 8. 边界按钮 disabled
+      const firstLeftDisabled = await page
+        .locator(COLUMN)
+        .first()
+        .locator('[data-test="column-move-left"]')
+        .isDisabled();
+      const lastRightDisabled = await page
+        .locator(COLUMN)
+        .last()
+        .locator('[data-test="column-move-right"]')
+        .isDisabled();
+      check(
+        "第一列的「左移」和最后一列的「右移」是禁用的（不制造点了没反应的按钮）",
+        firstLeftDisabled && lastRightDisabled,
+        `第一列左移 disabled=${firstLeftDisabled} / 最后一列右移 disabled=${lastRightDisabled}`,
+      );
+
+      // 顺序已经不是开跑前的样子了：让 finally 按原顺序写回去
+      restored = false;
     }
   } finally {
     if (movedCard) {

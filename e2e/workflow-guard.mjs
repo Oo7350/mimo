@@ -673,6 +673,7 @@ async function main() {
 
       let issueA = null;
       let issueB = null;
+      let issueC = null;
       try {
         // 6a 不认识的前提条件保存时就拒（以前 200 存下来、判定静默跳过 → 界面挂了锁图标却什么都没拦，BUG-186）
         const bogus = await setPrereq6(["NOT_A_REAL_ONE"]);
@@ -738,12 +739,73 @@ async function main() {
           upJson?.code === 200 && withAtt?.code === 200,
           `上传code=${upJson?.code} 移动code=${withAtt?.code}${withAtt?.message ? ` 提示=「${withAtt.message}」` : ""}`
         );
+
+        // 6d 看板上先看见「这一步缺什么」（v2.22.19）
+        // 以前只有"拖过去被拦下"的那一次才知道自己缺什么：规则写在设计器里、理由藏在失败的 toast 里。
+        // 现在卡片上有个路牌，点开就是「能推到哪 / 推不到哪、缺什么」。
+        {
+          const created = await api(
+            "POST",
+            "/issues",
+            { projectId: 1, type: "STORY", title: `${TITLE}预览门`, status: "TODO", columnId: 1, priority: "MEDIUM" },
+            token
+          );
+          issueC = created?.data?.id;
+          const { context, page } = await newPage(browser);
+          try {
+            await page.goto(`${BASE}/projects/1/board`, { waitUntil: "domcontentloaded" });
+            await waitBoard(page);
+            await page.waitForTimeout(800);
+
+            const openRoute = async (title) => {
+              const card = page.locator(".issue-card-wrapper", { hasText: title }).first();
+              await card.scrollIntoViewIfNeeded();
+              await card.hover();
+              const btn = card.locator('[data-test="card-route"]');
+              await btn.waitFor({ state: "visible", timeout: 5000 });
+              await btn.click();
+              const panel = page.locator('[data-test="card-route-panel"]:visible').first();
+              await panel.waitFor({ state: "visible", timeout: 5000 });
+              // 面板第一帧是「正在算…」：等某一行结论出来再读，否则读到的是空状态
+              await panel
+                .locator("[data-allowed]")
+                .first()
+                .waitFor({ state: "visible", timeout: 8000 })
+                .catch(() => {});
+              return (await panel.innerText()).replace(/\s+/g, " ").trim();
+            };
+
+            // 6d-1 推不过去的那一面：新卡没有附件，规则要求「至少一个附件」
+            const blockedText = await openRoute(`${TITLE}预览门`);
+            record(
+              "看板卡片上能先看见「这一步缺什么」（不用先拖一次被拦）",
+              /推不到「进行中」/.test(blockedText) && /附件/.test(blockedText),
+              `面板=「${blockedText.slice(0, 160)}」`
+            );
+            await page.keyboard.press("Escape");
+            await page.waitForTimeout(300);
+
+            // 6d-2 能过去的那一面：同一块面板里也要有「可以推到…」
+            const allowedText = await openRoute(`${TITLE}附件门`);
+            record(
+              "同一块面板也写明「能推到哪」（带附件的卡可以继续往下走）",
+              /可以推到「/.test(allowedText),
+              `面板=「${allowedText.slice(0, 160)}」`
+            );
+            await page.keyboard.press("Escape");
+          } catch (e) {
+            record("看板卡片上先看见「这一步缺什么」", false, `${oneLine(e)} ｜ ${await ctxNote(page)}`);
+          } finally {
+            await context.close();
+          }
+        }
       } catch (e) {
         record("前提条件「已到截止日期 / 至少一个附件」", false, `${oneLine(e)}`);
       } finally {
         // 删卡会连带删掉它的附件行（IssueService.deleteIssue），不用额外清
         if (issueA) await api("DELETE", `/issues/${issueA}`, null, token);
         if (issueB) await api("DELETE", `/issues/${issueB}`, null, token);
+        if (issueC) await api("DELETE", `/issues/${issueC}`, null, token);
         await restore6();
       }
     }

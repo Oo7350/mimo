@@ -58,10 +58,18 @@ public class MigrationRunner implements ApplicationRunner {
         if (scripts.isEmpty()) return;
 
         int failed = 0;
+        // 语句级失败也要算数（BUG-154）：V2 那两条 MariaDB 方言每次启动都失败，
+        // 而原来只统计"整个脚本抛异常"，于是 failed=0、收尾照样说"全部迁移完成"。
+        int stmtFailed = 0;
+        List<String> brokenScripts = new java.util.ArrayList<>();
         for (String s : scripts) {
             try (java.sql.Connection conn = dataSource.getConnection()) {
                 log.info("[MigrationRunner] 执行迁移: {}", s);
-                runScriptPerStatement(conn, s);
+                int scriptStmtFailed = runScriptPerStatement(conn, s);
+                if (scriptStmtFailed > 0) {
+                    stmtFailed += scriptStmtFailed;
+                    brokenScripts.add(s + "(" + scriptStmtFailed + " 条)");
+                }
                 log.info("[MigrationRunner] 完成: {}", s);
             } catch (Exception e) {
                 failed++;
@@ -76,15 +84,31 @@ public class MigrationRunner implements ApplicationRunner {
         // 也**别在失败时还说"全部迁移完成"**（BUG-138）：MySQL 没起来那一次，25 个脚本全失败、
         // 462 行 Communications link failure，收尾照样打"全部迁移完成: 25 个脚本"——
         // 等于给了一个能直接骗过人眼的假信号。失败数必须进这句话里。
-        String summary = summary(scripts.size(), failed);
-        if (failed == 0) log.info("[MigrationRunner] {}", summary);
+        String summary = summary(scripts.size(), failed, stmtFailed);
+        if (failed == 0 && stmtFailed == 0) log.info("[MigrationRunner] {}", summary);
         else log.error("[MigrationRunner] {}", summary);
+        if (!brokenScripts.isEmpty()) {
+            log.error("[MigrationRunner] 有语句失败的脚本: {}", String.join(", ", brokenScripts));
+        }
     }
 
-    /** 收尾那句话：成功才说"全部迁移完成"，有失败就把失败数摆出来。抽成静态方法便于单测。 */
-    static String summary(int total, int failed) {
-        if (failed <= 0) return "全部迁移完成: " + total + " 个脚本";
-        return "迁移结束但有 " + failed + " 个脚本失败（共 " + total + " 个）——库可能不完整，别当成就绪";
+    /**
+     * 收尾那句话：**只有真的一条都没失败**才说"全部迁移完成"，否则把数字摆出来。抽成静态方法便于单测。
+     *
+     * <p>两档失败都要算（BUG-154）：{@code scriptsFailed} 是"整个脚本连不上/抛异常"，
+     * {@code statementsFailed} 是"脚本里的某几条语句失败了"。后者以前完全看不见——
+     * V2 的两条 MariaDB 方言语句每次启动都失败，收尾却照样说全部完成。
+     */
+    static String summary(int total, int scriptsFailed, int statementsFailed) {
+        if (scriptsFailed <= 0 && statementsFailed <= 0) return "全部迁移完成: " + total + " 个脚本";
+        StringBuilder sb = new StringBuilder("迁移结束但有 ");
+        if (scriptsFailed > 0) sb.append(scriptsFailed).append(" 个脚本失败");
+        if (statementsFailed > 0) {
+            if (scriptsFailed > 0) sb.append("、");
+            sb.append(statementsFailed).append(" 条语句失败");
+        }
+        sb.append("（共 ").append(total).append(" 个脚本）——库可能不完整，别当成就绪");
+        return sb.toString();
     }
 
     /**
@@ -92,7 +116,7 @@ public class MigrationRunner implements ApplicationRunner {
      * 单条失败时若属于"已存在"类错误（Duplicate/already exists）跳过，其他错误打 warn 但继续执行下一条。
      * 这样既能处理 ALTER ADD COLUMN 的幂等性，又能保证后续 MODIFY/CREATE INDEX 语句不被整批回滚。
      */
-    private void runScriptPerStatement(java.sql.Connection conn, String scriptPath) throws Exception {
+    private int runScriptPerStatement(java.sql.Connection conn, String scriptPath) throws Exception {
         ClassPathResource res = new ClassPathResource(scriptPath);
         StringBuilder content = new StringBuilder();
         try (BufferedReader r = new BufferedReader(new InputStreamReader(res.getInputStream(), StandardCharsets.UTF_8))) {
@@ -128,6 +152,7 @@ public class MigrationRunner implements ApplicationRunner {
             }
         }
         log.info("[MigrationRunner] {} 语句统计: ok={} skipped={} failed={}", scriptPath, ok, skipped, failed);
+        return failed;
     }
 
     private List<String> splitStatements(String content) {

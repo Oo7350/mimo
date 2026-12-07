@@ -164,6 +164,30 @@
               </div>
               <div class="board__column-tools">
                 <span class="board__column-count">{{ filteredIssues(col).length }}</span>
+                <!-- 列顺序的两个按钮（v2.22.19）：拖动只有鼠标和触屏手势，键盘用户够不着。
+                     这两个按钮走同一个排序接口，Tab 到、回车即换位。 -->
+                <button
+                  type="button"
+                  class="board__column-move"
+                  data-test="column-move-left"
+                  :disabled="idx === 0"
+                  :aria-label="`把「${col.name}」这一列往左移`"
+                  title="把这一列往左移"
+                  @click.stop="moveColumn(col, -1)"
+                >
+                  <el-icon :size="13"><ArrowLeft /></el-icon>
+                </button>
+                <button
+                  type="button"
+                  class="board__column-move"
+                  data-test="column-move-right"
+                  :disabled="idx === orderedColumns.length - 1"
+                  :aria-label="`把「${col.name}」这一列往右移`"
+                  title="把这一列往右移"
+                  @click.stop="moveColumn(col, 1)"
+                >
+                  <el-icon :size="13"><ArrowRight /></el-icon>
+                </button>
                 <!-- 列设置（v2.22.16）：以前只能去工作流设计器里勾终态，看板上只有只读小标 -->
                 <el-tooltip content="列设置：改名 / 标记为终态列">
                   <button
@@ -196,6 +220,7 @@
                 <div :class="['board__drag-item', { 'is-hidden': !issueMatchesFilter(element) }]">
                   <IssueCard
                     :issue="element"
+                    :project-id="projectId"
                     @click="openIssue(element)"
                     @edit="openIssue(element)"
                     @complete="quickComplete"
@@ -251,6 +276,7 @@
                 <div class="board__drag-item">
                   <IssueCard
                     :issue="element"
+                    :project-id="projectId"
                     @click="openIssue(element)"
                     @edit="openIssue(element)"
                     @complete="quickComplete"
@@ -430,7 +456,7 @@ import AiIssueCreator from "@/components/issue/AiIssueCreator.vue"
 import IssueCard from "@/components/issue/IssueCard.vue"
 import BugTableView from "@/components/issue/bug/BugTableView.vue"
 import StoryMap from "@/components/issue/story/StoryMap.vue"
-import { Search, Grid, List, Connection, Box, Document, WarningFilled, MagicStick, Files, Setting, Plus, Rank } from "@element-plus/icons-vue"
+import { Search, Grid, List, Connection, Box, Document, WarningFilled, MagicStick, Files, Setting, Plus, Rank, ArrowLeft, ArrowRight } from "@element-plus/icons-vue"
 import { useWebSocket } from "@/composables/useWebSocket"
 import { getReports, generateReport } from "@/api/report"
 
@@ -515,7 +541,11 @@ watch(taskColumns, (v: any[]) => { orderedColumns.value = v }, { immediate: true
  * 那正是这个项目一直在修的"界面撒谎"。</p>
  */
 async function onColumnDragEnd() {
-  const ids = orderedColumns.value.map((c: any) => c.id)
+  await saveColumnOrder(orderedColumns.value.map((c: any) => c.id))
+}
+
+/** 把某一列按新的 id 顺序落库；顺序没变就什么都不做。拖动与左右移按钮共用这一条路。 */
+async function saveColumnOrder(ids: number[]) {
   const current = taskColumns.value.map((c: any) => c.id)
   if (ids.length === current.length && ids.every((id, i) => id === current[i])) return
   try {
@@ -526,6 +556,23 @@ async function onColumnDragEnd() {
     ElMessage.error(e?.response?.data?.message || e?.message || '列顺序没保存成功，已恢复原来的顺序')
     await fetchBoard()
   }
+}
+
+/**
+ * 用按钮把一列往左/往右挪一位（v2.22.19）。
+ *
+ * <p>为什么要有这条：列顺序原来只能拖着改，键盘用户和"没有触屏手势"的场景完全够不着。
+ * 挪到边界时按钮本身就是 disabled，不会发出"看着能点、点了没反应"的操作。</p>
+ */
+async function moveColumn(col: any, delta: number) {
+  const ids = orderedColumns.value.map((c: any) => c.id)
+  const from = ids.indexOf(col.id)
+  const to = from + delta
+  if (from < 0 || to < 0 || to >= ids.length) return
+  const next = ids.slice()
+  next.splice(from, 1)
+  next.splice(to, 0, col.id)
+  await saveColumnOrder(next)
 }
 
 // 看板 Tab 切换
@@ -1247,6 +1294,31 @@ onMounted(async () => {
   }
 
   /* 列设置按钮：28px 是控件探针的点击目标下限，别为了好看压到 24 */
+  &__column-move {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    height: 22px;
+    padding: 0;
+    border: none;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--text-secondary);
+    cursor: pointer;
+    transition: background-color 0.15s ease, color 0.15s ease;
+
+    &:hover:not(:disabled) {
+      color: var(--color-primary);
+      background: var(--bg-hover);
+    }
+
+    &:disabled {
+      opacity: 0.35;
+      cursor: not-allowed;
+    }
+  }
+
   &__column-settings {
     width: 28px; height: 28px;
     display: inline-flex; align-items: center; justify-content: center;
