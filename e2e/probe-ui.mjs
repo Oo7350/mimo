@@ -316,7 +316,10 @@ const SURFACES = [
     scope: [".column-settings-dialog", ".el-dialog"],
     open: async (page) => {
       await page.goto(`${BASE}/projects/1/board`, { waitUntil: "domcontentloaded" });
-      await page.waitForTimeout(1800);
+      // 先等列真的渲染出来再点（v2.22.19，BUG-191）：原来固定睡 1800ms，
+      // 在 2 核 runner 上这一下常常还没渲染完 —— 于是点了个不存在的按钮，
+      // 探针把这记成"浮层没量成"，看起来像界面坏了，其实只是页面还没到。
+      await page.waitForSelector(".board__column-settings", { timeout: 15000 });
       await page.locator(".board__column-settings").first().click();
       await page.waitForSelector(".el-dialog", { timeout: 10000 });
       await page.waitForTimeout(800);
@@ -440,9 +443,27 @@ for (const [label, url] of PAGES) {
 
 // ───── B 段：浮层 ─────
 console.log("\n=== B 段：浮层（要交互才出现） ===");
-for (const s of SURFACES) {
+// 浮层打不开时重试一次（v2.22.19，BUG-191）。
+// 为什么：run #88 在 2 核 runner 上把「列设置弹窗」记成 `浮层没量成=1`，而同一次提交在本机与
+// run #87 上四项全 0 —— 探针偶尔踩在"页面还没渲染完"的那一下。
+// 这**不是放宽红线**：第二次还打不开就照常抛，caller 记 `没量成`、gate 照样红；
+// 重试成功也要打 ⚠ WARN 留痕（出现了几次"第二次才成"本身是信号：runner 变慢了/页面变重了）。
+const openWithRetry = async (page, s) => {
   try {
     await s.open(page);
+  } catch (e) {
+    const first = String(e).split("\n")[0].slice(0, 140);
+    console.log(`⚠ WARN ${s.label}：第一次没打开（${first}），重载后再试一次`);
+    await page.keyboard.press("Escape").catch(() => {});
+    await page.waitForTimeout(600);
+    await s.open(page);
+    console.log(`⚠ WARN ${s.label}：第二次才打开 —— 第一次是慢，不是界面坏了（但要知道它发生过）`);
+  }
+};
+
+for (const s of SURFACES) {
+  try {
+    await openWithRetry(page, s);
     if (SHOT_DIR) await page.screenshot({ path: path.join(SHOT_DIR, `ui-${s.label}.png`), fullPage: false });
 
     const result = await page.evaluate(measureIn, s.scope);
