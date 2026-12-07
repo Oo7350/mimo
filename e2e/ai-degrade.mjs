@@ -121,7 +121,7 @@ async function ctxNote() {
  * `TimeoutError: page.waitForSelector: Timeout 20000ms exceeded.`，`｜ url=… 页面="…"` 那段现场
  * 正好被切掉，于是"红了但看不见为什么"。压成一行之后，细节能完整活到注解里。
  */
-const oneLine = (e, max = 160) => String(e).replace(/\s+/g, " ").trim().slice(0, max);
+const oneLine = (e, max = 600) => String(e).replace(/\s+/g, " ").trim().slice(0, max);
 
 /**
  * 带步骤名的点击（v2.22.9，BUG-157）。

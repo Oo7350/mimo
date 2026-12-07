@@ -1024,7 +1024,13 @@ Playwright 装在仓库外时靠 `PLAYWRIGHT_MODULE` 指过去；直接装在仓
    `await page.locator(".el-select-dropdown:visible").first().waitFor({ state: "visible" })`，再读。
    同一个坑的另一半：跳过的 `:visible` 会把**之前开过的**那个下拉里的选项也算进来，
    所以要么限定在"当前这一个 popper"里读，要么先确认别的下拉是关的。
-6. **改工作项不是 `PUT /issues/{id}`，是 `PUT /issues`（id 在 body 里）**（v2.22.18）：
+6. **失败详情会被截断：证据要放最前面**（v2.22.18，BUG-188）：`oneLine(e)` 的默认上限原来是 **160** 字，
+   而 `waitDesigner` 把「现场=」塞在错误消息第 156 字 —— 于是 v2.22.17 为 run #76 加的那堆取证
+   （设计器容器 / 加载遮罩 / 空态 / 画布节点）**一次都没出现在注解里**，白加了两轮。
+   现在的规矩：**现场放最前面，叙述在后**，`oneLine` 上限 600（CI 注解那侧是 900）。
+   写完取证代码要顺手算一下"它在第几个字"，别让它落在刀口后面。
+   同一类自证脚本：`probe-oneline.mjs`（仓库外跑，用 CI 原文复算截断位置）。
+7. **改工作项不是 `PUT /issues/{id}`，是 `PUT /issues`（id 在 body 里）**（v2.22.18）：
    照 REST 直觉写 `PUT /issues/{id}` 会拿到 `405`，而脚本里不检查返回码的话，
    下一步只会看到"截止日期没生效"这种莫名其妙的提示。改任何字段前先核 `UpdateRequest` 的字段名
    （`dueDate` 是 `yyyy-MM-dd`，更新后要 `GET` 回读确认，别信 PUT 的返回）。

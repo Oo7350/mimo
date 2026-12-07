@@ -37,7 +37,7 @@ function record(name, ok, detail) {
  * `  - waiting for locator('.board__column')…`），CI 的「失败原因写进注解」是逐行 `grep`，
  * 只拿到第一行——run #57 的注解里就只剩一句超时，看不出是哪个选择器等不到、页面停在哪。
  */
-const oneLine = (e, max = 160) => String(e).replace(/\s+/g, " ").trim().slice(0, max);
+const oneLine = (e, max = 600) => String(e).replace(/\s+/g, " ").trim().slice(0, max);
 
 /**
  * 失败现场：`/projects/1/board` 白屏（Vite 卡住、接口 500、前端报错）和"拖拽没落点"报的是同一句超时。
@@ -63,33 +63,59 @@ async function waitBoard(page, ms = 20000) {
   try {
     await page.locator(".board__column").first().waitFor({ state: "visible", timeout: ms });
   } catch (e) {
-    throw new Error(`看板列 ${ms}ms 内没出现：${oneLine(e)} ｜ ${await ctxNote(page)}`);
+    // 证据放最前面：外面再截一次的时候，先丢的是描述而不是现场（v2.22.18，BUG-188）
+    throw new Error(`看板列 ${ms}ms 内没出现 ｜ ${oneLine(e, 300)} ｜ ${await ctxNote(page)}`);
   }
 }
 
 /**
- * 等工作流设计器的概览出来（v2.22.17，run #76）。
+ * 给设计器拍一张"当前是什么状态"的快照（v2.22.17，run #76；v2.22.18 把它挪到消息最前面）。
  *
  * run #76 红在这里：`.workflow-designer__overview` 等 20 秒超时，注解里页面文案是**壳子**
- * （顶栏 + 项目名），看不出设计器是"还在转圈"还是"渲染成了空态"。本机 3 次全绿，复现不了，
- * 那就先让下一次红自带证据：把「有没有设计器容器 / 有几个 loading 遮罩 / 是不是空态 / 画布上有几个节点」
- * 一起打进那行注解，别等复现了才知道要抓什么。
+ * （顶栏 + 项目名），看不出设计器是"还在转圈"还是"渲染成了空态"。
+ *
+ * v2.22.18（run #81 又红一次，同一个检查点）：这堆现场其实**一次都没打出来过**——
+ * 它被塞在 `waitDesigner` 的错误消息中间，而外层 `record(..., oneLine(e))` 只取**前 160 字**，
+ * 正好在它前面就截断了。所以现在：① 现场提到消息最前面；② `oneLine` 默认上限 160 → 600。
+ */
+async function designerDiag(page) {
+  return await page
+    .evaluate(() => ({
+      设计器容器: !!document.querySelector(".workflow-designer"),
+      加载遮罩: document.querySelectorAll(".el-loading-mask").length,
+      空态: document.querySelectorAll(".el-empty").length,
+      画布节点: document.querySelectorAll("[data-workflow-canvas] .workflow-designer__card").length,
+      报错提示: document.querySelectorAll(".el-alert--error, .el-message--error").length,
+    }))
+    .catch(() => "取不到页面状态");
+}
+
+/**
+ * 等设计器概览出来；第一次没出来就**重新载入再等一次**，但绝不悄悄放过去（v2.22.18，BUG-188）。
+ *
+ * 为什么给一次重载的机会：#76 与 #81 两次红在同一个检查点，而本机十几次全绿；
+ * 同一路由在上一个检查点（「不点编辑就能看懂规则」）刚刚渲染成功过，所以不是首次编译慢。
+ * 这更像"这一次请求/首帧没成"，重载一次能把这类抖动和"设计器真的起不来"分开——
+ * 抓住的那次仍然会以 `⚠ WARN` 留在日志里（含现场），不会变成一条无声的绿。
  */
 async function waitDesigner(page, ms = 20000) {
   try {
     await page.locator(".workflow-designer__overview").waitFor({ state: "visible", timeout: ms });
+    return;
   } catch (e) {
-    const diag = await page
-      .evaluate(() => ({
-        设计器容器: !!document.querySelector(".workflow-designer"),
-        加载遮罩: document.querySelectorAll(".el-loading-mask").length,
-        空态: document.querySelectorAll(".el-empty").length,
-        画布节点: document.querySelectorAll("[data-workflow-canvas] .workflow-designer__card").length,
-      }))
-      .catch(() => "取不到页面状态");
-    throw new Error(
-      `设计器概览 ${ms}ms 内没出现：${oneLine(e)} ｜ 现场=${JSON.stringify(diag)} ｜ ${await ctxNote(page)}`
-    );
+    const firstNote = `现场=${JSON.stringify(await designerDiag(page))} ｜ 首次等 ${ms}ms 没出来：${oneLine(e, 300)}`;
+    await page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
+    try {
+      await page.locator(".workflow-designer__overview").waitFor({ state: "visible", timeout: ms });
+      console.log(
+        `⚠ WARN  设计器第一次没出来，重新载入后才出来（${firstNote} ｜ ${await ctxNote(page)}）`
+      );
+      return;
+    } catch (e2) {
+      throw new Error(
+        `现场=${JSON.stringify(await designerDiag(page))} ｜ 重载后仍没出来：${oneLine(e2, 300)} ｜ ${firstNote}`
+      );
+    }
   }
 }
 
