@@ -67,6 +67,32 @@ async function waitBoard(page, ms = 20000) {
   }
 }
 
+/**
+ * 等工作流设计器的概览出来（v2.22.17，run #76）。
+ *
+ * run #76 红在这里：`.workflow-designer__overview` 等 20 秒超时，注解里页面文案是**壳子**
+ * （顶栏 + 项目名），看不出设计器是"还在转圈"还是"渲染成了空态"。本机 3 次全绿，复现不了，
+ * 那就先让下一次红自带证据：把「有没有设计器容器 / 有几个 loading 遮罩 / 是不是空态 / 画布上有几个节点」
+ * 一起打进那行注解，别等复现了才知道要抓什么。
+ */
+async function waitDesigner(page, ms = 20000) {
+  try {
+    await page.locator(".workflow-designer__overview").waitFor({ state: "visible", timeout: ms });
+  } catch (e) {
+    const diag = await page
+      .evaluate(() => ({
+        设计器容器: !!document.querySelector(".workflow-designer"),
+        加载遮罩: document.querySelectorAll(".el-loading-mask").length,
+        空态: document.querySelectorAll(".el-empty").length,
+        画布节点: document.querySelectorAll("[data-workflow-canvas] .workflow-designer__card").length,
+      }))
+      .catch(() => "取不到页面状态");
+    throw new Error(
+      `设计器概览 ${ms}ms 内没出现：${oneLine(e)} ｜ 现场=${JSON.stringify(diag)} ｜ ${await ctxNote(page)}`
+    );
+  }
+}
+
 async function api(method, path, body, token) {
   const res = await fetch(`${API}${path}`, {
     method,
@@ -177,7 +203,7 @@ async function main() {
       const { context, page } = await newPage(browser);
       try {
         await page.goto(`${BASE}/projects/1/workflow`, { waitUntil: "domcontentloaded" });
-        await page.locator(".workflow-designer__overview").waitFor({ state: "visible", timeout: 20000 });
+        await waitDesigner(page);
         const rows = await page.locator(".workflow-designer__rules .el-table__body tr").count();
         const headers = await page.locator(".workflow-designer__rules th").allInnerTexts();
         const hint = await page.locator(".page-hint").first().innerText();
@@ -376,7 +402,7 @@ async function main() {
           const { context, page } = await newPage(browser);
           try {
             await page.goto(`${BASE}/projects/1/workflow`, { waitUntil: "domcontentloaded" });
-            await page.locator(".workflow-designer__overview").waitFor({ state: "visible", timeout: 20000 });
+            await waitDesigner(page);
             await page.locator(".workflow-designer__alert button", { hasText: "编辑" }).first().click();
             await page.locator("[data-workflow-canvas]").waitFor({ state: "visible", timeout: 10000 });
             // Element Plus 2.x 的单选 placeholder 渲染成 span.el-select__placeholder，不是 input 属性
