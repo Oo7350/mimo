@@ -1267,7 +1267,8 @@ onMounted(async () => {
   }
   &__column-dragging { cursor: grabbing; }
 
-  &__column-tools { display: flex; align-items: center; gap: 6px; }
+  /* 列头右侧工具区：8px 是控件探针的相邻点击目标下限（<8px 算误点风险），别压到 6 */
+  &__column-tools { display: flex; align-items: center; gap: 8px; }
   &__column-count {
     font-size: 12px; font-weight: 700; color: var(--text-secondary);
     background: var(--bg-page); padding: 2px 9px;
@@ -1293,13 +1294,14 @@ onMounted(async () => {
     &:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
   }
 
-  /* 列设置按钮：28px 是控件探针的点击目标下限，别为了好看压到 24 */
+  /* 列顺序按钮：28px 是控件探针的点击目标下限，别为了好看压到 22
+     （v2.22.19 第一版写的 22px 就是被 `e2e/probe-ui.mjs --gate` 的"过矮"拦下来的） */
   &__column-move {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 22px;
-    height: 22px;
+    width: 28px;
+    height: 28px;
     padding: 0;
     border: none;
     border-radius: 6px;
