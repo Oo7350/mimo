@@ -910,27 +910,45 @@ function formatTime(value?: string) {
   return value.replace('T', ' ').slice(0, 16)
 }
 
+/**
+ * 只认最新一次请求的响应（v2.22.19）。
+ *
+ * 为什么需要：这一页有几个入口会各自发起 `/workbench/my`（进页面时 `Promise.all` 里那个、
+ * 通过/打回验收之后的刷新、还有不 await 的兜底刷新）。两次请求重叠时，**先发的那个可能后到**，
+ * 于是"已经通过、列表里没有这一行"的新数据会被"还没通过"的旧数据覆盖回去——
+ * 用户看到的是"我明明点了通过，它又回来了"。
+ *
+ * 两个计数器各自单调递增：响应回来时如果发现已经有更新的请求发出去，就丢掉这份数据。
+ * 这不是"猜一个延时"，是让顺序由请求本身决定。
+ */
+let dashboardReqId = 0
+let workbenchReqId = 0
+
 async function fetchDashboard() {
+  const reqId = ++dashboardReqId
   loading.value = true
   try {
     const response = await request.get('/dashboard')
+    if (reqId !== dashboardReqId) return // 有更新的请求在路上，这份是旧的
     dashboard.value = response.data
   } catch {
-    dashboard.value = null
+    if (reqId === dashboardReqId) dashboard.value = null
   } finally {
-    loading.value = false
+    if (reqId === dashboardReqId) loading.value = false
   }
 }
 
 async function fetchWorkbench() {
+  const reqId = ++workbenchReqId
   workbenchLoading.value = true
   try {
     const response = await getMyWorkbench()
+    if (reqId !== workbenchReqId) return // 同上：迟到的旧响应不许覆盖新数据
     workbench.value = response.data
   } catch {
-    workbench.value = null
+    if (reqId === workbenchReqId) workbench.value = null
   } finally {
-    workbenchLoading.value = false
+    if (reqId === workbenchReqId) workbenchLoading.value = false
   }
 }
 

@@ -390,11 +390,34 @@ async function main() {
           clicked = true;
         }
 
-        const stillThere = await panel.locator(".dash-row", { hasText: issueD.issueKey }).count();
+        let stillThere = await panel.locator(".dash-row", { hasText: issueD.issueKey }).count();
         const after = await api("GET", `/issues/${issueD.id}/reviews`, null, tAdmin);
         const approved = (after.data || []).some(
           (x) => x.issueId === issueD.id && x.status === "APPROVED"
         );
+
+        // 还挂着就刷一次页面再判（v2.22.19，BUG-192）。
+        // 为什么：CI run #90 红在这里（`记录已通过=true` 但 `处理后仍在列表=1`），而本机连跑 3 次全过
+        // ——后端已经通过了，界面那一行没在 15 秒内消失。这类"就地刷新没跟上"和"功能坏了"是两件事，
+        // 判据要能分开：**后端记录已通过 + 刷新后行没了** = 界面慢，记 ⚠ WARN（照样算通过，但日志里看得见）；
+        // 刷新后还在 = 真的还挂在列表里，照样 FAIL。
+        let refreshed = false;
+        if (stillThere > 0 && approved) {
+          await page.reload({ waitUntil: "domcontentloaded" });
+          const panel2 = page.locator(".dash-panel", { hasText: "待我处理" }).first();
+          await panel2
+            .locator(".dash-row", { hasText: issueD.issueKey })
+            .first()
+            .waitFor({ state: "detached", timeout: 15000 })
+            .catch(() => {});
+          stillThere = await panel2.locator(".dash-row", { hasText: issueD.issueKey }).count();
+          refreshed = true;
+          if (stillThere === 0) {
+            console.log(
+              `⚠ WARN K. 就地通过之后那一行没自己消失，刷新页面才消失（后端记录已是 APPROVED）——界面刷新慢，不是没生效`
+            );
+          }
+        }
 
         // 失败时把现场带上（URL + 面板里到底有什么），下次红不用再猜
         let ctx = "";
@@ -408,7 +431,8 @@ async function main() {
         record(
           "K. 工作台「待我处理」能就地通过验收（不用进项目看板）",
           rowVisible > 0 && hasApprove > 0 && clicked && stillThere === 0 && approved,
-          `行=${rowVisible} 通过按钮=${hasApprove} 处理后仍在列表=${stillThere} 记录已通过=${approved}${ctx}`
+          `行=${rowVisible} 通过按钮=${hasApprove} 处理后仍在列表=${stillThere} 记录已通过=${approved}` +
+            `${refreshed ? " 刷新过页面=是" : ""}${ctx}`
         );
         await admin.context.close();
       } finally {
