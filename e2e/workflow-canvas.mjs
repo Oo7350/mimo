@@ -193,6 +193,21 @@ async function main() {
       // 第二个下拉是「什么情况下才能做」，选第一条（验收标准已全部勾完）
       const prereqSelect = page.locator("[data-edge-panel] .el-select").nth(1);
       await prereqSelect.click();
+      // v2.22.18：下拉里应该有 5 条（后端 KNOWN_PREREQUISITES 认的那 5 条），
+      // 界面给不出选项，等于用户配不出来——这条断言盯的就是"选项真的出现在界面上"。
+      // 注意：下拉是 popper，点了之后要等它真的可见再读，否则读到空数组（第一次就踩了这个坑）
+      const prereqPopper = page.locator(".el-select-dropdown:visible").first();
+      await prereqPopper.waitFor({ state: "visible", timeout: 5000 });
+      const prereqOptions = (await prereqPopper.locator(".el-select-dropdown__item").allInnerTexts())
+        .map((t) => t.trim())
+        .filter(Boolean);
+      record(
+        "前提条件下拉里有 5 条，含「已到截止日期」「至少有一个附件」",
+        prereqOptions.length === 5 &&
+          prereqOptions.some((t) => t.includes("已到截止日期")) &&
+          prereqOptions.some((t) => t.includes("至少有一个附件")),
+        `可选=${prereqOptions.join("/") || "（空）"}`
+      );
       await page.locator(".el-select-dropdown__item").filter({ hasText: "验收标准已全部勾完" }).first().click();
       await page.keyboard.press("Escape");
       record(

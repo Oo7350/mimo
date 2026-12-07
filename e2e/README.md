@@ -44,7 +44,7 @@ node e2e/warm-frontend.mjs http://localhost:5173 1   # 第二个参数是项目 
   预热失败不该让整轮变红，该红的事由用例去红。
 - 它顺手会打印每个路由的首帧毫秒；看板忽然从 1.8s 变成 18s，说明该查前端依赖或磁盘了。
 
-当前清单（**17 套 180 条 + 3 探针**，另有 probe-ui.mjs / perf-probe.mjs / perf-write.mjs / query-probe.mjs / perf-multi-instance.mjs / perf-concurrent.mjs 六支单独跑的探针）：
+当前清单（**17 套 187 条 + 3 探针**，另有 probe-ui.mjs / perf-probe.mjs / perf-write.mjs / query-probe.mjs / perf-multi-instance.mjs / perf-concurrent.mjs 六支单独跑的探针）：
 
 | 套件 | 条数 | 覆盖 |
 |---|---|---|
@@ -53,8 +53,8 @@ node e2e/warm-frontend.mjs http://localhost:5173 1   # 第二个参数是项目 
 | `review-matrix.mjs` | 13 | 验收权限矩阵（谁能通过/打回/提交） |
 | `next-step.mjs` | 6 | 详情页「下一步」建议 |
 | `chain-links.mjs` | 5 | 链路口径一致性 |
-| `workflow-guard.mjs` | 13 | 工作流转换守卫（含节点责任人 / 多终态 / 新前提条件，v2.22.13） |
-| `workflow-canvas.mjs` | 10 | 工作流画布：自由节点投影成列 + 拖连线 + 验收标准前提 |
+| `workflow-guard.mjs` | 19 | 工作流转换守卫（含节点责任人 / 多终态 / 前提条件：评论·截止日期·附件 / 未知配置被拒，v2.22.18） |
+| `workflow-canvas.mjs` | 11 | 工作流画布：自由节点投影成列 + 拖连线 + 前提条件（下拉里真有 5 条） |
 | `board-column-settings.mjs` | 17 | 看板列设置：改名不改语义 / 终态开关 / 新建列 / 有卡的列删不掉（v2.22.16） |
 | `board-column-order.mjs` | 8 | 看板列顺序：拖列换顺序落库、刷新仍在、**卡片拖拽没被抢走**（v2.22.17） |
 | `sprint-plan-empty.mjs` | 6 | 迭代规划的空态说清三种原因并给出路（v2.22.1，BUG-122） |
@@ -589,6 +589,12 @@ v2.19.5 补了两件事：
 | 11 | 列改名不改口径 | 把已有的终态列改名 → 重新读看板，`isTerminal` 仍是 `true`（BUG-171 的正题） |
 | 12 | 「至少一条评论」拦得住 | 给「待办→进行中」配 `HAS_COMMENT` → 移动被拒，提示含「评论」 |
 | 13 | 写了评论就能过 | 加一条评论后同一移动 `code=200` |
+| 14 | 不认识的前提条件存不进去（v2.22.18，BUG-186） | 连线配 `["NOT_A_REAL_ONE"]` → `POST /workflow` 回 `code=400`，提示含「不认识」并列出可选值 |
+| 15 | 「已到截止日期」+ 没设日期 → 拦 | `DUE_DATE_REACHED` 配在「待办→进行中」→ `code≠200`，提示含「设截止日期」 |
+| 16 | 截止日期在未来 → 拦 | `PUT /issues {id, dueDate:+3d}` → 移动被拒，提示含「还没到截止日期」 |
+| 17 | 截止日期已过 → 放行 | `dueDate:-1d` → 同一移动 `code=200` |
+| 18 | 「至少一个附件」+ 没附件 → 拦 | `HAS_ATTACHMENT` → 移动被拒，提示含「附件」 |
+| 19 | 传了附件就能过 | `POST /attachments/upload`（FormData）→ `code=200`，同一移动 `code=200` |
 
 ```bash
 node e2e/workflow-guard.mjs http://localhost:5173
@@ -596,7 +602,7 @@ node e2e/workflow-guard.mjs http://localhost:5173
 
 前置：项目 id=1 上配了 STORY 工作流（demo 库是 scrum 模板：待办↔进行中↔已完成）。
 用例自己建卡、自己改工作流、结束时把配置改回去，不碰 demo 数据。
-9–11 会把某一列的终态标记临时翻转再翻回去，12–13 会给连线加前提条件再删掉——**跑完 demo 项目应与跑前一致**
+9–11 会把某一列的终态标记临时翻转再翻回去，12–19 会给连线加前提条件再删掉——**跑完 demo 项目应与跑前一致**
 （`SELECT name,is_terminal FROM board_columns WHERE project_id=1` 可核对）。
 
 > 5–7 那条要**现场注册一个纯成员账号**（`e2e-wfowner*`，以 `ROLE_MEMBER` 拉进团队 1）来验证，
@@ -616,11 +622,12 @@ node e2e/workflow-guard.mjs http://localhost:5173
 | 3 | 新节点可以先不绑列 | 点「新节点」→ 卡片 +1，卡片上出现「保存后自动建列」 |
 | 4 | 拖圆点能连线 | 从「已完成」的 `[data-port]` 拖到新节点 → 连线数 +1 |
 | 5 | 连线能加前提 | 点连线（`dispatchEvent('click')`，SVG 描边点不准）→ 面板含「什么情况下才能做」 |
-| 6 | 保存时自动建列并提示 | 接口返回 `createdColumns` 含新节点名，toast 写「为「…」自动创建了看板列」 |
-| 7 | 前提存下来了 | 该转换的 `prerequisites` 含 `ACCEPTANCE_DONE` |
-| 8 | 看板真的多了一列 | `GET /board/{id}` 里出现该列名，且不是跑之前的列 |
-| 9 | 没勾完验收标准拖不进「已完成」 | 提示含「验收标准还有 2 项没勾完」，`columnId` 未变 |
-| 10 | 勾完之后同样拖拽能过 | 逐条 `PUT /issues/{id}/acceptance-criteria/{acId}` 勾完 → 拖进「已完成」成功 |
+| 6 | 前提下拉里真有 5 条（v2.22.18） | 展开后可见选项 = 5，含「已到截止日期」「至少有一个附件」——**界面给不出选项 = 用户配不出来** |
+| 7 | 保存时自动建列并提示 | 接口返回 `createdColumns` 含新节点名，toast 写「为「…」自动创建了看板列」 |
+| 8 | 前提存下来了 | 该转换的 `prerequisites` 含 `ACCEPTANCE_DONE` |
+| 9 | 看板真的多了一列 | `GET /board/{id}` 里出现该列名，且不是跑之前的列 |
+| 10 | 没勾完验收标准拖不进「已完成」 | 提示含「验收标准还有 2 项没勾完」，`columnId` 未变 |
+| 11 | 勾完之后同样拖拽能过 | 逐条 `PUT /issues/{id}/acceptance-criteria/{acId}` 勾完 → 拖进「已完成」成功 |
 
 ```bash
 node e2e/workflow-canvas.mjs http://localhost:5173
@@ -1004,6 +1011,16 @@ Playwright 装在仓库外时靠 `PLAYWRIGHT_MODULE` 指过去；直接装在仓
 4. **关引导要写对 key**：真状态是 `localStorage.mimo_tour_state`（按主题存 `{status:'done'|'skipped', v:2}`），
    写 `sessionStorage` 的假 key 完全无效。引导一旦自动启动，遮罩会把后续点击全吃掉，
    页面看起来"按钮点不动"。（`main-chain.mjs` 的 `addInitScript` 就是标准写法。）
+5. **下拉是 popper：点了之后要等它可见再读选项**（v2.22.18）：`await select.click()` 之后立刻
+   `allInnerTexts()` 会读到**空数组**（`.el-select-dropdown__item:visible` 那时还没可见），
+   断言就变成"界面上一个选项都没有"。正确写法是先
+   `await page.locator(".el-select-dropdown:visible").first().waitFor({ state: "visible" })`，再读。
+   同一个坑的另一半：跳过的 `:visible` 会把**之前开过的**那个下拉里的选项也算进来，
+   所以要么限定在"当前这一个 popper"里读，要么先确认别的下拉是关的。
+6. **改工作项不是 `PUT /issues/{id}`，是 `PUT /issues`（id 在 body 里）**（v2.22.18）：
+   照 REST 直觉写 `PUT /issues/{id}` 会拿到 `405`，而脚本里不检查返回码的话，
+   下一步只会看到"截止日期没生效"这种莫名其妙的提示。改任何字段前先核 `UpdateRequest` 的字段名
+   （`dueDate` 是 `yyyy-MM-dd`，更新后要 `GET` 回读确认，别信 PUT 的返回）。
 
 ## 还没覆盖的（后续补）
 

@@ -1,8 +1,17 @@
 # CLAUDE.md
 
+> **当前状态（v2.22.18 · BUG-186 已收口）** — 后端 **306 项（39 个测试类）**单测全绿；e2e **17 套 187 检查点 + 3 探针**全绿（另有 `two-instance` 单独 job，**也验写路径**）；空库启动自动建 **40 张表**、跑 **31 个迁移脚本**；Bug 账 **186 条全修**（Critical 6 / High 57 / Medium 73 / Low 50），**KNOWN 0**。
+>
+> **这一轮（v2.22.18）在干什么**：计划书 §八 剩下的那条「前提条件还差两种按需的：仅当逾期、仅当有附件」。动手前先量现状（写个探针把某条连线的 `prerequisites` 塞成 `["NOT_A_REAL_ONE"]`）——`POST /api/workflow` 回 `200` 存下来了，卡片照样推过去（`200 移动成功`），而设计器照挂锁图标、规则表原样打印这个 key：**对照组先炸了，这是「配了不生效」（BUG-186，High），不是「缺两条」**。所以先堵洞再加条件：① `KNOWN_PREREQUISITES`（5 条）/ `KNOWN_CONDITIONS`（3 条）白名单在 `validateConfig`（保存路径）校验，报错带"哪条线 + 可选值"；**判定路径保持容错**（库里已存的未知规则仍放行、只记日志，老数据不该在新版本里锁死人，有单测盯着）。② 新增 `DUE_DATE_REACHED`（已到截止日期）与 `HAS_ATTACHMENT`（至少一个附件），`WorkflowService` 多注一个 `AttachmentMapper`。③ **一处故意的口径不一致**：验收标准 / 子工作项在"一条都没有"时放行（没有可检查的东西 = 条件天然成立），而"已到截止日期"在没填日期时**拦**——否则留了一条"清空截止日期就能绕过"的路；拦住不是死路，原因里写了「先设一个日期」。这段差异写进了方法注释、设计器提示文案和 bug-log。④ 顺手把设计器那句「评论与逾期是硬条件」改成真话（当时根本没有"逾期"这条前提，下拉里只有 3 条）。⑤ **尺子**：`workflow-guard` 13 → 19（未知前提被拒 / 没日期拦 / 未来拦 / 过了放行 / 没附件拦 / 传了放行），`workflow-canvas` 10 → 11（下拉里真有 5 个选项——第一次跑读到空数组，是 popper 还没可见就去读了）。
+>
+<details>
+<summary>v2.22.17 的「当前状态」与「这一轮」两段（原样保留，不删）</summary>
+
 > **当前状态（v2.22.17 · BUG-183~185 已收口）** — 后端 **297 项（39 个测试类）**单测全绿；e2e **17 套 180 检查点 + 3 探针**全绿（另有 `two-instance` 单独 job，**也验写路径**）；空库启动自动建 **40 张表**、跑 **31 个迁移脚本**；Bug 账 **185 条全修**（Critical 6 / High 56 / Medium 73 / Low 50），**KNOWN 0**。
 >
 > **这一轮（v2.22.17）在干什么**：上一轮收尾写的「仍然没做」——看板上拖整列换顺序（`PUT /api/board/column/sort` 同样只有后端）。做法是把列容器交给 `vuedraggable`、把手只认列头（`handle=".board__column-header--draggable"`，卡片那层是另一个 draggable，靠 handle 分开手势），松手调接口、以库为准重画；新套件 8 条断言盯着「顺序真的落库 + 卡片还能拖」。顺手撞出两个 bug：**BUG-183（Low）** 接口文档把排序请求体写成裸数组（照文档写必 400）；**BUG-184（High）** 排序列只校验第一个列 id 的项目，夹带别人项目的列也能改（实测一个只管项目 1 的账号把项目 296 的列顺序改了）——授权不变式已挪到看得见每列 `projectId` 的服务层。还有 **BUG-185（Medium）**：收尾跑全量时「主链路」和「新手引导」同时红在同一条断言（进度 `1 / 4`，本该 6 步）——把 `/api/board/1` 延迟 3 秒即确定性复现，引导的就绪门槛只看容器不看数据，锚在卡片上的两步被静默跳过；门槛改成等任务列的第一帧数据，并加了一条「延迟 2.5 秒仍讲满 6 步」的回归断言。
+>
+</details>
 >
 <details>
 <summary>v2.22.16 的「当前状态」与「这一轮」两段（原样保留，不删）</summary>
@@ -203,6 +212,8 @@ Mimo is a lightweight Trello-like project management platform for small teams. I
 | 序列行必须早于并发存在 | 取号表的行由四道保证：迁移 `V30` 给所有项目补齐、建项目时 `initIssueSeq`、SQL 种子末尾按 `MAX(后缀)` 回填、兜底是 `ConcurrentWriteRetry` 在事务外重试 | 行不存在时 20 条 upsert 全压在一个还不存在的唯一键上，间隙锁互等成死锁，实测只有 9/20 成功（BUG-178）；验证并发前要先把库清干净重灌，否则量的是「行早就在」的幸运 |
 | 并发重试只写一份 | `com.mimo.support.ConcurrentWriteRetry.call/run`（3 次 + 抖 10~30ms，只吃 `ConcurrencyFailureException`），移动与建卡都用它 | 调用点必须跨事务边界；普通业务异常绝不重试 |
 | 拖到第 N 位要给别人腾地方 | `shiftSortOrdersFrom` 先把目标列 `sort_order >= N` 的 +1，再写自己 | 不挪别人会和目标卡共用排序位，而列内排序是稳定的 → 界面显示"没拖上去"（BUG-175）；并发钉同一位仍可能并列，已记进 bug-log |
+| 不认识的配置拒在写入侧，判定侧保持容错 | `KNOWN_PREREQUISITES`（5）/ `KNOWN_CONDITIONS`（3）白名单在 `validateConfig` 校验；`checkPrerequisites` 的 `default: log.warn` 保留 | 判定时"不认识就跳过"是对的（老数据别锁人），**保存时也不认识就存进来**就错了：界面挂锁图标、规则表写着"有前提"，实际什么都没拦（BUG-186） |
+| "没有可检查的东西"要分清是"天然成立"还是"无法成立" | 验收标准 / 子工作项在"一条都没有"时放行；`DUE_DATE_REACHED` 在"没设截止日期"时拦，原因里写「先设一个日期」 | 前两条没东西可查 ⇒ 条件天然成立，拦了会把所有老任务锁死；后者没日期 ⇒ 条件无法成立，放过去等于"清空截止日期就能绕过" |
 
 完整表（含"颜色变量怎么选"）见 `AGENTS.md` 同名章节。
 
@@ -435,6 +446,31 @@ All v2.15 AI roadmap items are implemented; see `项目功能完善计划.md` §
 - **Board Sync Flow**: Drag → `PUT /api/board/issue/move` → backend updates issue + logs + WebSocket broadcast → all board subscribers receive event → optimistic UI update
 
 ## Version History
+
+### v2.22.18 — 前提条件 3 → 5 条，并且「配了不生效」的配置现在存不进去（BUG-186）(2026-12-09)
+
+计划书 §八 剩下的那条「前提条件还差两种按需的：仅当逾期、仅当有附件」。
+
+1. **先量现状**：临时探针把某条连线的 `prerequisites` 塞成 `["NOT_A_REAL_ONE"]` → `POST /api/workflow`
+   回 `200` 存下来了，卡片照样推过去（`200 移动成功`）；设计器照挂锁图标、规则表原样打印这个 key。
+   **对照组比实验组先炸**：这是「配了不生效」（BUG-186），比"缺两条"严重得多。
+2. **修 BUG-186（High）在保存侧**：`WorkflowService` 加 `KNOWN_PREREQUISITES`（5 条）/
+   `KNOWN_CONDITIONS`（3 条）白名单，`validateConfig` 逐条校验，报错带「哪条线 + 可选值」。
+   **判定侧不动**：`checkPrerequisites` / `matchesAnyCondition` 的 `default: log.warn` 保留——库里
+   已存的未知规则仍然放行，老数据不该在新版本里把人锁死（有单测盯着这条）。
+3. **加两条前提**：`DUE_DATE_REACHED`（已到截止日期）、`HAS_ATTACHMENT`（至少一个附件），
+   各返回一句人话原因（例：「还没到截止日期（2026-12-10），这一步要等到了才能走」）。
+4. **一处故意的口径不一致**：验收标准 / 子工作项在"一条都没有"时放行（没有可检查的东西 = 条件天然成立）；
+   「已到截止日期」在"没设截止日期"时**拦**——否则留了一条"清空截止日期就能绕过"的路，
+   而拦住不是死路（原因里写「先设一个日期」）。注释、设计器文案、bug-log 三处都写明，防"顺手统一"。
+5. **顺手把一句提示改成真话**：设计器原来写「评论与逾期是硬条件」，可当时根本没有"逾期"这条前提
+   （下拉里只有 3 条）。
+6. **尺子**：`workflow-guard` 13 → 19（未知前提被拒 / 没日期拦 / 未来拦 / 过了放行 / 没附件拦 / 传了放行）；
+   `workflow-canvas` 10 → 11（下拉里真有 5 个选项——第一次跑读到空数组，是 popper 还没可见就去读了）。
+7. **数字**：单测 **297 → 306**；e2e **17 套 180 → 17 套 187**；迁移 31、表 40 不变；
+   Bug **186**（Critical 6 / High 57 / Medium 73 / Low 50）。
+8. **一个坑**：`mvn -pl mimo-app -Dtest=… test` 会 `NoClassDefFoundError: com/mimo/support/RequestScopedCache`
+   （那个类在 `mimo-system`），看着像代码坏了，其实是单模块 reactor 的类路径问题——`backend/` 下跑全量才准。
 
 ### v2.22.17 — 列可以拖了：顺序落库、卡片手势不被抢、顺手堵掉一条越权排序（BUG-183~184）(2026-12-08)
 

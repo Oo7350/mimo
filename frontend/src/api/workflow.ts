@@ -29,7 +29,7 @@ export interface WorkflowTransition {
   toColumnId?: number | null
   /** 谁可以做这一步（命中任一即可）；空 = 所有人 */
   conditions: string[]
-  /** 前提条件（必须全部满足）；目前只有 ACCEPTANCE_DONE */
+  /** 前提条件（必须全部满足）；可选值见 PREREQUISITE_LABEL（后端保存时会按白名单校验） */
   prerequisites?: string[]
 }
 
@@ -84,6 +84,8 @@ export const PREREQUISITE_LABEL: Record<string, string> = {
   ACCEPTANCE_DONE: '验收标准已全部勾完',
   HAS_COMMENT: '至少有一条评论',
   CHILDREN_DONE: '子工作项全部完成',
+  DUE_DATE_REACHED: '已到截止日期',
+  HAS_ATTACHMENT: '至少有一个附件',
 }
 
 export function listWorkflows(projectId: number) {

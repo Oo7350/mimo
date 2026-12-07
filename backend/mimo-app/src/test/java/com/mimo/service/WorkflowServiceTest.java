@@ -14,6 +14,7 @@ import com.mimo.entity.Project;
 import com.mimo.entity.User;
 import com.mimo.entity.Workflow;
 import com.mimo.entity.Comment;
+import com.mimo.mapper.AttachmentMapper;
 import com.mimo.mapper.BoardColumnMapper;
 import com.mimo.mapper.CommentMapper;
 import com.mimo.mapper.IssueMapper;
@@ -58,6 +59,8 @@ class WorkflowServiceTest {
     private IssueMapper issueMapper;
     @Mock
     private CommentMapper commentMapper;
+    @Mock
+    private AttachmentMapper attachmentMapper;
     @Mock
     private RoleService roleService;
 
@@ -571,8 +574,121 @@ class WorkflowServiceTest {
     void shouldKeepUnknownPrerequisiteFromBlockingAnyone() {
         when(workflowMapper.selectOne(any())).thenReturn(workflowWithPrerequisites(List.of("SOME_FUTURE_RULE")));
 
-        // 未知条件只记日志、不拦人：旧版本写下的配置不该在新版本里把人锁死
+        // 判定时对不认识的规则仍然放行：**老数据**里可能还留着这种配置（v2.22.18 起保存时会拒，
+        // 但已经存进库的不该在新版本里把人锁死）。这条只保证"不炸"，不代表"配了能生效"。
         assertThat(service().validateTransition(issue(10L, 20L), 10L, 20L, 99L)).isTrue();
+    }
+
+    // ===== v2.22.18：前提条件 3 → 5 条（已到截止日期 / 至少一个附件） =====
+
+    @Test
+    void shouldBlockDueDatePrerequisiteWhenIssueHasNoDueDate() {
+        when(workflowMapper.selectOne(any())).thenReturn(workflowWithPrerequisites(List.of("DUE_DATE_REACHED")));
+
+        // 这一条和验收标准/子工作项的口径**不同**：没填日期时无法"已到期"，放过去等于
+        // "清空截止日期就能绕过"，所以拦住，并在原因里说清该做什么。
+        assertThatThrownBy(() -> service().validateTransition(issue(10L, 20L), 10L, 20L, 99L))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("还没设截止日期");
+    }
+
+    @Test
+    void shouldBlockDueDatePrerequisiteWhileDeadlineIsInTheFuture() {
+        when(workflowMapper.selectOne(any())).thenReturn(workflowWithPrerequisites(List.of("DUE_DATE_REACHED")));
+        Issue issue = issue(10L, 20L);
+        issue.setDueDate(java.time.LocalDate.now().plusDays(3));
+
+        assertThatThrownBy(() -> service().validateTransition(issue, 10L, 20L, 99L))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("还没到截止日期");
+    }
+
+    @Test
+    void shouldAllowDueDatePrerequisiteOnceDeadlineArrived() {
+        when(workflowMapper.selectOne(any())).thenReturn(workflowWithPrerequisites(List.of("DUE_DATE_REACHED")));
+        Issue issue = issue(10L, 20L);
+
+        issue.setDueDate(java.time.LocalDate.now());                    // 今天到期：到了
+        assertThat(service().validateTransition(issue, 10L, 20L, 99L)).isTrue();
+
+        issue.setDueDate(java.time.LocalDate.now().minusDays(1));       // 昨天到期：也到了
+        assertThat(service().validateTransition(issue, 10L, 20L, 99L)).isTrue();
+    }
+
+    @Test
+    void shouldBlockAttachmentPrerequisiteWhenThereIsNoAttachment() {
+        when(workflowMapper.selectOne(any())).thenReturn(workflowWithPrerequisites(List.of("HAS_ATTACHMENT")));
+        when(attachmentMapper.selectCount(any())).thenReturn(0L);
+
+        assertThatThrownBy(() -> service().validateTransition(issue(10L, 20L), 10L, 20L, 99L))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("至少有一个附件");
+    }
+
+    @Test
+    void shouldAllowAttachmentPrerequisiteWhenOneAttachmentExists() {
+        when(workflowMapper.selectOne(any())).thenReturn(workflowWithPrerequisites(List.of("HAS_ATTACHMENT")));
+        when(attachmentMapper.selectCount(any())).thenReturn(1L);
+
+        assertThat(service().validateTransition(issue(10L, 20L), 10L, 20L, 99L)).isTrue();
+    }
+
+    @Test
+    void shouldSayWhyDueDateBlockedInAvailableTransitions() {
+        when(workflowMapper.selectOne(any())).thenReturn(workflowWithPrerequisites(List.of("DUE_DATE_REACHED")));
+        Issue current = issue(10L, 20L);
+        current.setDueDate(java.time.LocalDate.now().plusDays(2));
+        when(issueMapper.selectById(5L)).thenReturn(current);
+
+        List<AvailableTransitionVO> transitions = service().getAvailableTransitions(7L, "STORY", 10L, 99L, 5L);
+
+        // 界面上要能提前说清"为什么这一步点不动"，而不是点了再吃 403
+        assertThat(transitions).hasSize(1);
+        assertThat(transitions.get(0).getAllowed()).isFalse();
+        assertThat(transitions.get(0).getReason()).contains("还没到截止日期");
+    }
+
+    // ===== v2.22.18：不认识的配置不许存进来（BUG-186） =====
+
+    @Test
+    void shouldRejectUnknownPrerequisiteOnSave() {
+        when(boardColumnMapper.selectCount(any())).thenReturn(2L);
+        SaveWorkflowRequest request = request();
+        request.getConfig().getTransitions().get(0).setPrerequisites(List.of("NOT_A_REAL_ONE"));
+
+        // 以前：200 存下来、判定时静默跳过、界面照样挂锁图标 —— 配了不生效（BUG-186）
+        assertThatThrownBy(() -> service().saveWorkflow(request, 9L))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("不认识")
+                .hasMessageContaining("NOT_A_REAL_ONE");
+        verify(workflowMapper, never()).insert(any(Workflow.class));
+        verify(workflowMapper, never()).updateById(any(Workflow.class));
+    }
+
+    @Test
+    void shouldRejectUnknownConditionOnSave() {
+        when(boardColumnMapper.selectCount(any())).thenReturn(2L);
+        SaveWorkflowRequest request = request();
+        request.getConfig().getTransitions().get(0).setConditions(List.of("WHO_KNOWS"));
+
+        // 未知条件的后果比前提更难看：matchesAnyCondition 返回 false → 这一步谁都走不了
+        assertThatThrownBy(() -> service().saveWorkflow(request, 9L))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("不认识")
+                .hasMessageContaining("WHO_KNOWS");
+    }
+
+    @Test
+    void shouldAcceptBothNewPrerequisitesOnSave() {
+        when(workflowMapper.selectOne(any())).thenReturn(null);
+        when(boardColumnMapper.selectCount(any())).thenReturn(2L);
+        SaveWorkflowRequest request = request();
+        request.getConfig().getTransitions().get(0)
+                .setPrerequisites(List.of("DUE_DATE_REACHED", "HAS_ATTACHMENT"));
+
+        service().saveWorkflow(request, 9L);
+
+        verify(workflowMapper).insert(any(Workflow.class));
     }
 
     // ===== v2.22.13：设计器里勾的「终态」要写回看板列 =====
@@ -745,7 +861,7 @@ class WorkflowServiceTest {
 
     private WorkflowService service() {
         return new WorkflowService(workflowMapper, boardColumnMapper, projectMapper, teamMemberMapper, userMapper,
-                issueMapper, commentMapper,
+                issueMapper, commentMapper, attachmentMapper,
                 new AccessControlService(roleService, userMapper, teamMemberMapper));
     }
 

@@ -594,6 +594,133 @@ async function main() {
         }
       }
     }
+
+    // ---------- 6. 前提条件又多了两条：已到截止日期 / 至少一个附件（v2.22.18） ----------
+    {
+      const wfRoot = await api("GET", "/workflow/project/1/type/STORY", null, token);
+      const pristine6 = wfRoot?.data?.config;
+      const wfName6 = wfRoot?.data?.name;
+      if (!pristine6) throw new Error("取不到项目 1 的 STORY 工作流");
+
+      const setPrereq6 = async (list) => {
+        const cfg = JSON.parse(JSON.stringify(pristine6));
+        let patched = false;
+        cfg.transitions.forEach((t) => {
+          if (t.fromColumnId === 1 && t.toColumnId === 2) {
+            t.prerequisites = list;
+            patched = true;
+          }
+        });
+        if (!patched) throw new Error("工作流里没有「待办 → 进行中」这条规则");
+        return api("POST", "/workflow", { projectId: 1, issueType: "STORY", name: wfName6, config: cfg }, token);
+      };
+      const restore6 = async () => {
+        try {
+          const now = await api("GET", "/workflow/project/1/type/STORY", null, token);
+          const cfg = JSON.parse(JSON.stringify(now?.data?.config || pristine6));
+          cfg.transitions.forEach((t) => {
+            if (t.fromColumnId === 1 && t.toColumnId === 2) delete t.prerequisites;
+          });
+          await api(
+            "POST",
+            "/workflow",
+            { projectId: 1, issueType: "STORY", name: now?.data?.name || wfName6, config: cfg },
+            token
+          );
+        } catch {
+          console.warn("⚠ v2.22.18 前提条件恢复失败（下次跑用例会覆盖）");
+        }
+      };
+      const card6 = async (suffix) => {
+        const r = await api(
+          "POST",
+          "/issues",
+          { projectId: 1, type: "STORY", title: `${TITLE}${suffix}`, status: "TODO", columnId: 1, priority: "MEDIUM" },
+          token
+        );
+        if (!r?.data?.id) throw new Error(`建卡失败(${suffix}): ` + JSON.stringify(r).slice(0, 160));
+        return r.data.id;
+      };
+      const move6 = (id) =>
+        api("PUT", "/board/issue/move", { issueId: id, targetColumnId: 2, sortOrder: 0 }, token);
+      const day = (offset) => new Date(Date.now() + offset * 86400000).toISOString().slice(0, 10);
+
+      let issueA = null;
+      let issueB = null;
+      try {
+        // 6a 不认识的前提条件保存时就拒（以前 200 存下来、判定静默跳过 → 界面挂了锁图标却什么都没拦，BUG-186）
+        const bogus = await setPrereq6(["NOT_A_REAL_ONE"]);
+        record(
+          "配一个不认识的前提条件，保存就被拒（不再「配了不生效」）",
+          bogus?.code === 400 && /不认识/.test(bogus?.message || ""),
+          `code=${bogus?.code} 提示=「${(bogus?.message || "").slice(0, 100)}」`
+        );
+
+        // 6b 已到截止日期：没设日期 → 拦；日期在未来 → 拦；已经过了 → 放行
+        const savedDue = await setPrereq6(["DUE_DATE_REACHED"]);
+        if (savedDue?.code !== 200) {
+          throw new Error("保存「已到截止日期」前提失败: " + JSON.stringify(savedDue).slice(0, 160));
+        }
+        issueA = await card6("逾期门");
+        const noDate = await move6(issueA);
+        record(
+          "要求「已到截止日期」而卡片没设日期：推不动，并说清要先设日期",
+          noDate?.code !== 200 && /设截止日期/.test(noDate?.message || ""),
+          `code=${noDate?.code} 提示=「${(noDate?.message || "").slice(0, 80)}」`
+        );
+
+        await api("PUT", "/issues", { id: issueA, dueDate: day(3) }, token);
+        const future = await move6(issueA);
+        record(
+          "截止日期还没到：推不动，提示里带着那个日期",
+          future?.code !== 200 && /还没到截止日期/.test(future?.message || ""),
+          `code=${future?.code} 提示=「${(future?.message || "").slice(0, 80)}」`
+        );
+
+        await api("PUT", "/issues", { id: issueA, dueDate: day(-1) }, token);
+        const past = await move6(issueA);
+        record(
+          "截止日期已经过了：能推过去",
+          past?.code === 200,
+          `code=${past?.code}${past?.message ? ` 提示=「${past.message}」` : ""}`
+        );
+
+        // 6c 至少一个附件：没附件 → 拦；传一个 → 放行
+        const savedAtt = await setPrereq6(["HAS_ATTACHMENT"]);
+        if (savedAtt?.code !== 200) {
+          throw new Error("保存「至少一个附件」前提失败: " + JSON.stringify(savedAtt).slice(0, 160));
+        }
+        issueB = await card6("附件门");
+        const noAtt = await move6(issueB);
+        record(
+          "要求「至少有一个附件」而卡片没有附件：推不动",
+          noAtt?.code !== 200 && /附件/.test(noAtt?.message || ""),
+          `code=${noAtt?.code} 提示=「${(noAtt?.message || "").slice(0, 80)}」`
+        );
+
+        const form = new FormData();
+        form.append("file", new Blob([`e2e 附件 ${STAMP}`], { type: "text/plain" }), `e2e-${STAMP}.txt`);
+        const upRes = await fetch(`${API}/attachments/upload?issueId=${issueB}`, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${token}` },
+          body: form,
+        });
+        const upJson = await upRes.json().catch(() => null);
+        const withAtt = await move6(issueB);
+        record(
+          "传上附件之后就能推过去",
+          upJson?.code === 200 && withAtt?.code === 200,
+          `上传code=${upJson?.code} 移动code=${withAtt?.code}${withAtt?.message ? ` 提示=「${withAtt.message}」` : ""}`
+        );
+      } catch (e) {
+        record("前提条件「已到截止日期 / 至少一个附件」", false, `${oneLine(e)}`);
+      } finally {
+        // 删卡会连带删掉它的附件行（IssueService.deleteIssue），不用额外清
+        if (issueA) await api("DELETE", `/issues/${issueA}`, null, token);
+        if (issueB) await api("DELETE", `/issues/${issueB}`, null, token);
+        await restore6();
+      }
+    }
   } finally {
     const del = await api("DELETE", `/issues/${issueId}`, null, token);
     if (del?.code !== 200) console.warn(`⚠ 清理未成功 issue=${issueId}`);

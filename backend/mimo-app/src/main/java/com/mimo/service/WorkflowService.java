@@ -7,6 +7,7 @@ import com.mimo.common.ResultCode;
 import com.mimo.dto.IssueDTO;
 import com.mimo.dto.WorkflowDTO.*;
 import com.mimo.entity.BoardColumn;
+import com.mimo.entity.Attachment;
 import com.mimo.entity.Issue;
 import com.mimo.entity.Project;
 import com.mimo.entity.TeamMember;
@@ -15,6 +16,7 @@ import com.mimo.entity.Workflow;
 import com.mimo.util.BoardColumnRules;
 import com.mimo.mapper.BoardColumnMapper;
 import com.mimo.entity.Comment;
+import com.mimo.mapper.AttachmentMapper;
 import com.mimo.mapper.CommentMapper;
 import com.mimo.mapper.IssueMapper;
 import com.mimo.mapper.ProjectMapper;
@@ -26,6 +28,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.LocalDate;
 import java.util.*;
 import java.util.stream.Collectors;
 
@@ -44,6 +47,7 @@ public class WorkflowService {
     private final UserMapper userMapper;
     private final IssueMapper issueMapper;
     private final CommentMapper commentMapper;
+    private final AttachmentMapper attachmentMapper;
     private final AccessControlService accessControlService;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
@@ -53,6 +57,30 @@ public class WorkflowService {
     public static final String PREREQUISITE_HAS_COMMENT = "HAS_COMMENT";
     /** 前提条件：子工作项全部完成；一个子工作项都没有则不拦（v2.22.13） */
     public static final String PREREQUISITE_CHILDREN_DONE = "CHILDREN_DONE";
+    /**
+     * 前提条件：已到截止日期（v2.22.18）。
+     *
+     * <p>没有截止日期时**拦**——这条和上面三条的口径不一样，是有意的，见
+     * {@link #checkPrerequisites} 里的注释。</p>
+     */
+    public static final String PREREQUISITE_DUE_DATE_REACHED = "DUE_DATE_REACHED";
+    /** 前提条件：至少有一个附件（v2.22.18） */
+    public static final String PREREQUISITE_HAS_ATTACHMENT = "HAS_ATTACHMENT";
+
+    /**
+     * 认识的前提条件（保存时按这个白名单校验）。
+     *
+     * <p>v2.22.18 之前这里没有白名单：配了不认识的字符串，后端 `log.warn` 一声就算了，
+     * 而界面照样显示"这一步有前提"、锁图标也照挂——用户以为配上了，其实什么都没拦
+     * （BUG-186）。现在保存时就拒，别让"配了不生效"进到配置里。</p>
+     */
+    public static final List<String> KNOWN_PREREQUISITES = Collections.unmodifiableList(Arrays.asList(
+            PREREQUISITE_ACCEPTANCE_DONE, PREREQUISITE_HAS_COMMENT, PREREQUISITE_CHILDREN_DONE,
+            PREREQUISITE_DUE_DATE_REACHED, PREREQUISITE_HAS_ATTACHMENT));
+
+    /** 认识的「谁可以做」条件（同样在保存时校验，理由同上） */
+    public static final List<String> KNOWN_CONDITIONS =
+            Collections.unmodifiableList(Arrays.asList("ROLE_ADMIN", "ASSIGNEE", "REPORTER"));
 
     // ========== CRUD ==========
 
@@ -504,6 +532,11 @@ public class WorkflowService {
      *
      * <p>关于 {@code ACCEPTANCE_DONE} 与"没有验收标准"的处理：一条都没写的工作项**不受限制**。
      * 否则所有不写验收标准的老任务会永远推不动，那不是严格，那是把流程变成死路。</p>
+     *
+     * <p>但 {@code DUE_DATE_REACHED} 是例外，而且是**有意的例外**：上面两条（验收标准、子工作项）
+     * 在"没有可检查的东西"时条件天然成立，所以放过去；而"已到截止日期"在没填日期时**无法成立**，
+     * 放过去等于给了一条"把截止日期清空就能绕过"的路。拦住它不会造成死路——原因里会写清
+     * "这条还没设截止日期"，设一个日期就通了。</p>
      */
     private String checkPrerequisites(List<String> prerequisites, Issue issue) {
         if (prerequisites == null || prerequisites.isEmpty() || issue == null) return null;
@@ -540,6 +573,26 @@ public class WorkflowService {
                             .count();
                     if (open > 0) {
                         return "子工作项还有 " + open + " 个没完成（共 " + children.size() + " 个）";
+                    }
+                    break;
+                }
+                case PREREQUISITE_DUE_DATE_REACHED: {
+                    LocalDate due = issue.getDueDate();
+                    if (due == null) {
+                        // 见方法注释：这一条在"没填日期"时拦，而且把"该做什么"写进原因里
+                        return "这一步要求已到截止日期，但这条工作项还没设截止日期（先设一个日期）";
+                    }
+                    LocalDate today = LocalDate.now();
+                    if (due.isAfter(today)) {
+                        return "还没到截止日期（" + due + "），这一步要等到了才能走";
+                    }
+                    break;
+                }
+                case PREREQUISITE_HAS_ATTACHMENT: {
+                    Long count = attachmentMapper.selectCount(
+                            new LambdaQueryWrapper<Attachment>().eq(Attachment::getIssueId, issue.getId()));
+                    if (count == null || count == 0) {
+                        return "这一步要求工作项至少有一个附件（现在一个都没有）";
                     }
                     break;
                 }
@@ -677,6 +730,55 @@ public class WorkflowService {
         if (!hasTerminal) {
             throw new BusinessException(ResultCode.BAD_REQUEST, "工作流至少需要一个终态节点");
         }
+        // 前提条件与「谁可以做」只认白名单（v2.22.18，BUG-186）。
+        // 以前不校验：配了不认识的字符串，后端 log.warn 一声、判定时静默跳过，而界面照样显示
+        // "这一步有前提/有条件"——用户以为配上了，其实什么都没拦（前提）或谁都走不了（条件）。
+        if (config.getTransitions() != null) {
+            for (WorkflowTransition transition : config.getTransitions()) {
+                if (transition == null) continue;
+                String edge = edgeLabel(config, transition);
+                if (transition.getPrerequisites() != null) {
+                    for (String raw : transition.getPrerequisites()) {
+                        String key = trimToNull(raw);
+                        if (key == null) continue;
+                        if (!KNOWN_PREREQUISITES.contains(key.toUpperCase(Locale.ROOT))) {
+                            throw new BusinessException(ResultCode.BAD_REQUEST,
+                                    edge + "的前提条件「" + key + "」不认识（可选："
+                                            + String.join(" / ", KNOWN_PREREQUISITES) + "）");
+                        }
+                    }
+                }
+                if (transition.getConditions() != null) {
+                    for (String raw : transition.getConditions()) {
+                        String key = trimToNull(raw);
+                        if (key == null) continue;
+                        if (!KNOWN_CONDITIONS.contains(key.toUpperCase(Locale.ROOT))) {
+                            throw new BusinessException(ResultCode.BAD_REQUEST,
+                                    edge + "的条件「" + key + "」不认识（可选："
+                                            + String.join(" / ", KNOWN_CONDITIONS) + "）");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /** 连线的人话名字（报错时让用户知道是哪一条），取不到就退回 id */
+    private String edgeLabel(WorkflowConfig config, WorkflowTransition transition) {
+        String from = nodeNameByKey(config, transition.getFromNodeKey(), transition.getFromColumnId());
+        String to = nodeNameByKey(config, transition.getToNodeKey(), transition.getToColumnId());
+        if (from == null && to == null) return "这条连线";
+        return "「" + (from == null ? "?" : from) + "」→「" + (to == null ? "?" : to) + "」";
+    }
+
+    private String nodeNameByKey(WorkflowConfig config, String nodeKey, Long columnId) {
+        if (config == null || config.getNodes() == null) return null;
+        for (WorkflowNode node : config.getNodes()) {
+            boolean keyHit = nodeKey != null && nodeKey.equals(node.getNodeKey());
+            boolean colHit = nodeKey == null && columnId != null && columnId.equals(node.getColumnId());
+            if (keyHit || colHit) return node.getName();
+        }
+        return null;
     }
 
     /** 按列 id 找节点（节点 = 看板列） */
