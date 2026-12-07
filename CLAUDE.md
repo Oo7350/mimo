@@ -469,7 +469,8 @@ All v2.15 AI roadmap items are implemented; see `项目功能完善计划.md` §
    `workflow-canvas` 10 → 11（下拉里真有 5 个选项——第一次跑读到空数组，是 popper 还没可见就去读了）。
 7. **数字**：单测 **297 → 306**；e2e **17 套 180 → 17 套 187**；迁移 31、表 40 不变；
    Bug **187**（Critical 6 / High 57 / Medium 73 / Low 51）。
-8. **一个坑**：`mvn -pl mimo-app -Dtest=… test` 会 `NoClassDefFoundError: com/mimo/support/RequestScopedCache`
+8. **CI 落点**：**#79（`3537abb`）红**在「跑全部 e2e」——只有 `AI 降级` 0/3，三条失败都停在 `/login`，真因是登录没验（BUG-187，**用例侧**），产品代码没动；修完 **#80（`146eb5f`）两个 job 全绿**（`e2e` 10m22s / `two-instance` 2m10s）。
+9. **一个坑**：`mvn -pl mimo-app -Dtest=… test` 会 `NoClassDefFoundError: com/mimo/support/RequestScopedCache`
    （那个类在 `mimo-system`），看着像代码坏了，其实是单模块 reactor 的类路径问题——`backend/` 下跑全量才准。
 
 ### v2.22.17 — 列可以拖了：顺序落库、卡片手势不被抢、顺手堵掉一条越权排序（BUG-183~184）(2026-12-08)
