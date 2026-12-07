@@ -251,6 +251,20 @@ Mimo is a lightweight Trello-like project management platform for small teams. I
 | 版本推进 | `AGENTS.md` + `CLAUDE.md` 头部版本号与 Version History + `bug-log.md` 版本段表 + `项目功能完善计划.md` 快照 | 版本号三处一致；测试/e2e 条数是实测数字，不许估 |
 | 新增脚本 / 用例 | 对应 README（`e2e/README.md`、`tools/` 注释头） | 怎么跑、判据是什么、当前基线多少 |
 | 踩到环境坑 | `AGENTS.md` Local Environment / Commands | 给现成命令，别只写"记得配环境变量" |
+| **推之前本地必跑** | 本表下面那条清单 | 静态尺子（`check-unstyled`）+ 控件探针 + `run-all --probes`：**少跑一条，CI 就会替你跑，然后红在那条上**（v2.22.16 的 run #72 就是这么红的） |
+
+**推之前本地必跑（顺序随意，四条都要过；比 CI 便宜得多）**
+
+```bash
+cd frontend && npx vue-tsc --noEmit          # 类型
+cd .. && node tools/check-unstyled.mjs --selftest && node tools/check-unstyled.mjs   # 静态尺子（1 秒）
+node e2e/probe-ui.mjs http://localhost:5173 --gate                                    # 控件探针四项全 0
+node e2e/run-all.mjs --probes                                                         # 全部套件 + 3 探针
+```
+
+> v2.22.16 的 run #72：前三条里的类型、e2e、控件探针全绿，**唯独静态尺子没在本地跑过**，
+> CI 的「静态体检」1 秒就红（`.column-settings__switch-text` 模板用了、样式里没规则）。
+> 这不是"要小心"的问题，是清单少一行的问题——所以把它写进上表。
 
 - 「文档」包括**注释**：新写的类/方法如果是"为什么这么写"不显然的地方，Javadoc 里写清边界
   （例：`PresenceService` 里写"只算本实例""断线最迟一个心跳周期"）。

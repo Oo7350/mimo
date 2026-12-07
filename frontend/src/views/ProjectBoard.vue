@@ -1404,6 +1404,10 @@ onMounted(async () => {
   border-radius: 10px;
 }
 
+.column-settings-dialog .column-settings__switch-text {
+  flex: 1; min-width: 0;
+}
+
 .column-settings-dialog .column-settings__switch-title {
   font-size: 13px; font-weight: 650; color: var(--text-primary);
 }
