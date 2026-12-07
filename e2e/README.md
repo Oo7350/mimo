@@ -6,7 +6,7 @@
 ## 一条命令跑全部（`run-all.mjs`）
 
 ```bash
-node e2e/run-all.mjs                    # 16 套套件，约 10 分钟
+node e2e/run-all.mjs                    # 17 套套件，约 10 分钟
 node e2e/run-all.mjs --probes           # 连 3 个探针（版面 / 布局 / 配色）一起（控件探针 probe-ui 单独跑，见文末）
 node e2e/run-all.mjs --only admin-flow,review-matrix   # 只跑挑中的（改哪儿跑哪儿）
 node e2e/run-all.mjs --base http://localhost:5173 --api http://localhost:8080/api
@@ -44,7 +44,7 @@ node e2e/warm-frontend.mjs http://localhost:5173 1   # 第二个参数是项目 
   预热失败不该让整轮变红，该红的事由用例去红。
 - 它顺手会打印每个路由的首帧毫秒；看板忽然从 1.8s 变成 18s，说明该查前端依赖或磁盘了。
 
-当前清单（**16 套 170 条 + 3 探针**，另有 probe-ui.mjs / perf-probe.mjs / perf-write.mjs / query-probe.mjs / perf-multi-instance.mjs / perf-concurrent.mjs 六支单独跑的探针）：
+当前清单（**17 套 180 条 + 3 探针**，另有 probe-ui.mjs / perf-probe.mjs / perf-write.mjs / query-probe.mjs / perf-multi-instance.mjs / perf-concurrent.mjs 六支单独跑的探针）：
 
 | 套件 | 条数 | 覆盖 |
 |---|---|---|
@@ -56,14 +56,15 @@ node e2e/warm-frontend.mjs http://localhost:5173 1   # 第二个参数是项目 
 | `workflow-guard.mjs` | 13 | 工作流转换守卫（含节点责任人 / 多终态 / 新前提条件，v2.22.13） |
 | `workflow-canvas.mjs` | 10 | 工作流画布：自由节点投影成列 + 拖连线 + 验收标准前提 |
 | `board-column-settings.mjs` | 17 | 看板列设置：改名不改语义 / 终态开关 / 新建列 / 有卡的列删不掉（v2.22.16） |
+| `board-column-order.mjs` | 8 | 看板列顺序：拖列换顺序落库、刷新仍在、**卡片拖拽没被抢走**（v2.22.17） |
 | `sprint-plan-empty.mjs` | 6 | 迭代规划的空态说清三种原因并给出路（v2.22.1，BUG-122） |
 | `admin-flow.mjs` | 26 | 管理员视角（徽标/全员流/分页/筛选/趋势/抽屉/主题/权限/代提交） |
 | `presence.mjs` | 4 | 在线人数按会话算 |
 | `presence-source-label.mjs` | 6 | 在线人数的口径写在界面上（「仅本实例」/ 共享两种口径，v2.21.0） |
-| `tour.mjs` | 9 | 新手引导（跳过/重播/Esc） |
+| `tour.mjs` | 10 | 新手引导（跳过/重播/Esc/**看板数据晚到也讲满 6 步**，BUG-185） |
 | `ai-degrade.mjs` | 3 | 未配 Key 的降级表现 |
 | `xss-markdown.mjs` | 10 | Markdown 渲染 XSS（跑仓库真实源码） |
-| `authz.mjs` | 25 | 接口级越权（外人打各读接口必须 4xx） |
+| `authz.mjs` | 26 | 接口级越权（外人打各读接口必须 4xx） |
 
 **不进 `run-all` 的验证（需要两台后端）**
 
@@ -976,7 +977,7 @@ export PLAYWRIGHT_MODULE=<上一步目录>/node_modules/playwright  # 让脚本�
 node e2e/core-flows.mjs http://localhost:5173   # 核心业务链路 6 条（要前端 :5173）
 node e2e/ai-degrade.mjs http://localhost:5173  # AI 未配置场景 3 条（要前端 :5173）
 node e2e/authz.mjs http://localhost:8080/api   # 越权拦截 25 条（只要后端 :8080）
-node e2e/tour.mjs http://localhost:5173        # 新手引导 9 条（要前端 :5173）
+node e2e/tour.mjs http://localhost:5173        # 新手引导 10 条（要前端 :5173）
 node e2e/xss-markdown.mjs                      # Markdown/邮件 XSS 10 条（只要浏览器，不用起服务）
 ```
 
@@ -1011,3 +1012,40 @@ Playwright 装在仓库外时靠 `PLAYWRIGHT_MODULE` 指过去；直接装在仓
 - 导出 PDF / 导入 Excel
 - 配置了真实 Key 后的 AI 正常返回路径（RAG 引用质量、AI Sprint 规划）
 - 多角色验收矩阵（`main-chain.mjs` 目前只跑"创建者 + 一名管理员"这一种角色组合）
+
+## 看板列顺序（`board-column-order.mjs`，v2.22.17）
+
+```bash
+node e2e/board-column-order.mjs http://localhost:5173
+```
+
+盯着 "看板上拖整列换顺序" 这件事真的生效，而不是"拖拽动画播了"。8 条断言：
+
+| 断言 | 判据 |
+|---|---|
+| 每个任务列头都有拖动把手 | `.board__column-grip` 数 == 列数 |
+| 列头鼠标形状是 `grab` | `getComputedStyle(...).cursor` |
+| 拖动第 1 列到最右 → 界面顺序左移一位 | 列名数组比对 |
+| 库里 `sort_order` 也变了：列 id 顺序 == 界面顺序 | `GET /board/1`（**以库为准**） |
+| 库里的 `sort_order` 是 `0..n-1` 连续递增 | 同上 |
+| 刷新页面后新顺序还在 | reload 后重新读列名 |
+| 拖回原位：界面与库都回到跑之前的顺序 | 两边同时比对 |
+| 拖列用的把手没抢走卡片拖拽 | 拖一张卡后，**库里那张卡的 `column_id`** 是否换到目标列 |
+
+收尾两条保险：`finally` 里用 `PUT /board/column/sort` 把列顺序写回跑之前的样子；
+第 8 条动过的卡用 `PUT /board/issue/move` 挪回原列（比再拖一次稳）。
+
+### 踩坑记录
+
+1. **落点不能选终态列**。第一版把卡往「已完成」拖，后端照验收门禁拒了：
+   `HTTP 200` + `code:409`「最新验收轮次尚未通过，不能将任务移到完成列」。
+   看起来像"外层 draggable 抢走了卡片的手势"，其实是落点选错。现在落点按 `isTerminal` 挑**非终态列**，
+   没有就跳过并写清原因。
+2. **`check(name, ok)` 的 `ok` 必须是真判据**。第一版写成 `cardMoved !== null`（布尔 `!== null` 恒真），
+   这条断言等于从来没验过任何东西——尺子先撒谎，后面全是假的。
+3. **数"看板还剩几列"要用 `.board__column-settings` 或 `[data-test="columns-sortable"] .board__column`**：
+   缺陷那 6 列在 DOM 里（`v-show` 藏着），直接数 `.board__column` 会多数 6 个。
+4. **拖拽只认鼠标事件序列**（SortableJS）：`locator.dragTo()` 不触发。要 `mouse.move` → `down` →
+   先挪 8px（让它认定"开始拖了"）→ 分多步挪到目标 → `up`。
+5. **`data-test` 挂在 `el-input` 上会落到内层 `<input>`**：选择器要写 `input[data-test="…"]`，
+   不要写 `[data-test="…"] input`（见 `board-column-settings.mjs` 的踩坑）。

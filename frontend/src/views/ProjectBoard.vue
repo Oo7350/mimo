@@ -128,13 +128,33 @@
 
       <!-- 故事 & 任务 区域 -->
       <div v-show="kanbanTab === 'tasks'" class="board__section">
-        <div class="board__columns">
+        <!--
+          列顺序（v2.22.17）：整块列容器交给 vuedraggable，把手只认 `.board__column-header--draggable`。
+          为什么把手放列头、而不是给列里每张卡留位置：卡片自己已经有一个 draggable（group=tasks），
+          两者靠 handle 区分手势，互不抢。`#footer` 专门留给「+ 新建列」，否则它会被当成一列参与排序。
+        -->
+        <draggable
+          v-model="orderedColumns"
+          item-key="id"
+          handle=".board__column-header--draggable"
+          :animation="150"
+          ghost-class="board__column-ghost"
+          drag-class="board__column-dragging"
+          class="board__columns"
+          data-test="columns-sortable"
+          @end="onColumnDragEnd"
+        >
+          <template #item="{ element: col, index: idx }">
           <div
-            v-for="(col, idx) in taskColumns"
             :key="'task-' + col.id"
             :class="['board__column', { 'column-drop-target': dragOverColumnId === col.id }]"
           >
-            <div class="board__column-header" :style="{ borderTopColor: columnColors[idx] || columnColors[0] }">
+            <div
+              class="board__column-header board__column-header--draggable"
+              :style="{ borderTopColor: columnColors[idx] || columnColors[0] }"
+              :title="`按住这里拖动「${col.name}」可以调整列的顺序`"
+            >
+              <el-icon class="board__column-grip" :size="13"><Rank /></el-icon>
               <div class="board__column-title">
                 <span class="board__column-dot" :style="{ background: columnColors[idx] || columnColors[0] }" />
                 <span class="board__column-name">{{ col.name }}</span>
@@ -189,13 +209,16 @@
               <span>暂无任务</span>
             </div>
           </div>
+          </template>
 
-          <!-- 新建列（v2.22.16）：以前只能去工作流设计器里"长"出一列，看板本身加不了 -->
-          <button type="button" class="board__column-add" data-test="column-add" @click="openColumnCreate">
-            <el-icon :size="16"><Plus /></el-icon>
-            <span>新建列</span>
-          </button>
-        </div>
+          <template #footer>
+            <!-- 新建列（v2.22.16）：以前只能去工作流设计器里"长"出一列，看板本身加不了 -->
+            <button type="button" class="board__column-add" data-test="column-add" @click="openColumnCreate">
+              <el-icon :size="16"><Plus /></el-icon>
+              <span>新建列</span>
+            </button>
+          </template>
+        </draggable>
       </div>
 
       <!-- 缺陷区域（独立状态列，独占全宽） -->
@@ -395,7 +418,7 @@ import { ref, computed, onMounted, watch } from "vue"
 import { useRoute } from "vue-router"
 import { useUserStore } from "@/store/user"
 
-import { getBoard, moveIssue, updateColumn, createColumn, deleteColumn } from "@/api/board"
+import { getBoard, moveIssue, updateColumn, createColumn, deleteColumn, sortColumns } from "@/api/board"
 import { getProjectById } from "@/api/project"
 import { getAvailableTransitions } from "@/api/workflow"
 import { updateIssue } from "@/api/issue"
@@ -407,7 +430,7 @@ import AiIssueCreator from "@/components/issue/AiIssueCreator.vue"
 import IssueCard from "@/components/issue/IssueCard.vue"
 import BugTableView from "@/components/issue/bug/BugTableView.vue"
 import StoryMap from "@/components/issue/story/StoryMap.vue"
-import { Search, Grid, List, Connection, Box, Document, WarningFilled, MagicStick, Files, Setting, Plus } from "@element-plus/icons-vue"
+import { Search, Grid, List, Connection, Box, Document, WarningFilled, MagicStick, Files, Setting, Plus, Rank } from "@element-plus/icons-vue"
 import { useWebSocket } from "@/composables/useWebSocket"
 import { getReports, generateReport } from "@/api/report"
 
@@ -476,6 +499,34 @@ const taskColumns = computed(() =>
     issues: (col.issues || []).filter((i: any) => i.type !== 'BUG'),
   }))
 )
+
+// ---- 列顺序（v2.22.17）----
+// 拖动改的是这一份本地副本；落库成功后 fetchBoard 会把它重新覆盖成库里的顺序。
+// 为什么不直接让 draggable 操作 columns：taskColumns 是 computed（还要过滤掉 BUG），
+// 而 computed 是只读的，vuedraggable 需要能就地挪元素。
+const orderedColumns = ref<any[]>([])
+watch(taskColumns, (v: any[]) => { orderedColumns.value = v }, { immediate: true })
+
+/**
+ * 拖完一列：先把新顺序发给后端，再以库里的顺序重画。
+ *
+ * <p>顺序没变就什么都不做（SortableJS 的 `@end` 在"拖了但落回原位"时也会触发）。
+ * 落库失败就明确说一句并回滚重画——不然界面会停在"看起来改好了、其实没存"的状态，
+ * 那正是这个项目一直在修的"界面撒谎"。</p>
+ */
+async function onColumnDragEnd() {
+  const ids = orderedColumns.value.map((c: any) => c.id)
+  const current = taskColumns.value.map((c: any) => c.id)
+  if (ids.length === current.length && ids.every((id, i) => id === current[i])) return
+  try {
+    await sortColumns(ids)
+    await fetchBoard()
+    ElMessage.success('列顺序已保存')
+  } catch (e: any) {
+    ElMessage.error(e?.response?.data?.message || e?.message || '列顺序没保存成功，已恢复原来的顺序')
+    await fetchBoard()
+  }
+}
 
 // 看板 Tab 切换
 const kanbanTab = ref<'tasks' | 'bugs'>('tasks')
@@ -1152,6 +1203,23 @@ onMounted(async () => {
     color: #059669; background: rgba(5, 150, 105, 0.1);
     border: 1px solid rgba(5, 150, 105, 0.28); border-radius: 6px;
   }
+  /* 列头即把手：拖动改列顺序（v2.22.17）。cursor 也是"这儿能抓"的唯一提示 */
+  &__column-header--draggable {
+    justify-content: flex-start;
+    gap: 8px;
+    cursor: grab;
+    &:active { cursor: grabbing; }
+    .board__column-tools { margin-left: auto; }
+  }
+  &__column-grip { color: var(--text-muted); flex-shrink: 0; }
+  /* 拖动中的列（ghost 是留下的占位） */
+  &__column-ghost {
+    opacity: 0.4;
+    border-style: dashed !important;
+    background: var(--bg-hover) !important;
+  }
+  &__column-dragging { cursor: grabbing; }
+
   &__column-tools { display: flex; align-items: center; gap: 6px; }
   &__column-count {
     font-size: 12px; font-weight: 700; color: var(--text-secondary);

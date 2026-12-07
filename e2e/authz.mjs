@@ -124,6 +124,38 @@ try {
     `HTTP ${missingParam.status} ${missingParam.json?.message || ""}`
   );
 
+  // 排序列的"夹带"口子（BUG-184，v2.22.17 修）：控制器只拿**第一个**列 id 校验项目成员，
+  // 所以往数组后面夹几个别的项目的列 id，那些列的顺序会被一起改掉。修完之后同项目这条不变式
+  // 由服务层把关：只要有一个 id 不属于同一个项目，整个请求 400，一行都不写。
+  const myProjects = (await call("GET", "/projects/my", { token: admin })).json.data || [];
+  if (myProjects.length >= 2) {
+    const boards = [];
+    for (const p of myProjects.slice(0, 2)) {
+      const b = (await call("GET", `/board/${p.id}`, { token: admin })).json.data;
+      if (b?.columns?.length) boards.push(b);
+    }
+    if (boards.length === 2) {
+      const [bA, bB] = boards;
+      const beforeB = bB.columns.map((c) => `${c.id}:${c.sortOrder}`).join(",");
+      const mixed = await call("PUT", "/board/column/sort", {
+        token: admin,
+        body: { columnIds: [bA.columns[0].id, bB.columns[0].id] },
+      });
+      const afterB = ((await call("GET", `/board/${bB.projectId}`, { token: admin })).json.data?.columns || [])
+        .map((c) => `${c.id}:${c.sortOrder}`)
+        .join(",");
+      rec(
+        "跨项目的列 id 不能一起排序（别再靠「第一个 id」兜住）",
+        mixed.json?.code === 400 && beforeB === afterB,
+        `code=${mixed.json?.code} 另一个项目顺序 ${beforeB} → ${afterB}`,
+      );
+    } else {
+      rec("跨项目的列 id 不能一起排序（没有两个有列的看板，跳过）", true, "只找到一个有列的看板");
+    }
+  } else {
+    rec("跨项目的列 id 不能一起排序（admin 只有一个项目，跳过）", true, `项目数 ${myProjects.length}`);
+  }
+
   console.log(`\n泄漏 ${leaks.length} 项${leaks.length ? "：" + leaks.join("、") : ""}`);
   const passed = results.filter((r) => r.ok).length;
   console.log(`通过 ${passed}/${results.length}`);

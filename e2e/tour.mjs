@@ -203,6 +203,36 @@ try {
     started && after.popovers === 0 && stateAfter.welcome?.status === "done",
     `启动=${started} 结束popover=${after.popovers} 状态=${stateAfter.welcome?.status || "(无)"}`
   );
+
+  // ---- 10. 看板数据晚到时，引导不能少讲几步（BUG-185）----
+  // 复现方式是把 /api/board/1 人为延迟 2.5 秒：就绪门槛如果只看容器（`.board__columns`），
+  // 引导会在 700ms 就起来，而那两步锚在卡片上的（计时胶囊 / 卡片快捷操作）会被静默跳过——
+  // 用户明明满屏是卡，引导只讲 4 步。断言「总步数 ≥ 6」就是钉住这件事。
+  await page.route("**/api/board/1*", async (route) => {
+    await new Promise((r) => setTimeout(r, 2500));
+    await route.continue();
+  });
+  await page.evaluate(() => {
+    localStorage.removeItem("mimo_tour_state");
+    localStorage.removeItem("mimo_tour_completed");
+    Object.keys(sessionStorage)
+      .filter((k) => k.startsWith("mimo_tour_session"))
+      .forEach((k) => sessionStorage.removeItem(k));
+  });
+  await page.goto(`${BASE}/projects/1/board`, { waitUntil: "domcontentloaded" });
+  await page.waitForSelector(".driver-popover", { timeout: 20000 }).catch(() => {});
+  await page.waitForTimeout(600);
+  const late = await snap();
+  const lateCards = await page.locator(".issue-card-wrapper").count();
+  const lateTotal = parseInt((late.progress.split("/")[1] || "0").trim(), 10) || 0;
+  rec(
+    "10.看板数据晚到，引导仍是完整 6 步",
+    lateTotal >= 6,
+    `进度=${late.progress || "(无引导)"} 页面卡片=${lateCards}`
+  );
+  await page.unroute("**/api/board/1*").catch(() => {});
+  await page.keyboard.press("Escape").catch(() => {});
+  await page.waitForTimeout(400);
 } catch (e) {
   await page.screenshot({ path: path.join(SHOTS, "tour-fail.png") }).catch(() => {});
   rec("用例执行", false, String(e).slice(0, 200));

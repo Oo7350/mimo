@@ -62,6 +62,8 @@ const SUITES = [
   { file: "workflow-canvas.mjs", name: "工作流画布", arg: BASE, kind: "suite" },
   // 看板列设置（v2.22.16）：改名 / 终态开关在看板上就能改，且"改名不改变语义"要有断言钉着
   { file: "board-column-settings.mjs", name: "看板列设置", arg: BASE, kind: "suite" },
+  // 看板列顺序（v2.22.17）：拖动换列序，落库（sort_order）、刷新仍在，并且不能抢走卡片拖拽
+  { file: "board-column-order.mjs", name: "看板列顺序", arg: BASE, kind: "suite" },
   { file: "sprint-plan-empty.mjs", name: "迭代空态", arg: BASE, kind: "suite" },
   { file: "admin-flow.mjs", name: "管理员视角", arg: BASE, kind: "suite" },
   { file: "presence.mjs", name: "在线状态", arg: BASE, kind: "suite" },

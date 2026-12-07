@@ -30,6 +30,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -233,11 +234,14 @@ class BoardServiceTest {
     @Test
     void shouldRewriteSortOrderByGivenSequence() {
         BoardColumn first = column(1L, "待办");
+        first.setProjectId(1L);
         first.setSortOrder(5);
         BoardColumn second = column(2L, "进行中");
+        second.setProjectId(1L);
         second.setSortOrder(9);
-        when(boardColumnMapper.selectById(2L)).thenReturn(second);
-        when(boardColumnMapper.selectById(1L)).thenReturn(first);
+        // v2.22.17 起一次性批量取（要看每列的 projectId 才能判断"是不是同一个项目"），
+        // 不再是逐个 selectById——所以这里 stub 的是 selectBatchIds。
+        when(boardColumnMapper.selectBatchIds(any())).thenReturn(List.of(first, second));
 
         service().sortColumns(List.of(2L, 1L));
 
@@ -276,6 +280,43 @@ class BoardServiceTest {
         BoardVO board = service().getBoard(3L);
 
         assertThat(board.getColumns()).isEmpty();
+    }
+
+    // ---- 列排序（v2.22.17，BUG-184）----
+    // 控制器只拿第一个 id 校验项目成员，所以"夹带别的项目的列"这条口子必须在服务里堵住。
+
+    @Test
+    void sortColumnsRejectsColumnsFromDifferentProjects() {
+        BoardColumn mine = column(1L, "待办");
+        mine.setProjectId(1L);
+        BoardColumn others = column(2L, "别人的列");
+        others.setProjectId(296L);
+        when(boardColumnMapper.selectBatchIds(any())).thenReturn(List.of(mine, others));
+
+        assertThatThrownBy(() -> service().sortColumns(List.of(1L, 2L)))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("不属于同一个项目");
+        verify(boardColumnMapper, never()).updateById(any(BoardColumn.class));
+    }
+
+    @Test
+    void sortColumnsRejectsUnknownColumnInsteadOfSkippingIt() {
+        BoardColumn mine = column(1L, "待办");
+        mine.setProjectId(1L);
+        when(boardColumnMapper.selectBatchIds(any())).thenReturn(List.of(mine));
+
+        assertThatThrownBy(() -> service().sortColumns(List.of(1L, 999L)))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("看板列不存在");
+        verify(boardColumnMapper, never()).updateById(any(BoardColumn.class));
+    }
+
+    @Test
+    void sortColumnsRejectsDuplicatedId() {
+        assertThatThrownBy(() -> service().sortColumns(List.of(1L, 1L)))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("重复");
+        verify(boardColumnMapper, never()).updateById(any(BoardColumn.class));
     }
 
     private BoardService service() {

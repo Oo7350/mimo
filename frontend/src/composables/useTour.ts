@@ -250,11 +250,33 @@ function safeDestroy(markAs?: 'done' | 'skipped') {
   reachedLastStep = false
 }
 
-/** 等锚点出现（看板是异步渲染的，引导起太早会挂到 dummy 元素上） */
-async function waitForAnchor(timeoutMs = 4000): Promise<boolean> {
+/**
+ * 看板的「第一帧数据」是否已经画出来了。
+ *
+ * 只认**任务列**里的证据：缺陷列（`.bug-column`）是静态渲染的，它的「暂无任务」空态在
+ * `/api/board/{id}` 回来之前就在 DOM 里——第一版修法拿它当"数据到了"，结果门槛照样在
+ * 500ms 就放行，引导还是 4 步（BUG-185 自己骗自己一次，记在这里）。
+ */
+function boardDataRendered(): boolean {
+  const inTaskColumn = (el: Element) => !el.closest('.bug-column')
+  if (Array.from(document.querySelectorAll('.issue-card-wrapper')).some(inTaskColumn)) return true
+  return Array.from(document.querySelectorAll('.board__column-empty')).some(inTaskColumn)
+}
+
+/**
+ * 等锚点出现（看板是异步渲染的，引导起太早会挂到 dummy 元素上）。
+ *
+ * 看板主题的锚点分两种：容器（`#create-task-btn` / `.board__columns`）和**数据**
+ * （两步讲的是卡片：计时胶囊、卡片上的快捷操作）。只等容器是不够的——容器一渲染就有，
+ * 卡片要等 `/api/board/{id}` 回来；数据晚到时那两步会被 {@link resolveSteps} 静默跳过，
+ * 用户第一次进看板明明满屏是卡，引导却只讲 4 步（BUG-185：把接口延迟 3 秒必现）。
+ * 所以这里等「第一帧数据落地」，见 {@link boardDataRendered}。
+ */
+async function waitForAnchor(topic: TourTopic = 'welcome', timeoutMs = 4000): Promise<boolean> {
   const start = Date.now()
   while (Date.now() - start < timeoutMs) {
-    if (document.querySelector('#create-task-btn') || document.querySelector('.board__columns')) return true
+    const shellReady = document.querySelector('#create-task-btn') || document.querySelector('.board__columns')
+    if (shellReady && (topic !== 'board' || boardDataRendered())) return true
     await new Promise((r) => setTimeout(r, 120))
   }
   return false
@@ -375,9 +397,10 @@ export async function maybeAutoTour(path: string) {
   if (isTourActive.value) return
   const topic = topicForRoute(path)
 
-  // 只在内容能对上时自动弹：欢迎引导需要顶栏+侧边栏，看板主题需要看板渲染出来
+  // 只在内容能对上时自动弹：欢迎引导需要顶栏+侧边栏，看板主题需要看板**数据**渲染出来
+  // （只看容器会让卡片那两步被跳过，见 waitForAnchor 的注释 / BUG-185）
   if (topic === 'board') {
-    const ready = await waitForAnchor()
+    const ready = await waitForAnchor(topic)
     if (!ready) return
   }
   if (hasSeen(topic)) return

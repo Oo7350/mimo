@@ -138,14 +138,44 @@ public class BoardService {
         boardColumnMapper.deleteById(columnId);
     }
 
+    /**
+     * 按给定顺序重排列（数组下标就是新的 {@code sort_order}）。
+     *
+     * <p>这里必须自己把"这些列是不是同一个项目"查一遍：控制器只拿**第一个** id 去校验项目成员
+     * （{@code BoardController#sortColumns}），所以夹带别的项目的列 id 时，第一列合法、后面的
+     * 却可能属于别人的项目——实测一个只管项目 1 的账号把项目 296 的列顺序改掉了（BUG-184）。
+     * 校验放在服务里，是因为只有这里才知道每一列真正的 {@code projectId}。</p>
+     *
+     * <p>另外两条口径：id 不存在**直接报错**（以前 `if (col != null)` 静默跳过，等于"发了 5 个
+     * id、改了 3 个、还回你 200"），同一个 id 重复出现也报错（否则同一列会被写成两个顺序，最后
+     * 一个生效，顺序就成了"看运气"）。</p>
+     */
     @Transactional
     public void sortColumns(List<Long> columnIds) {
-        for (int i = 0; i < columnIds.size(); i++) {
-            BoardColumn col = boardColumnMapper.selectById(columnIds.get(i));
-            if (col != null) {
-                col.setSortOrder(i);
-                boardColumnMapper.updateById(col);
+        if (columnIds == null || columnIds.isEmpty()) return;
+        if (new HashSet<>(columnIds).size() != columnIds.size()) {
+            throw new BusinessException(ResultCode.BAD_REQUEST, "列的 id 有重复，无法排序");
+        }
+        Map<Long, BoardColumn> byId = new HashMap<>();
+        for (BoardColumn col : boardColumnMapper.selectBatchIds(columnIds)) {
+            byId.put(col.getId(), col);
+        }
+        Long projectId = null;
+        for (Long id : columnIds) {
+            BoardColumn col = byId.get(id);
+            if (col == null) {
+                throw new BusinessException(ResultCode.COLUMN_NOT_FOUND, "看板列不存在（id=" + id + "），无法排序");
             }
+            if (projectId == null) {
+                projectId = col.getProjectId();
+            } else if (!projectId.equals(col.getProjectId())) {
+                throw new BusinessException(ResultCode.BAD_REQUEST, "这些列不属于同一个项目，无法一起排序");
+            }
+        }
+        for (int i = 0; i < columnIds.size(); i++) {
+            BoardColumn col = byId.get(columnIds.get(i));
+            col.setSortOrder(i);
+            boardColumnMapper.updateById(col);
         }
     }
 
