@@ -157,18 +157,80 @@ async function waitBoardReady() {
   await page.waitForTimeout(300);
 }
 
+/**
+ * 登录：点完要**等它真的离开 /login**（v2.22.18，BUG-187）。
+ *
+ * 以前是「填 → 点 → `waitForTimeout(2200)` 就往下走」，登录成没成没人管。CI run #79 上
+ * 三次断言全红，注解里只剩三句超时 + `url=/login`：其实是**根本没登进去**，
+ * 后面每条断言都在登录页上找一个不存在的元素。这跟 BUG-170（用例不检查前置返回码，
+ * 真因被拖成一句超时）是同一类毛病——**前置条件没验，后面的失败就全是噪音**。
+ *
+ * 现在：最多点 3 次，每次等真的跳走；三次都没走，就把「页面提示了什么」和
+ * 「直接调 /api/auth/login 是什么结果」一起报出来，让读注解的人一眼分清是账号问题、
+ * 后端问题，还是界面没提交。
+ */
 async function login() {
   await page.goto(`${BASE}/login`, { waitUntil: "load" });
-  await page.fill('input[placeholder="请输入用户名"]', "admin");
-  await page.fill('input[placeholder="请输入密码"]', "123456");
-  await page.getByRole("button", { name: /登\s*录/ }).click();
-  await page.waitForTimeout(2200);
-  // driver.js 的 driver-active 会给全站加 pointer-events: none
-  await killTour();
+  const userBox = page.locator('input[placeholder="请输入用户名"]');
+  const passBox = page.locator('input[placeholder="请输入密码"]');
+  await userBox.waitFor({ state: "visible", timeout: 20000 });
+  await userBox.fill("admin");
+  await passBox.fill("123456");
+
+  const leftLogin = () =>
+    page
+      .waitForURL((u) => !u.pathname.startsWith("/login"), { timeout: 15000 })
+      .then(() => true)
+      .catch(() => false);
+
+  let stuckNote = "";
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    await page
+      .getByRole("button", { name: /登\s*录/ })
+      .first()
+      .click({ timeout: 15000 })
+      .catch((e) => {
+        stuckNote = `点不动登录按钮：${oneLine(e, 60)}`;
+      });
+    if (await leftLogin()) {
+      // driver.js 的 driver-active 会给全站加 pointer-events: none
+      await killTour();
+      return;
+    }
+    stuckNote = (await page.locator(".el-message").allInnerTexts().catch(() => [])).join(" | ");
+    await page.waitForTimeout(1000);
+  }
+
+  const probe = await page.evaluate(async () => {
+    try {
+      const r = await fetch("/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username: "admin", password: "123456" }),
+      });
+      const j = await r.json().catch(() => null);
+      return `HTTP ${r.status} code=${j?.code ?? "?"} msg=${j?.message ?? ""}`;
+    } catch (e) {
+      return "fetch 失败：" + (e && e.message);
+    }
+  });
+  throw new Error(
+    `登录没成功：点了 3 次仍停在登录页（页面提示=「${stuckNote || "无"}」；直接调 /api/auth/login → ${probe}）｜ ${await ctxNote()}`
+  );
 }
 
 try {
-  await login();
+  // 登录是三条断言的前置条件：登不进去，后面每条都只会在登录页上白白等 20~30 秒。
+  // 所以它失败时先以 FAIL 行报到台面上（run-all 与 CI 注解都只认 FAIL 开头的行，见 BUG-170/177），
+  // 再退出——不要让它变成一句看不见来源的异常。
+  try {
+    await login();
+  } catch (e) {
+    rec("0.登录（前置条件）", false, oneLine(e, 300));
+    await browser.close();
+    console.log(`\n通过 0/${results.length}`);
+    process.exit(1);
+  }
 
   // ---- 用例 1：面板顶部提示条 ----
   try {
