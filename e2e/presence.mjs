@@ -89,7 +89,13 @@ const baseline = await readPresenceNode();
 const baselineCount = baseline?.onlineCount ?? 0;
 console.log(`基线：开页面前已有 ${baselineCount} 人在线（别人的会话不算我们漏的）`);
 
-const browser = await chromium.launch({ headless: true });
+// 启动上限 60 秒：v2.22.16 收尾跑全量时，这一套在 360 秒看门狗里被杀，
+// 尾部输出只有基线那一行 —— 说明挂在**基线之后、第一条断言之前**（也就是起浏览器这段）。
+// 那台机器当时被前面十几套的 Chromium 挤着，launch 本身就可能卡很久。
+// 这里给个上限，卡住就明确报浏览器没起来，而不是让整轮 e2e 白等六分钟还不知道卡在哪。
+console.log('起浏览器…');
+const browser = await chromium.launch({ headless: true, timeout: 60000 });
+console.log('浏览器起来了，开始登录探针账号…');
 const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
 await context.addInitScript(() => {
   const done = { status: "done", v: 2, at: new Date().toISOString() };

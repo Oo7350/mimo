@@ -311,6 +311,18 @@ const SURFACES = [
     },
   },
   {
+    // 列设置弹窗（v2.22.16）：新做的界面必须被尺子量到，否则"四项全 0"就不包含它
+    label: "列设置弹窗",
+    scope: [".column-settings-dialog", ".el-dialog"],
+    open: async (page) => {
+      await page.goto(`${BASE}/projects/1/board`, { waitUntil: "domcontentloaded" });
+      await page.waitForTimeout(1800);
+      await page.locator(".board__column-settings").first().click();
+      await page.waitForSelector(".el-dialog", { timeout: 10000 });
+      await page.waitForTimeout(800);
+    },
+  },
+  {
     label: "任务详情抽屉",
     scope: [".task-drawer"],
     open: async (page) => {

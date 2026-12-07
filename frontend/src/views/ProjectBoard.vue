@@ -142,7 +142,21 @@
                   <span class="board__column-terminal">终态</span>
                 </el-tooltip>
               </div>
-              <span class="board__column-count">{{ filteredIssues(col).length }}</span>
+              <div class="board__column-tools">
+                <span class="board__column-count">{{ filteredIssues(col).length }}</span>
+                <!-- 列设置（v2.22.16）：以前只能去工作流设计器里勾终态，看板上只有只读小标 -->
+                <el-tooltip content="列设置：改名 / 标记为终态列">
+                  <button
+                    type="button"
+                    class="board__column-settings"
+                    data-test="column-settings"
+                    :aria-label="`设置「${col.name}」这一列`"
+                    @click.stop="openColumnSettings(col)"
+                  >
+                    <el-icon :size="14"><Setting /></el-icon>
+                  </button>
+                </el-tooltip>
+              </div>
             </div>
 
             <draggable
@@ -175,6 +189,12 @@
               <span>暂无任务</span>
             </div>
           </div>
+
+          <!-- 新建列（v2.22.16）：以前只能去工作流设计器里"长"出一列，看板本身加不了 -->
+          <button type="button" class="board__column-add" data-test="column-add" @click="openColumnCreate">
+            <el-icon :size="16"><Plus /></el-icon>
+            <span>新建列</span>
+          </button>
         </div>
       </div>
 
@@ -292,6 +312,81 @@
       mode="edit"
       @updated="fetchBoard"
     />
+
+    <!--
+      列设置（v2.22.16）。
+      为什么放在看板上：终态这件事的直接使用者就是看板（拖进去算不算完成），
+      以前只有工作流设计器能改，用户在看板上看到「终态」小标却改不了它。
+      文案上明说「改名不会改变这个标记」—— v2.22.13 之前是按列名猜终态的，
+      改名会把整列的口径一起改掉（BUG-171），这件事必须写在用户看得见的地方。
+    -->
+    <el-dialog
+      v-model="showColumnSettings"
+      :title="columnForm.mode === 'create' ? '新建列' : '列设置'"
+      width="440px"
+      append-to-body
+      class="column-settings-dialog"
+    >
+      <div class="column-settings">
+        <div class="column-settings__field">
+          <label class="column-settings__label" for="column-settings-name">列名</label>
+          <el-input
+            id="column-settings-name"
+            v-model="columnForm.name"
+            maxlength="20"
+            show-word-limit
+            placeholder="例如：进行中 / 待验收 / 已完成"
+            data-test="column-name-input"
+          />
+        </div>
+
+        <div class="column-settings__switch">
+          <div class="column-settings__switch-text">
+            <div class="column-settings__switch-title">终态列</div>
+            <div class="column-settings__switch-hint">
+              拖进这一列就算完成（可以有多个终态列）。<strong>改名不会改变这个标记。</strong>
+            </div>
+          </div>
+          <el-switch v-model="columnForm.isTerminal" data-test="column-terminal-switch" />
+        </div>
+
+        <div class="column-settings__note">
+          <template v-if="columnForm.mode === 'create'">
+            新列排在最右边；建好后可以随时改名或改终态。
+          </template>
+          <template v-else>
+            这一列现在有 {{ columnIssueCount }} 张卡片；改成终态后，拖进来的卡片立刻按「完成」统计
+            （燃尽图、完成率、验收门禁都跟着变）。
+          </template>
+        </div>
+
+        <!-- 删除只在"编辑"里出现，且列里还有卡时点不动（后端也会拒，这里先说明白） -->
+        <div v-if="columnForm.mode === 'edit'" class="column-settings__danger">
+          <el-tooltip
+            :disabled="columnIssueCount === 0"
+            :content="`这一列还有 ${columnIssueCount} 张卡片，先把它们挪走才能删`"
+          >
+            <span>
+              <el-button
+                text
+                type="danger"
+                :disabled="columnIssueCount > 0"
+                data-test="column-delete"
+                @click="deleteCurrentColumn"
+              >
+                删除这一列
+              </el-button>
+            </span>
+          </el-tooltip>
+        </div>
+      </div>
+      <template #footer>
+        <el-button @click="showColumnSettings = false">取消</el-button>
+        <el-button type="primary" :loading="savingColumn" data-test="column-save" @click="saveColumnSettings">
+          保存
+        </el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -300,19 +395,19 @@ import { ref, computed, onMounted, watch } from "vue"
 import { useRoute } from "vue-router"
 import { useUserStore } from "@/store/user"
 
-import { getBoard, moveIssue } from "@/api/board"
+import { getBoard, moveIssue, updateColumn, createColumn, deleteColumn } from "@/api/board"
 import { getProjectById } from "@/api/project"
 import { getAvailableTransitions } from "@/api/workflow"
 import { updateIssue } from "@/api/issue"
 import { avatarGradient } from "@/utils/color"
 import draggable from "vuedraggable"
-import { ElMessage } from "element-plus"
+import { ElMessage, ElMessageBox } from "element-plus"
 import IssueDetailDialog from "@/components/issue/IssueDetailDialog.vue"
 import AiIssueCreator from "@/components/issue/AiIssueCreator.vue"
 import IssueCard from "@/components/issue/IssueCard.vue"
 import BugTableView from "@/components/issue/bug/BugTableView.vue"
 import StoryMap from "@/components/issue/story/StoryMap.vue"
-import { Search, Grid, List, Connection, Box, Document, WarningFilled, MagicStick, Files } from "@element-plus/icons-vue"
+import { Search, Grid, List, Connection, Box, Document, WarningFilled, MagicStick, Files, Setting, Plus } from "@element-plus/icons-vue"
 import { useWebSocket } from "@/composables/useWebSocket"
 import { getReports, generateReport } from "@/api/report"
 
@@ -424,7 +519,7 @@ const allBugs = computed(() => {
   return bugs
 })
 
-// 鐪嬫澘搴曢儴缁熻锛堝叧鑱旀姤鍛婃暟鎹級
+// 看板底部统计（关联报告数据）
 const boardStats = computed(() => {
   let total = 0, todo = 0, inProgress = 0, done = 0, bugs = 0
   columns.value.forEach((c: any) => {
@@ -529,6 +624,133 @@ watch(swimlaneMode, (mode) => {
 
 function onCreated() { fetchBoard() }
 
+// ---- 列设置（v2.22.16）----
+const showColumnSettings = ref(false)
+const savingColumn = ref(false)
+const columnForm = ref<{
+  mode: "create" | "edit"
+  id: number
+  name: string
+  isTerminal: boolean
+  originalName: string
+  originalTerminal: boolean
+}>({
+  mode: "edit",
+  id: 0,
+  name: "",
+  isTerminal: false,
+  originalName: "",
+  originalTerminal: false,
+})
+
+/** 这一列里现在有几张卡（弹窗里要说清"改了会影响谁"） */
+const columnIssueCount = computed(() => {
+  const col = columns.value.find((c: any) => c.id === columnForm.value.id)
+  return (col?.issues || []).length
+})
+
+function openColumnSettings(col: any) {
+  columnForm.value = {
+    mode: "edit",
+    id: col.id,
+    name: col.name || "",
+    // 后端字段是 0/1，界面上要的是布尔；缺省按 false（V28 之后库里都是 0/1）
+    isTerminal: !!col.isTerminal,
+    originalName: col.name || "",
+    originalTerminal: !!col.isTerminal,
+  }
+  showColumnSettings.value = true
+}
+
+/** 新建列：默认普通列（不按列名猜终态——那是旧口径，见后端 toTerminalFlag 的注释） */
+function openColumnCreate() {
+  columnForm.value = {
+    mode: "create",
+    id: 0,
+    name: "",
+    isTerminal: false,
+    originalName: "",
+    originalTerminal: false,
+  }
+  showColumnSettings.value = true
+}
+
+async function deleteCurrentColumn() {
+  const form = columnForm.value
+  try {
+    await ElMessageBox.confirm(
+      `删除「${form.name}」这一列？这一列里的卡片必须先挪走（现在 ${columnIssueCount.value} 张）。`,
+      "删除列",
+      { type: "warning", confirmButtonText: "删除", cancelButtonText: "取消" }
+    )
+  } catch {
+    return // 用户点了取消
+  }
+  try {
+    await deleteColumn(form.id)
+    showColumnSettings.value = false
+    await fetchBoard()
+    ElMessage.success(`「${form.name}」已删除`)
+  } catch (e: any) {
+    ElMessage.error(e?.response?.data?.message || e?.message || "删不掉这一列，请先把卡片挪走")
+  }
+}
+
+async function saveColumnSettings() {
+  const form = columnForm.value
+  const name = form.name.trim()
+  if (!name) {
+    ElMessage.warning("列名不能为空")
+    return
+  }
+
+  if (form.mode === "create") {
+    savingColumn.value = true
+    try {
+      await createColumn({
+        projectId,
+        name,
+        isTerminal: form.isTerminal,
+        sortOrder: columns.value.length,
+      })
+      showColumnSettings.value = false
+      await fetchBoard()
+      ElMessage.success(
+        form.isTerminal ? `已新建终态列「${name}」：拖进来就算完成` : `已新建列「${name}」`
+      )
+    } catch (e: any) {
+      ElMessage.error(e?.response?.data?.message || e?.message || "新建列没成功，请重试")
+    } finally {
+      savingColumn.value = false
+    }
+    return
+  }
+
+  // 什么都没改就别打扰后端（也顺手把"点了保存没反应"变成一句人话）
+  if (name === form.originalName && form.isTerminal === form.originalTerminal) {
+    showColumnSettings.value = false
+    ElMessage.info("列设置没有变化")
+    return
+  }
+  savingColumn.value = true
+  try {
+    await updateColumn({ id: form.id, name, isTerminal: form.isTerminal })
+    showColumnSettings.value = false
+    await fetchBoard()
+    ElMessage.success(
+      form.isTerminal === form.originalTerminal
+        ? "列名已更新"
+        : form.isTerminal
+          ? `「${name}」已设为终态列：拖进来就算完成`
+          : `「${name}」已取消终态：拖进来不再算完成`
+    )
+  } catch (e: any) {
+    ElMessage.error(e?.response?.data?.message || e?.message || "列设置没保存成功，请重试")
+  } finally {
+    savingColumn.value = false
+  }
+}
+
 async function fetchBoard() {
   const [boardRes, projRes, reportRes] = await Promise.all([
     getBoard(projectId),
@@ -540,12 +762,12 @@ async function fetchBoard() {
   teamId.value = projRes.data?.teamId || 0
   recentReportCount.value = (reportRes.data || []).filter((r: any) => {
     const d = r.reportDate || ''
-    // 杩?澶╃殑鎶ュ憡
+    // 近 7 天的报告
     return d >= new Date(Date.now() - 7 * 86400000).toISOString().slice(0, 10)
   }).length
 }
 
-// 蹇嵎鎿嶄綔锛氭柊寤哄伐浣滈」 / 鐢熸垚鎶ュ憡
+// 快捷操作：新建工作项 / 生成报告
 function handleQuickReport(cmd: string) {
   if (cmd === 'issue') {
     showCreateIssue.value = true
@@ -930,10 +1152,41 @@ onMounted(async () => {
     color: #059669; background: rgba(5, 150, 105, 0.1);
     border: 1px solid rgba(5, 150, 105, 0.28); border-radius: 6px;
   }
+  &__column-tools { display: flex; align-items: center; gap: 6px; }
   &__column-count {
     font-size: 12px; font-weight: 700; color: var(--text-secondary);
     background: var(--bg-page); padding: 2px 9px;
     border-radius: 8px; border: 1px solid var(--border-color);
+  }
+  /* 新建列：和列同宽同高，虚线框，一眼看出"这里能加一列" */
+  &__column-add {
+    flex: 0 0 132px;
+    min-height: 96px;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
+    border: 1px dashed var(--border-color);
+    border-radius: 11px;
+    background: transparent;
+    color: var(--text-secondary);
+    font-size: 13px; font-weight: 600;
+    cursor: pointer; transition: all 0.15s;
+
+    &:hover {
+      border-color: var(--color-primary);
+      color: var(--color-primary);
+      background: var(--bg-hover);
+    }
+    &:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
+  }
+
+  /* 列设置按钮：28px 是控件探针的点击目标下限，别为了好看压到 24 */
+  &__column-settings {
+    width: 28px; height: 28px;
+    display: inline-flex; align-items: center; justify-content: center;
+    border: 1px solid transparent; border-radius: 7px;
+    background: transparent; color: var(--text-secondary);
+    cursor: pointer; transition: all 0.15s;
+    &:hover { background: var(--bg-hover); color: var(--text-primary); border-color: var(--border-color); }
+    &:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 1px; }
   }
 
   &__column-body { flex: 1; overflow-y: auto; padding: 0 12px 12px; min-height: 70px; }
@@ -987,7 +1240,7 @@ onMounted(async () => {
 
   &__drag-item.is-hidden { visibility: hidden; height: 0; overflow: hidden; padding: 0 !important; margin: 0 !important; pointer-events: none; }
 
-  // 底部概览
+  // 底部概览
   &__overview {
     display: flex; align-items: center; gap: 20px;
     margin-top: 18px; padding: 14px 22px;
@@ -1130,4 +1383,43 @@ onMounted(async () => {
   opacity: 0.75;
 }
 
+/* 列设置弹窗（v2.22.16）：挂在 body 上，所以不能用上面的嵌套类名，单独写 */
+.column-settings-dialog .column-settings {
+  display: flex; flex-direction: column; gap: 16px;
+}
+
+.column-settings-dialog .column-settings__field {
+  display: flex; flex-direction: column; gap: 6px;
+}
+
+.column-settings-dialog .column-settings__label {
+  font-size: 13px; font-weight: 600; color: var(--text-regular);
+}
+
+.column-settings-dialog .column-settings__switch {
+  display: flex; align-items: flex-start; justify-content: space-between; gap: 14px;
+  padding: 12px 14px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-light);
+  border-radius: 10px;
+}
+
+.column-settings-dialog .column-settings__switch-title {
+  font-size: 13px; font-weight: 650; color: var(--text-primary);
+}
+
+.column-settings-dialog .column-settings__switch-hint {
+  margin-top: 4px;
+  font-size: 12px; line-height: 1.6; color: var(--text-secondary);
+}
+
+.column-settings-dialog .column-settings__danger {
+  display: flex; justify-content: flex-start;
+  padding-top: 4px;
+  border-top: 1px dashed var(--border-light);
+}
+
+.column-settings-dialog .column-settings__note {
+  font-size: 12px; line-height: 1.7; color: var(--text-muted);
+}
 </style>

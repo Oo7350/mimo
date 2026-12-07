@@ -6,7 +6,7 @@
 ## 一条命令跑全部（`run-all.mjs`）
 
 ```bash
-node e2e/run-all.mjs                    # 15 套套件，约 10 分钟
+node e2e/run-all.mjs                    # 16 套套件，约 10 分钟
 node e2e/run-all.mjs --probes           # 连 3 个探针（版面 / 布局 / 配色）一起（控件探针 probe-ui 单独跑，见文末）
 node e2e/run-all.mjs --only admin-flow,review-matrix   # 只跑挑中的（改哪儿跑哪儿）
 node e2e/run-all.mjs --base http://localhost:5173 --api http://localhost:8080/api
@@ -44,7 +44,7 @@ node e2e/warm-frontend.mjs http://localhost:5173 1   # 第二个参数是项目 
   预热失败不该让整轮变红，该红的事由用例去红。
 - 它顺手会打印每个路由的首帧毫秒；看板忽然从 1.8s 变成 18s，说明该查前端依赖或磁盘了。
 
-当前清单（**15 套 153 条 + 3 探针**，另有 probe-ui.mjs / perf-probe.mjs / perf-write.mjs / query-probe.mjs / perf-multi-instance.mjs / perf-concurrent.mjs 五个单独跑的探针）：
+当前清单（**16 套 170 条 + 3 探针**，另有 probe-ui.mjs / perf-probe.mjs / perf-write.mjs / query-probe.mjs / perf-multi-instance.mjs / perf-concurrent.mjs 六支单独跑的探针）：
 
 | 套件 | 条数 | 覆盖 |
 |---|---|---|
@@ -55,6 +55,7 @@ node e2e/warm-frontend.mjs http://localhost:5173 1   # 第二个参数是项目 
 | `chain-links.mjs` | 5 | 链路口径一致性 |
 | `workflow-guard.mjs` | 13 | 工作流转换守卫（含节点责任人 / 多终态 / 新前提条件，v2.22.13） |
 | `workflow-canvas.mjs` | 10 | 工作流画布：自由节点投影成列 + 拖连线 + 验收标准前提 |
+| `board-column-settings.mjs` | 17 | 看板列设置：改名不改语义 / 终态开关 / 新建列 / 有卡的列删不掉（v2.22.16） |
 | `sprint-plan-empty.mjs` | 6 | 迭代规划的空态说清三种原因并给出路（v2.22.1，BUG-122） |
 | `admin-flow.mjs` | 26 | 管理员视角（徽标/全员流/分页/筛选/趋势/抽屉/主题/权限/代提交） |
 | `presence.mjs` | 4 | 在线人数按会话算 |
@@ -162,7 +163,7 @@ BUG-123~125）。所以：**改 CI 配置时，先把里面的命令在本机跑
 | 后端单测 | 31 秒（225 项） |
 | 前端依赖+类型检查+构建 | 56 秒 |
 | Playwright 安装 | 19 秒（`1.65.1` + `--with-deps chromium`） |
-| **全量 e2e** | **5 分 41 秒 / 5 分 43 秒通过**（15 套 153 条 + 3 探针；v2.22.13 实测 5 分 20 秒量级） |
+| **全量 e2e** | **5 分 41 秒 / 5 分 43 秒通过**（当时 15 套 153 条 + 3 探针；v2.22.16 变成 16 套 170 条）） |
 
 > 怎么自己查（不需要 token，仓库是公开的）：
 > `https://api.github.com/repos/Oo7350/mimo/actions/runs` 看列表，
@@ -632,6 +633,46 @@ node e2e/workflow-canvas.mjs http://localhost:5173
 > 踩坑记录：连线是 SVG `path`，Playwright 点元素中心可能落在描边之外，用 `dispatchEvent('click')` 更稳；
 > 节点拖动必须抓**左上角的把手**（`[data-drag-handle]`），因为卡片里全是 input / select，
 > 整卡 `mousedown` 会被它们的 `@mousedown.stop` 吃掉。
+
+## 看板列设置（`board-column-settings.mjs`，v2.22.16）
+
+看板上终于能改列了（改名 / 终态开关 / 新建 / 删除）。这一套盯的是**界面说的和库里存的是一回事**，
+尤其是"改名不会改变终态语义"这条——v2.22.13 之前终态是按列名猜的，把「已完成」改成「已发布」
+整列就不再算完成（BUG-171）。
+
+| # | 检查点 | 断言 |
+|---|--------|------|
+| 1 | 每个任务列都有入口 | 齿轮数 == 列数（缺陷那 6 列不算，它们没有齿轮） |
+| 2 | 有「新建列」入口 | `[data-test="column-add"]` 恰好 1 个 |
+| 3 | 弹窗照抄库里 | 弹窗里的列名与终态开关 == `GET /board/1` 的值 |
+| 4 | 文案说清语义 | 弹窗含「改名不会改变这个标记」 |
+| 5 | 改名生效 | 列头文字 == 新名字 |
+| 6 | **改名不改语义** | 改名后列头「终态」小标仍在 |
+| 7 | 刷新后仍在 | reload 后名字与小标都还在（落库，不是只改内存） |
+| 8 | 库里也对 | `name` 变了、`is_terminal` 仍是 1 |
+| 9 | 空列名被拦 | 前端提示，库里没被写成空 |
+| 10 | 有卡的列删不掉 | 删除按钮在、但 `disabled`（这一列还有卡） |
+| 11 | 关掉终态 → 小标消失 | 列头小标消失 |
+| 12 | 关掉终态 → 库里 0 | `is_terminal == 0` |
+| 13 | 普通列能设成终态 | 弹窗初值 `false` → 列头有标 → 库里 `1` |
+| 14 | 新建列按勾选存 | 标题是「新建列」，库里新行 `is_terminal == 1` |
+| 15 | 新列在最右边 | 列头最后一列名字 == 新名字 |
+| 16 | 空列删得掉 | 库里少一行、看板上少一列 |
+| 17 | 还原三处一致 | 列名 / 小标 / 库里 `is_terminal` 全部回到跑之前 |
+
+```bash
+node e2e/board-column-settings.mjs http://localhost:5173
+```
+
+前置：项目 id=1 的看板有 ≥3 列，且**至少有一列是终态列、一列是普通列、一列带卡片**（演示数据满足）。
+这套动的是**真实列**，所以 `finally` 里必做两件事：按开始时的值还原列名与终态（走接口，界面挂了也能还原）、
+删掉本用例新建的列。中途红了也不会把「已完成」留在改名状态上，后面几套不受影响。
+
+> 踩坑记录（第一次跑就红在这）：数"看板还剩几列"时用了 `.board__column`，而缺陷那 6 列
+> （`board__column--bug`）也在 DOM 里（`v-show` 藏着），于是"库里剩 3 列 / 页面数出 9"。
+> 数任务列要用 `.board__column-settings`（每个任务列恰好一个齿轮）。**尺子的口径错了先修尺子**，
+> 别去改产品。另外 `el-input` 会把 `data-test` 落到内层 `<input>` 上，选择器要写
+> `input[data-test="column-name-input"]`，不是 `[data-test=...] input`。
 
 ## 迭代规划的空态（`sprint-plan-empty.mjs`，v2.22.1）
 
