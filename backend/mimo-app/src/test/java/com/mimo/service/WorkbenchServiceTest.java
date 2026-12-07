@@ -1,6 +1,8 @@
 package com.mimo.service;
 
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.conditions.Wrapper;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.junit.jupiter.api.BeforeAll;
@@ -33,6 +35,7 @@ import com.mimo.mapper.UserMapper;
 import com.mimo.mapper.WorkLogMapper;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
@@ -64,6 +67,8 @@ class WorkbenchServiceTest {
         TableInfoHelper.initTableInfo(assistant, Issue.class);
         TableInfoHelper.initTableInfo(assistant, ActivityLog.class);
         TableInfoHelper.initTableInfo(assistant, BoardColumn.class);
+        // v2.22.19（item⑥）：成员的用户信息改成"只取四列"的投影，这里就得有 User 的元数据
+        TableInfoHelper.initTableInfo(assistant, User.class);
     }
 
     @Mock
@@ -213,7 +218,7 @@ class WorkbenchServiceTest {
         when(teamMemberMapper.selectList(any())).thenReturn(List.of(
                 teamMember(1L, 10L, "ROLE_MEMBER"),
                 teamMember(1L, 11L, "ROLE_ADMIN")));
-        when(userMapper.selectBatchIds(any())).thenReturn(List.of(
+        when(userMapper.selectList(any())).thenReturn(List.of(
                 user(10L, "zhangsan", "ROLE_MEMBER"),
                 user(11L, "lisi", "ROLE_ADMIN")));
         when(projectMapper.selectList(any())).thenReturn(List.of(teamProject(100L, 1L)));
@@ -270,6 +275,33 @@ class WorkbenchServiceTest {
     }
 
     @Test
+    void teamWorkbenchAsksOnlyForTheMemberFieldsItShows() {
+        // v2.22.19（item⑥）：这一段以前走 selectBatchIds——整行取回来，
+        // 101 个成员里有 6060 字节是口令哈希（占这一段文本载荷的 64%），而这里只用到
+        // username / email / avatar 三个字段。断言的是「查询只要了这三列」，
+        // 而不是"看起来快了一点"：投影一旦被改回整行，这条用例就会红。
+        when(accessControlService.isSystemAdmin(1L)).thenReturn(true);
+        when(teamMapper.selectList(any())).thenReturn(List.of(team(1L, "Mimo 团队")));
+        when(teamMemberMapper.selectList(any())).thenReturn(List.of(teamMember(1L, 10L, "ROLE_MEMBER")));
+        when(userMapper.selectList(any())).thenReturn(List.of(user(10L, "zhangsan", "ROLE_MEMBER")));
+        when(projectMapper.selectList(any())).thenReturn(List.of());
+        when(presenceService.filterOnline(any())).thenReturn(Set.of());
+        when(accessControlService.filterTeamAdmins(any(), any())).thenReturn(Set.of());
+
+        TeamWorkbenchVO result = service().getTeamWorkbench(1L);
+
+        assertThat(result.getMembers()).extracting(MemberStreamVO::getUsername).containsExactly("zhangsan");
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<Wrapper<User>> captor = ArgumentCaptor.forClass(Wrapper.class);
+        verify(userMapper).selectList(captor.capture());
+        String columns = ((LambdaQueryWrapper<User>) captor.getValue()).getSqlSelect();
+        assertThat(columns).isNotNull();
+        assertThat(columns).contains("username").contains("email").contains("avatar");
+        assertThat(columns).doesNotContain("password");
+    }
+
+    @Test
     void teamWorkbenchKeepsMembersWithoutTasks() {
         // 空闲的人也是信息：如果前端只能看到"有任务的人"，管理员会以为团队只有三个人
         when(accessControlService.isSystemAdmin(1L)).thenReturn(true);
@@ -277,7 +309,7 @@ class WorkbenchServiceTest {
         when(teamMemberMapper.selectList(any())).thenReturn(List.of(
                 teamMember(1L, 10L, "ROLE_MEMBER"),
                 teamMember(1L, 12L, "ROLE_MEMBER")));
-        when(userMapper.selectBatchIds(any())).thenReturn(List.of(
+        when(userMapper.selectList(any())).thenReturn(List.of(
                 user(10L, "zhangsan", "ROLE_MEMBER"),
                 user(12L, "wangwu", "ROLE_MEMBER")));
         when(projectMapper.selectList(any())).thenReturn(List.of(teamProject(100L, 1L)));
@@ -320,7 +352,7 @@ class WorkbenchServiceTest {
         when(accessControlService.isTeamAdmin(1L, 1L)).thenReturn(true);
         when(accessControlService.isTeamAdmin(1L, 2L)).thenReturn(false);
         when(teamMemberMapper.selectList(any())).thenReturn(List.of(teamMember(1L, 10L, "ROLE_MEMBER")));
-        when(userMapper.selectBatchIds(any())).thenReturn(List.of(user(10L, "zhangsan", "ROLE_MEMBER")));
+        when(userMapper.selectList(any())).thenReturn(List.of(user(10L, "zhangsan", "ROLE_MEMBER")));
         when(projectMapper.selectList(any())).thenReturn(List.of(teamProject(100L, 1L)));
         when(issueMapper.selectList(any())).thenReturn(List.of());
         when(projectMapper.selectBatchIds(any())).thenReturn(List.of(teamProject(100L, 1L)));
@@ -468,7 +500,7 @@ class WorkbenchServiceTest {
             users.add(user(10L + i, "member1" + i, "ROLE_MEMBER"));
         }
         when(teamMemberMapper.selectList(any())).thenReturn(members);
-        when(userMapper.selectBatchIds(any())).thenReturn(users);
+        when(userMapper.selectList(any())).thenReturn(users);
         when(projectMapper.selectList(any())).thenReturn(List.of(teamProject(100L, 1L)));
         when(projectMapper.selectBatchIds(any())).thenReturn(List.of(teamProject(100L, 1L)));
         when(presenceService.filterOnline(any())).thenReturn(Set.of());

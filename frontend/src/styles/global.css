@@ -261,14 +261,11 @@ a:hover { color: var(--color-primary-dark); }
 .el-date-picker__header-label:hover { background: var(--bg-hover); }
 
 /* info 浅 tag（"待开始 / 草稿"这类）：Element 默认 #909399 字压 #f4f4f5 底只有 2.8:1，
-   抬到 #64748b（深石板灰）后约 4.3:1，浅色 tag 的可读性不再靠猜 */
+   换成次要文字变量后浅色主题是 #64748b（实测 4.33:1，与改前一致）、暗色主题自动变 #94a3b8（实测 5.99:1），
+   **不再为暗色单独写一份字色** —— 同一个语义只留一个来源，暗色不会漏改（v2.22.19，item⑦） */
 .el-tag--info.is-light .el-tag__content,
 .el-tag--info:not(.is-dark):not(.is-plain) .el-tag__content {
-  color: #64748b;
-}
-[data-theme="dark"] .el-tag--info.is-light .el-tag__content,
-[data-theme="dark"] .el-tag--info:not(.is-dark):not(.is-plain) .el-tag__content {
-  color: #a8b3c7;
+  color: var(--text-secondary);
 }
 
 /* ═══ Table — clean ═══ */
