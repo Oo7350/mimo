@@ -256,8 +256,13 @@ function safeDestroy(markAs?: 'done' | 'skipped') {
  * 只认**任务列**里的证据：缺陷列（`.bug-column`）是静态渲染的，它的「暂无任务」空态在
  * `/api/board/{id}` 回来之前就在 DOM 里——第一版修法拿它当"数据到了"，结果门槛照样在
  * 500ms 就放行，引导还是 4 步（BUG-185 自己骗自己一次，记在这里）。
+ *
+ * v2.22.27 又收了一道：以前靠"列里有卡片或空态占位"**猜**数据到没到，可列渲染出来的那一瞬间
+ * 也可能是空的（CI 上就撞到过：引导只讲 4 步，但页面其实是慢）。现在看板自己会说——
+ * `fetchBoard()` 拉完（成功或失败）才把 `.board__columns[data-board-ready="1"]` 挂上。
  */
 function boardDataRendered(): boolean {
+  if (!document.querySelector('.board__columns[data-board-ready="1"]')) return false
   const inTaskColumn = (el: Element) => !el.closest('.bug-column')
   if (Array.from(document.querySelectorAll('.issue-card-wrapper')).some(inTaskColumn)) return true
   return Array.from(document.querySelectorAll('.board__column-empty')).some(inTaskColumn)
@@ -273,8 +278,11 @@ function boardDataRendered(): boolean {
  * 所以这里等「第一帧数据落地」，见 {@link boardDataRendered}。
  */
 async function waitForAnchor(topic: TourTopic = 'welcome', timeoutMs = 4000): Promise<boolean> {
+  // 看板多给点耐心（10s）：等的是真数据，等不到就**不弹**（宁可不弹，也不弹一套少讲两步的）。
+  // 4s 在本地够用，CI 那种冷启动 + 首屏 chunk 编译的环境会擦边（v2.22.27 就是在这上面翻的车）。
+  const budget = topic === 'board' ? Math.max(timeoutMs, 10000) : timeoutMs
   const start = Date.now()
-  while (Date.now() - start < timeoutMs) {
+  while (Date.now() - start < budget) {
     const shellReady = document.querySelector('#create-task-btn') || document.querySelector('.board__columns')
     if (shellReady && (topic !== 'board' || boardDataRendered())) return true
     await new Promise((r) => setTimeout(r, 120))

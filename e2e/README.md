@@ -44,7 +44,7 @@ node e2e/warm-frontend.mjs http://localhost:5173 1   # 第二个参数是项目 
   预热失败不该让整轮变红，该红的事由用例去红。
 - 它顺手会打印每个路由的首帧毫秒；看板忽然从 1.8s 变成 18s，说明该查前端依赖或磁盘了。
 
-当前清单（**17 套 191 条 + 4 探针**，另有 probe-ui.mjs / perf-probe.mjs / perf-write.mjs / query-probe.mjs / perf-multi-instance.mjs / perf-concurrent.mjs 六支单独跑的探针）：
+当前清单（**17 套 192 条 + 4 探针**，另有 probe-ui.mjs / perf-probe.mjs / perf-write.mjs / query-probe.mjs / perf-multi-instance.mjs / perf-concurrent.mjs 六支单独跑的探针）：
 
 | 套件 | 条数 | 覆盖 |
 |---|---|---|
@@ -61,7 +61,7 @@ node e2e/warm-frontend.mjs http://localhost:5173 1   # 第二个参数是项目 
 | `admin-flow.mjs` | 26 | 管理员视角（徽标/全员流/分页/筛选/趋势/抽屉/主题/权限/代提交） |
 | `presence.mjs` | 4 | 在线人数按会话算 |
 | `presence-source-label.mjs` | 6 | 在线人数的口径写在界面上（「仅本实例」/ 共享两种口径，v2.21.0） |
-| `tour.mjs` | 10 | 新手引导（跳过/重播/Esc/**看板数据晚到也讲满 6 步**，BUG-185） |
+| `tour.mjs` | 11 | 新手引导（跳过/重播/Esc/**看板数据晚到也讲满 6 步**，BUG-185；**卡片在时少讲两步要红**，BUG-202） |
 | `ai-degrade.mjs` | 3 | 未配 Key 的降级表现 |
 | `xss-markdown.mjs` | 10 | Markdown 渲染 XSS（跑仓库真实源码） |
 | `authz.mjs` | 26 | 接口级越权（外人打各读接口必须 4xx） |
@@ -508,6 +508,7 @@ GROUP BY DATE(al.created_at);
 |---|---|---|
 | 1 | 进看板自动出现引导 | 有 popover、有「跳过引导」、进度是 `1 / 6` 这种多步（不是旧的 3 步） |
 | 2 | 跳过后无残留遮罩 | popover/overlay 为 0，body 上没有 `driver-active` |
+| 1b | 有卡片时引导是完整 6 步 | 页面上有卡片（`.issue-card-wrapper` > 0）时总步数必须 ≥ 6；看板真空时自动通过。**只看步数会骗人**：产品少讲两步和看板本来就空，现象一样（BUG-202） |
 | 3 | 跳过不算完成 | `mimo_tour_state.board.status === 'skipped'` |
 | 4 | 跳过后页面仍可点击 | 看板卡片能点开（以前这里会整站点不动） |
 | 5 | 引导入口常驻 | 账号菜单里始终有「新手引导 · …」三项 |
@@ -1005,7 +1006,7 @@ export PLAYWRIGHT_MODULE=<上一步目录>/node_modules/playwright  # 让脚本�
 node e2e/core-flows.mjs http://localhost:5173   # 核心业务链路 6 条（要前端 :5173）
 node e2e/ai-degrade.mjs http://localhost:5173  # AI 未配置场景 3 条（要前端 :5173）
 node e2e/authz.mjs http://localhost:8080/api   # 越权拦截 25 条（只要后端 :8080）
-node e2e/tour.mjs http://localhost:5173        # 新手引导 10 条（要前端 :5173）
+node e2e/tour.mjs http://localhost:5173        # 新手引导 11 条（要前端 :5173）
 node e2e/xss-markdown.mjs                      # Markdown/邮件 XSS 10 条（只要浏览器，不用起服务）
 ```
 

@@ -148,6 +148,7 @@
           ghost-class="board__column-ghost"
           drag-class="board__column-dragging"
           class="board__columns"
+          :data-board-ready="boardReady ? '1' : '0'"
           data-test="columns-sortable"
           @end="onColumnDragEnd"
         >
@@ -507,6 +508,16 @@ const swimlaneMode = ref<'assignee' | 'epic' | ''>('')
 const activePreset = ref("全部")
 const currentView = ref<'kanban' | 'buglist' | 'storymap'>('kanban')
 const recentReportCount = ref(0)
+
+/**
+ * 第一帧看板数据是否已经落地（v2.22.27）。
+ *
+ * <p>给新手引导用的门槛：`useTour` 的看板主题有一步讲卡片上的计时胶囊、一步讲卡片快捷操作，
+ * 锚点都在 `.issue-card-wrapper` 上。数据没到就起引导，这两步会被静默跳过——用户满屏是卡，
+ * 引导却只讲 4 步（BUG-185）。以前只能靠"列里有卡片或空态占位"来猜数据到没到，
+ * 但那是**猜**：列渲染出来的那一瞬间也可能是空的。现在改成明说：拉完（成功或失败）才置 1。
+ */
+const boardReady = ref(false)
 
 const columnColors = ['#6366f1', '#f59e0b', '#10b981']
 
@@ -868,19 +879,24 @@ async function saveColumnSettings() {
 }
 
 async function fetchBoard() {
-  const [boardRes, projRes, reportRes] = await Promise.all([
-    getBoard(projectId),
-    getProjectById(projectId),
-    getReports({ projectId }).catch(() => ({ data: [] })),
-  ])
-  columns.value = boardRes.data?.columns || []
-  projectName.value = projRes.data?.name || ""
-  teamId.value = projRes.data?.teamId || 0
-  recentReportCount.value = (reportRes.data || []).filter((r: any) => {
-    const d = r.reportDate || ''
-    // 近 7 天的报告
-    return d >= new Date(Date.now() - 7 * 86400000).toISOString().slice(0, 10)
-  }).length
+  try {
+    const [boardRes, projRes, reportRes] = await Promise.all([
+      getBoard(projectId),
+      getProjectById(projectId),
+      getReports({ projectId }).catch(() => ({ data: [] })),
+    ])
+    columns.value = boardRes.data?.columns || []
+    projectName.value = projRes.data?.name || ""
+    teamId.value = projRes.data?.teamId || 0
+    recentReportCount.value = (reportRes.data || []).filter((r: any) => {
+      const d = r.reportDate || ''
+      // 近 7 天的报告
+      return d >= new Date(Date.now() - 7 * 86400000).toISOString().slice(0, 10)
+    }).length
+  } finally {
+    // 失败也算"拉完了"：这时看板确实是空的，引导讲 4 步是实话；不能让引导一直等下去
+    boardReady.value = true
+  }
 }
 
 // 快捷操作：新建工作项 / 生成报告

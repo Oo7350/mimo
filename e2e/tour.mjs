@@ -94,16 +94,25 @@ try {
       .forEach((k) => sessionStorage.removeItem(k));
   });
 
-  // ---- 1. 首次进看板自动触发，且步骤是完整的一套（≥5 步） ----
+  // ---- 1. 首次进看板自动触发，且步骤是完整的一套 ----
   await page.goto(`${BASE}/projects/1/board`, { waitUntil: "domcontentloaded" });
   await page.waitForSelector("#create-task-btn", { timeout: 15000 });
   await page.waitForSelector(".driver-popover", { timeout: 15000 }).catch(() => {});
   await page.waitForTimeout(600);
   let s = await snap();
+  const cardCount = await page.locator(".issue-card-wrapper").count();
+  const stepTotal = parseInt((s.progress.split("/")[1] || "0").trim(), 10) || 0;
   rec(
     "1.进看板自动出现引导",
-    s.popovers === 1 && s.skip === 1 && /\/\s*\d+/.test(s.progress) && parseInt(s.progress.split("/")[1]) >= 5,
-    `popover=${s.popovers} 进度=${s.progress || "(空)"} 标题=${s.title}`
+    s.popovers === 1 && s.skip === 1 && stepTotal >= 4,
+    `popover=${s.popovers} 进度=${s.progress || "(空)"} 标题=${s.title} 卡片=${cardCount}`
+  );
+  // 引导里有两步锚在卡片上（计时胶囊 / 卡片快捷操作）：**页面有卡**时这两步必须在，
+  // 否则就是"数据没渲染完就起引导"（BUG-185）。看板真的是空的时候只有 4 步，那是实话，不算错。
+  rec(
+    "1b.有卡片时引导是完整 6 步",
+    cardCount === 0 || stepTotal >= 6,
+    `卡片=${cardCount} 进度=${s.progress || "(空)"}`
   );
 
   // ---- 2. 点跳过：遮罩清干净、状态记为 skipped、页面恢复可点 ----
