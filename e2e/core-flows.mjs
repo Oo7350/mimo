@@ -365,6 +365,24 @@ try {
 }
 
 await page.screenshot({ path: path.join(SHOTS, "final.png") });
+
+// 收尾：删掉本用例自己建的那张卡（v2.22.29）。
+// 以前不删：每跑一次演示库就多一张「E2E任务…」，攒到 8 张才在清库时被发现
+// （BUG-204 那轮顺手抓出来的）。用页面里的 token 走同一个 DELETE 接口，和前面几步同源。
+if (createdId) {
+  const cleaned = await page
+    .evaluate(async (id) => {
+      const t = localStorage.getItem("token") || "";
+      const r = await fetch(`/api/issues/${id}`, {
+        method: "DELETE",
+        headers: { Authorization: "Bearer " + t },
+      });
+      return r.status;
+    }, createdId)
+    .catch(() => 0);
+  console.log(`（收尾删掉用例建的卡 ${createdId}：HTTP ${cleaned}）`);
+}
+
 await browser.close();
 
 const bad = [...new Map(calls.filter((c) => c.status >= 400).map((c) => [c.method + c.url, c])).values()];

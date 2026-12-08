@@ -49,7 +49,7 @@ node e2e/warm-frontend.mjs http://localhost:5173 1   # 第二个参数是项目 
 | 套件 | 条数 | 覆盖 |
 |---|---|---|
 | `main-chain.mjs` | 11 | 主链路闭环 |
-| `core-flows.mjs` | 6 | 建任务/拖拽/评论/附件/验收/建 Sprint |
+| `core-flows.mjs` | 6 | 建任务/拖拽/评论/附件/验收/建 Sprint；**收尾会删掉自己建的那张卡**（v2.22.29，以前不删，每跑一次演示库多一张「E2E任务…」） |
 | `review-matrix.mjs` | 13 | 验收权限矩阵（谁能通过/打回/提交） |
 | `next-step.mjs` | 6 | 详情页「下一步」建议 |
 | `chain-links.mjs` | 5 | 链路口径一致性 |
