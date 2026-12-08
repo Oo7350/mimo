@@ -23,6 +23,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -178,6 +179,20 @@ class BoardServiceTest {
                 .hasMessageContaining("还有任务");
 
         verify(boardColumnMapper, never()).deleteById(anyLong());
+    }
+
+    /** 看板列要带上"没接入工作流"的缺口（v2.22.28，BUG-203），列头才好提前提示 */
+    @Test
+    void shouldMarkColumnsMissingFromWorkflow() {
+        when(boardColumnMapper.selectList(any())).thenReturn(List.of(column(1L, "待办"), column(2L, "进行中")));
+        when(issueMapper.selectList(any())).thenReturn(List.of());
+        when(workflowService.findColumnsMissingFromWorkflows(any(), any()))
+                .thenReturn(Map.of(2L, List.of("TASK", "BUG")));
+
+        BoardVO board = service().getBoard(3L);
+
+        assertThat(board.getColumns().get(0).getNotInWorkflows()).isEmpty();
+        assertThat(board.getColumns().get(1).getNotInWorkflows()).containsExactly("TASK", "BUG");
     }
 
     @Test

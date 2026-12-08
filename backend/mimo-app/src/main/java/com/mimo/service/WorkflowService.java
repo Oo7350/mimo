@@ -428,6 +428,46 @@ public class WorkflowService {
     }
 
     /**
+     * 哪些列没被接进工作流（v2.22.28，BUG-203）。
+     *
+     * <p>看板要能提前说一句"这一列任务卡进不来也出不去"，而不是等用户拖一下被 400 打回来。
+     * 实测过的来源有两条：① v2.22.26 之前建的老列（那时建列不补节点）；
+     * ② 在设计器里把某个节点删掉再保存——这是设计器的合法操作，留一个终态节点就能存下来。</p>
+     *
+     * @return columnId → 缺它的工作项类型列表（如 {@code ["TASK","BUG"]}）；全接上的列不在结果里
+     */
+    public Map<Long, List<String>> findColumnsMissingFromWorkflows(Long projectId, Collection<Long> columnIds) {
+        Map<Long, List<String>> missing = new HashMap<>();
+        if (projectId == null || columnIds == null || columnIds.isEmpty()) return missing;
+
+        List<Workflow> workflows = workflowMapper.selectList(
+                new LambdaQueryWrapper<Workflow>()
+                        .eq(Workflow::getProjectId, projectId)
+                        .eq(Workflow::getIsActive, 1));
+        // 一个类型都没有工作流 = 后端放行所有转换，不算"没接入"
+        for (Workflow wf : workflows) {
+            WorkflowConfig config;
+            try {
+                config = objectMapper.readValue(wf.getConfig(), WorkflowConfig.class);
+            } catch (Exception e) {
+                log.warn("工作流配置解析失败，跳过缺口统计: workflowId={}, {}", wf.getId(), e.getMessage());
+                continue;
+            }
+            Set<Long> inFlow = new HashSet<>();
+            if (config.getNodes() != null) {
+                config.getNodes().stream().map(WorkflowNode::getColumnId).filter(Objects::nonNull)
+                        .forEach(inFlow::add);
+            }
+            for (Long columnId : columnIds) {
+                if (inFlow.contains(columnId)) continue;
+                List<String> types = missing.computeIfAbsent(columnId, k -> new ArrayList<>());
+                if (!types.contains(wf.getIssueType())) types.add(wf.getIssueType());
+            }
+        }
+        return missing;
+    }
+
+    /**
      * 删列时把节点和连线一起清掉（v2.22.26，BUG-201）。
      *
      * <p>以前只删 {@code board_columns} 那行，工作流 JSON 里还留着指向它的节点与连线：

@@ -76,6 +76,11 @@ public class BoardService {
                 .collect(Collectors.groupingBy(
                         i -> i.getColumnId() != null ? i.getColumnId() : fallbackColumnId));
 
+        // 哪些列没接进工作流（v2.22.28，BUG-203）：让列头能提前说"这列任务卡进不来也出不去"，
+        // 而不是等用户拖一下被 400 打回来。一次查询算完所有列，别在循环里问。
+        Map<Long, List<String>> missingFromWorkflows = workflowService.findColumnsMissingFromWorkflows(
+                projectId, columns.stream().map(BoardColumn::getId).collect(Collectors.toList()));
+
         List<ColumnVO> columnVOs = columns.stream().map(col -> {
             ColumnVO cvo = new ColumnVO();
             cvo.setId(col.getId());
@@ -83,6 +88,7 @@ public class BoardService {
             cvo.setColor(col.getColor());
             cvo.setSortOrder(col.getSortOrder());
         cvo.setIsTerminal(BoardColumnRules.isTerminal(col));
+            cvo.setNotInWorkflows(missingFromWorkflows.getOrDefault(col.getId(), new ArrayList<>()));
             List<Issue> colIssues = issueMap.getOrDefault(col.getId(), new ArrayList<>());
             colIssues.sort(Comparator.comparing(Issue::getSortOrder, Comparator.nullsLast(Integer::compareTo)));
             cvo.setIssues(colIssues.stream().map(i -> toIssueVO(i, userMap, labelMap)).collect(Collectors.toList()));

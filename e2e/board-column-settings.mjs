@@ -60,7 +60,26 @@ async function boardColumns(token) {
     name: c.name,
     isTerminal: !!c.isTerminal,
     count: (c.issues || []).length,
+    // v2.22.28（BUG-203）：这一列没接入哪些工作项类型的工作流，空 = 正常
+    notInWorkflows: c.notInWorkflows || [],
   }));
+}
+
+async function taskWorkflow(token) {
+  const json = await api("GET", `/workflow/project/${PROJECT_ID}/type/TASK`, null, token);
+  if (!json?.data?.config) throw new Error("拿不到 TASK 工作流: " + JSON.stringify(json).slice(0, 160));
+  return json.data;
+}
+
+async function saveTaskWorkflow(token, wf, config) {
+  const json = await api(
+    "POST",
+    "/workflow",
+    { projectId: PROJECT_ID, issueType: "TASK", name: wf.name, config, isActive: true, isDefault: !!wf.isDefault },
+    token,
+  );
+  if (json?.code !== 200) throw new Error("保存工作流失败: " + JSON.stringify(json).slice(0, 160));
+  return json.data;
 }
 
 async function updateColumn(token, id, name, isTerminal) {
@@ -190,6 +209,13 @@ async function main() {
 
   let restored = false;
   let createdColId = 0;
+  // 第 13 步会动工作流：记下原样，收尾必须还原（否则后面所有套件都在一个残破流程上跑）
+  let wfBackup = null;
+  let wfRestored = false;
+  // 工作流快照：后面第 13 步要删一个节点造出"没接入工作流"的状态，还原就靠这一份。
+  // 必须在**任何改动之前**抓——晚抓会把中途拨过的终态/改过的名字一起存进快照，
+  // 还原时又被写回列上（第一次就是这么把 待办 弄成终态的）。
+  wfBackup = await taskWorkflow(token);
   try {
     await login(page);
     await openBoard(page);
@@ -343,6 +369,67 @@ async function main() {
         restoredDb.find((c) => c.id === terminalCol.id)?.isTerminal === terminalCol.isTerminal,
       `列头=${restoredState.name}/${restoredState.terminal}，库里终态=${restoredDb.find((c) => c.id === terminalCol.id)?.isTerminal}`,
     );
+
+    // ---- 12/13/14（放在最后：会动工作流，还原得当最后一步）：列没接入工作流时，列头要**提前**说（v2.22.28，BUG-203）----
+    // 以前这列看起来和别的列一模一样，用户拖一张卡进去才被 400 打回来。
+    const cleanDb = await boardColumns(token);
+    const warnNow = await page.locator('[data-test="column-not-in-workflow"]').count();
+    check(
+      "正常状态下列头没有「未接入工作流」标记",
+      warnNow === 0 && cleanDb.every((c) => c.notInWorkflows.length === 0),
+      `页面上标记 ${warnNow} 个 / 库里有缺口的列 ${cleanDb.filter((c) => c.notInWorkflows.length).length} 个`,
+    );
+
+    // 用设计器自己的合法操作造出这个状态：删掉一个**非终态**节点的列（终态节点还在，保存不会被拒）。
+    // 注意要现读一次库：前面第 7/8 步把两个列的终态来回拨过，`before` 里的判断已经不成立了
+    // （第一次跑就红在这：挑中的列正好是当时唯一的终态列，保存被「工作流至少需要一个终态节点」拦下）。
+    const nowCols = await boardColumns(token);
+    const victim = nowCols.find((c) => !c.isTerminal);
+    if (!victim) throw new Error("看板上没有非终态列，这条用例没法造出「没接入工作流」的状态");
+    const victimIdx = nowCols.findIndex((c) => c.id === victim.id);
+    // 用的是**用例开始前**抓的那份快照（wfBackup）：这样第 14 步还原时，
+    // 名字、终态、连线会一起回到开场状态，不会把中途拨过的终态又写回去
+    const trimmed = {
+      ...wfBackup.config,
+      nodes: (wfBackup.config.nodes || []).filter((n) => n.columnId !== victim.id),
+      transitions: (wfBackup.config.transitions || []).filter(
+        (tr) => tr.fromColumnId !== victim.id && tr.toColumnId !== victim.id,
+      ),
+    };
+    await saveTaskWorkflow(token, wfBackup, trimmed);
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await page.waitForSelector(".board__column", { timeout: 25000 });
+    const victimCol = page.locator(".board__column").nth(victimIdx);
+    const warnTag = victimCol.locator('[data-test="column-not-in-workflow"]');
+    const warnCount = await warnTag.count();
+    const warnText = warnCount ? (await warnTag.first().innerText()).replace(/\s+/g, "") : "";
+    const dbGap = (await boardColumns(token)).find((c) => c.id === victim.id);
+    check(
+      "设计器删掉节点后，那一列列头立刻标出「未接入任务工作流」",
+      warnCount === 1 && warnText.includes("未接入") && warnText.includes("任务") &&
+        JSON.stringify(dbGap?.notInWorkflows) === JSON.stringify(["TASK"]),
+      `标记=${warnCount} 文案=${warnText || "(无)"} 库里缺口=${JSON.stringify(dbGap?.notInWorkflows)}`,
+    );
+
+    let tipText = "";
+    if (warnCount) {
+      await warnTag.first().hover();
+      await page.waitForTimeout(700);
+      tipText = (await page.locator(".el-popper:visible").allInnerTexts()).join(" ").replace(/\s+/g, "");
+    }
+    check(
+      "提示里说清后果（进不去也出不去）和怎么修（去设计器加节点）",
+      /进不了这一列/.test(tipText) && /工作流设计器/.test(tipText),
+      `提示=${tipText.slice(0, 70) || "(没弹出)"}`,
+    );
+
+    await saveTaskWorkflow(token, wfBackup, wfBackup.config);
+    wfRestored = true;
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await page.waitForSelector(".board__column", { timeout: 25000 });
+    const warnAfter = await page.locator('[data-test="column-not-in-workflow"]').count();
+    check("把节点加回去之后标记消失", warnAfter === 0, `标记 ${warnAfter} 个`);
+
   } finally {
     // 中途红了也要把演示列改回去、把建出来的列删掉，否则后面所有套件都会跟着红
     try {
@@ -354,6 +441,10 @@ async function main() {
         await updateColumn(token, terminalCol.id, terminalCol.name, terminalCol.isTerminal);
         await updateColumn(token, normalCol.id, normalCol.name, normalCol.isTerminal);
         console.log("（收尾）已把列名与终态还原成用例开始前的样子");
+      }
+      if (!wfRestored && wfBackup) {
+        await saveTaskWorkflow(token, wfBackup, wfBackup.config);
+        console.log("（收尾）已把 TASK 工作流还原（删掉的节点加回去了）");
       }
     } catch (e) {
       console.error("（收尾失败）", e.message);

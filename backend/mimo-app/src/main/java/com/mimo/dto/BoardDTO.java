@@ -49,6 +49,17 @@ public class BoardDTO {
         private Integer sortOrder;
         /** 终态列标记：前端据此给列加「终态」标识，并解释"拖进来就算完成" */
         private Boolean isTerminal;
+        /**
+         * 这一列**没接入**哪些工作项类型的工作流（v2.22.28，BUG-203）。
+         *
+         * <p>空列表 = 全都接上了，一切正常。非空（例如 {@code ["TASK"]}）表示：任务卡既进不来也出不去
+         * ——后端 {@code validateTransition} 会拦，但**以前看板列头什么都不说**，
+         * 用户只能靠"拖一下试试"才发现。前端据此在列头挂一个可解释的提示。</p>
+         *
+         * <p>只算**有在用工作流**的类型：某个类型压根没配工作流时后端放行所有转换，
+         * 那种情况不算"没接入"，报出来只会制造噪音。</p>
+         */
+        private List<String> notInWorkflows;
         private List<IssueDTO.IssueVO> issues;
     }
 

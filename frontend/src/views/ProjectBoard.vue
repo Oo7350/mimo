@@ -169,6 +169,21 @@
                 <el-tooltip v-if="col.isTerminal" content="终态列：拖进来就算完成（可以有多个终态列）">
                   <span class="board__column-terminal">终态</span>
                 </el-tooltip>
+                <!-- 没接入工作流（v2.22.28，BUG-203）：以前列头什么都不说，用户只能拖一下被 400 才知道 -->
+                <el-tooltip v-if="notInWorkflowTypes(col).length" placement="bottom">
+                  <template #content>
+                    <div style="max-width: 260px; line-height: 1.6">
+                      {{ notInWorkflowTypes(col).length === 1
+                        ? `${typeLabel(notInWorkflowTypes(col)[0])}卡进不了这一列、也出不去——这一列不在它的工作流里。`
+                        : `${notInWorkflowTypes(col).map(typeLabel).join(' / ')}卡都进不了这一列、也出不去——这一列不在它们的工作流里。` }}
+                      去「工作流设计器」给它加个节点和连线，或者把这一列删掉。
+                    </div>
+                  </template>
+                  <span class="board__column-warn" data-test="column-not-in-workflow">
+                    <el-icon :size="12"><WarningFilled /></el-icon>
+                    未接入{{ notInWorkflowTypes(col).map(typeLabel).join('/') }}工作流
+                  </span>
+                </el-tooltip>
               </div>
               <div class="board__column-tools">
                 <span class="board__column-count">{{ filteredIssues(col).length }}</span>
@@ -627,6 +642,22 @@ const typeFilters = [
   { value: 'TASK', label: '任务', class: 'board__type-btn--task' },
   { value: 'BUG', label: '缺陷', class: 'board__type-btn--bug' },
 ]
+
+/**
+ * 列没接入的工作项类型（v2.22.28，BUG-203）。
+ *
+ * <p>后端在列上给 `notInWorkflows`（例如 `["TASK"]`），空数组 = 全都接上了。
+ * 以前列头什么都不说：这一列看起来和别的列一样，拖张任务卡进去才被 400 打回来。
+ * 缺口只有两种来源——v2.22.26 之前建的老列、以及有人在工作流设计器里把节点删了。</p>
+ */
+function notInWorkflowTypes(col: any): string[] {
+  return Array.isArray(col?.notInWorkflows) ? col.notInWorkflows : []
+}
+
+/** 类型枚举 → 中文。界面上不露 STORY/TASK/BUG（同一个词在别处也是这么写的） */
+function typeLabel(type: string): string {
+  return typeFilters.find((t) => t.value === type)?.label || type
+}
 
 const { subscribe: wsSubscribe } = useWebSocket()
 
@@ -1283,6 +1314,14 @@ onMounted(async () => {
     font-size: 12px; font-weight: 700; line-height: 1; padding: 3px 6px;
     color: #059669; background: rgba(5, 150, 105, 0.1);
     border: 1px solid rgba(5, 150, 105, 0.28); border-radius: 6px;
+  }
+  /* 没接入工作流的小标（v2.22.28，BUG-203）：不是错误红，是"这里有个坑，点开看怎么补"的琥珀色 */
+  &__column-warn {
+    display: inline-flex; align-items: center; gap: 3px;
+    font-size: 12px; font-weight: 700; line-height: 1; padding: 3px 6px;
+    color: #b45309; background: rgba(245, 158, 11, 0.12);
+    border: 1px solid rgba(245, 158, 11, 0.32); border-radius: 6px;
+    cursor: help;
   }
   /* 列头即把手：拖动改列顺序（v2.22.17）。cursor 也是"这儿能抓"的唯一提示 */
   &__column-header--draggable {

@@ -30,6 +30,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -1027,6 +1028,43 @@ class WorkflowServiceTest {
         config.setNodes(List.of(a, b));
         config.setTransitions(List.of(t));
         return config;
+    }
+
+    /** 缺口统计（v2.22.28，BUG-203）：列头要能提前说"这列进不来也出不去" */
+    @Test
+    void shouldReportColumnsMissingFromActiveWorkflows() {
+        WorkflowNode a = new WorkflowNode();
+        a.setColumnId(10L);
+        WorkflowNode b = new WorkflowNode();
+        b.setColumnId(20L);
+        WorkflowConfig taskConfig = new WorkflowConfig();
+        taskConfig.setNodes(List.of(a, b));
+        taskConfig.setTransitions(List.of());
+        Workflow task = workflowWithConfig(taskConfig);
+        task.setIssueType("TASK");
+
+        WorkflowConfig bugConfig = new WorkflowConfig();
+        bugConfig.setNodes(List.of(a));
+        bugConfig.setTransitions(List.of());
+        Workflow bug = workflowWithConfig(bugConfig);
+        bug.setIssueType("BUG");
+
+        when(workflowMapper.selectList(any())).thenReturn(List.of(task, bug));
+
+        Map<Long, List<String>> missing = service().findColumnsMissingFromWorkflows(7L, List.of(10L, 20L, 30L));
+
+        // 10 在两个工作流里都有 → 不在结果里
+        assertThat(missing).doesNotContainKey(10L);
+        assertThat(missing.get(20L)).containsExactly("BUG");
+        assertThat(missing.get(30L)).containsExactlyInAnyOrder("TASK", "BUG");
+    }
+
+    /** 项目压根没工作流时不该报缺口：那时后端放行所有转换，报出来只是噪音 */
+    @Test
+    void shouldNotReportGapsWhenProjectHasNoWorkflow() {
+        when(workflowMapper.selectList(any())).thenReturn(List.of());
+
+        assertThat(service().findColumnsMissingFromWorkflows(7L, List.of(10L, 20L))).isEmpty();
     }
 
     private Workflow workflowWithConfig(WorkflowConfig config) {        try {
