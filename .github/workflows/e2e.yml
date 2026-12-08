@@ -327,6 +327,27 @@ jobs:
             mysql -umimo -pmimo123 --default-character-set=utf8mb4 mimo \
             < tools/cleanup-load.sql
 
+      # 备份 / 恢复演练（v2.22.23）：dump 一份 → 灌进临时库 → 逐表比行数/列数/索引数。
+      # 为什么放在 CI：这件事以前只在"出事那天"才会跑，等于拿生产库练手。演练要能恢复的
+      # 证据，就得每次改完都跑一遍。CI 的 MySQL 服务容器有 root（应用账号按最小权限建不了库）。
+      - name: 备份恢复演练（dump → 灌进临时库 → 逐表核对）
+        run: |
+          set -o pipefail
+          MIMO_DB_ADMIN_USER=root MIMO_DB_ADMIN_PASSWORD=root \
+          MIMO_DB_PASSWORD=mimo123 MIMO_DB_NAME=mimo \
+            node tools/backup-rehearse.mjs 2>&1 | tee rehearse.log
+
+      # 同 BUG-136 的道理：Actions 的日志下载要鉴权，失败原因得挤进注解
+      - name: 备份演练失败原因写进注解
+        if: failure()
+        run: |
+          if [ ! -f rehearse.log ]; then
+            echo "::error::rehearse.log 不存在，演练在启动阶段就挂了"; exit 0
+          fi
+          grep -m4 -E "演练失败|不一致|✗|ERROR" rehearse.log | while IFS= read -r line; do
+            echo "::error::${line:0:900}"
+          done
+
       - name: 失败时留存日志
         if: failure() || cancelled()
         uses: actions/upload-artifact@v4
