@@ -35,6 +35,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -83,9 +84,43 @@ class WorkflowServiceTest {
         assertThat(allowed).isTrue();
     }
 
+    /**
+     * 目标列**不在工作流里**时的报错（v2.22.26 改了措辞）。
+     *
+     * <p>以前统一说「工作流不允许从 A 转换到 B」，用户会去查权限和条件；实际原因是这一列
+     * 根本没接进流程（新建的列最容易撞上）。现在直接说清楚，并告诉去哪儿修。</p>
+     */
+    @Test
+    void shouldRejectTransitionToColumnOutsideWorkflow() {
+        when(workflowMapper.selectOne(any())).thenReturn(workflowWithConfig(twoNodeConfig()));
+        when(boardColumnMapper.selectById(10L)).thenReturn(column("待办"));
+        when(boardColumnMapper.selectById(30L)).thenReturn(column("已上线"));
+
+        assertThatThrownBy(() -> service().validateTransition(issue(10L, 30L), 10L, 30L, 99L))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("还没接入工作流")
+                .hasMessageContaining("已上线");
+    }
+
+    /** 两端都在工作流里、只是没这条连线 → 仍然说"不允许"，别说成"没接入" */
     @Test
     void shouldRejectTransitionNotDefinedInWorkflow() {
-        when(workflowMapper.selectOne(any())).thenReturn(workflow());
+        WorkflowNode a = new WorkflowNode();
+        a.setColumnId(10L);
+        a.setName("待办");
+        WorkflowNode b = new WorkflowNode();
+        b.setColumnId(20L);
+        b.setName("进行中");
+        WorkflowNode c = new WorkflowNode();
+        c.setColumnId(30L);
+        c.setName("已上线");
+        WorkflowTransition t = new WorkflowTransition();
+        t.setFromColumnId(10L);
+        t.setToColumnId(20L);
+        WorkflowConfig config = new WorkflowConfig();
+        config.setNodes(List.of(a, b, c));
+        config.setTransitions(List.of(t));
+        when(workflowMapper.selectOne(any())).thenReturn(workflowWithConfig(config));
         when(boardColumnMapper.selectById(10L)).thenReturn(column("待办"));
         when(boardColumnMapper.selectById(30L)).thenReturn(column("已上线"));
 
@@ -830,6 +865,182 @@ class WorkflowServiceTest {
                     .append(" 条\",\"done\":").append(done[i]).append('}');
         }
         return json.append(']').toString();
+    }
+
+    // ==================== v2.22.26：列与节点只能有一套事实（BUG-199/200/201） ====================
+
+    /**
+     * 列改名之后，设计器不能再显示旧名字。
+     *
+     * <p>实测（BUG-199）：把列「待办」改成「待办改」，看板显示新名字、工作流节点还是「待办」，
+     * 同一列在两页上叫两个名字，谁都不是权威。</p>
+     */
+    @Test
+    void shouldShowColumnNameOnNodeEvenIfConfigKeepsOldName() {
+        WorkflowNode stale = new WorkflowNode();
+        stale.setColumnId(10L);
+        stale.setName("待办");
+        stale.setColor("#909399");
+        WorkflowConfig config = new WorkflowConfig();
+        config.setNodes(List.of(stale));
+        config.setTransitions(List.of());
+
+        BoardColumn renamed = column(10L, "待办改", 0);
+        renamed.setColor("#67C23A");
+        when(workflowMapper.selectOne(any())).thenReturn(workflowWithConfig(config));
+        when(boardColumnMapper.selectBatchIds(any())).thenReturn(List.of(renamed));
+
+        WorkflowVO vo = service().getActiveWorkflow(7L, "STORY");
+
+        assertThat(vo.getConfig().getNodes().get(0).getName()).isEqualTo("待办改");
+        assertThat(vo.getConfig().getNodes().get(0).getColor()).isEqualTo("#67C23A");
+    }
+
+    /** 反过来：在设计器里改节点名，要写回看板列（否则反方向又成了两套事实） */
+    @Test
+    void shouldWriteNodeRenameBackToBoardColumn() {
+        when(workflowMapper.selectOne(any())).thenReturn(null);
+        when(boardColumnMapper.selectCount(any())).thenReturn(2L);
+        BoardColumn todo = column(10L, "待办", 0);
+        todo.setIsTerminal(0);
+        when(boardColumnMapper.selectById(10L)).thenReturn(todo);
+
+        SaveWorkflowRequest request = request();
+        request.getConfig().getNodes().get(0).setName("待处理");
+
+        service().saveWorkflow(request, 9L);
+
+        assertThat(todo.getName()).isEqualTo("待处理");
+        verify(boardColumnMapper, atLeastOnce()).updateById(todo);
+    }
+
+    /**
+     * 建列要接进在用工作流（BUG-200）：不接的话这列永远拖不进卡。
+     * 连线规则：非终态列 → 新列；新列 → 终态列。
+     */
+    @Test
+    void shouldAttachNewColumnToActiveWorkflows() throws Exception {
+        WorkflowNode todo = new WorkflowNode();
+        todo.setColumnId(10L);
+        todo.setName("待办");
+        todo.setNodeKey("col-10");
+        WorkflowNode done = new WorkflowNode();
+        done.setColumnId(20L);
+        done.setName("已完成");
+        done.setNodeKey("col-20");
+        done.setIsTerminal(true);
+        WorkflowConfig config = new WorkflowConfig();
+        config.setNodes(new ArrayList<>(List.of(todo, done)));
+        config.setTransitions(new ArrayList<>());
+
+        when(workflowMapper.selectList(any())).thenReturn(List.of(workflowWithConfig(config)));
+        BoardColumn cTodo = column(10L, "待办", 0);
+        cTodo.setIsTerminal(0);
+        BoardColumn cDone = column(20L, "已完成", 1);
+        cDone.setIsTerminal(1);
+        BoardColumn cFresh = column(30L, "待验收", 2);
+        cFresh.setIsTerminal(0);
+        when(boardColumnMapper.selectList(any())).thenReturn(List.of(cTodo, cDone, cFresh));
+
+        service().attachColumnToWorkflows(7L, cFresh);
+
+        ArgumentCaptor<Workflow> captor = ArgumentCaptor.forClass(Workflow.class);
+        verify(workflowMapper).updateById(captor.capture());
+        WorkflowConfig saved = JSON.readValue(captor.getValue().getConfig(), WorkflowConfig.class);
+        assertThat(saved.getNodes()).hasSize(3);
+        assertThat(saved.getNodes().get(2).getColumnId()).isEqualTo(30L);
+        // 非终态列双向（否则卡进了新列就回不去）、终态列只进不出
+        assertThat(saved.getTransitions())
+                .extracting(t -> t.getFromColumnId() + "->" + t.getToColumnId())
+                .containsExactlyInAnyOrder("10->30", "30->10", "30->20");
+    }
+
+    /** 删列要清掉节点与连线（BUG-201），否则设计器上留一个点了没反应的幽灵节点 */
+    @Test
+    void shouldRemoveNodeAndTransitionsWhenColumnDetached() throws Exception {
+        WorkflowNode a = new WorkflowNode();
+        a.setColumnId(10L);
+        a.setNodeKey("col-10");
+        WorkflowNode b = new WorkflowNode();
+        b.setColumnId(20L);
+        b.setNodeKey("col-20");
+        WorkflowNode c = new WorkflowNode();
+        c.setColumnId(30L);
+        c.setNodeKey("col-30");
+        WorkflowTransition t1 = new WorkflowTransition();
+        t1.setFromColumnId(10L);
+        t1.setToColumnId(20L);
+        WorkflowTransition t2 = new WorkflowTransition();
+        t2.setFromColumnId(20L);
+        t2.setToColumnId(30L);
+        WorkflowConfig config = new WorkflowConfig();
+        config.setNodes(new ArrayList<>(List.of(a, b, c)));
+        config.setTransitions(new ArrayList<>(List.of(t1, t2)));
+
+        when(workflowMapper.selectList(any())).thenReturn(List.of(workflowWithConfig(config)));
+
+        service().detachColumnFromWorkflows(7L, 20L);
+
+        ArgumentCaptor<Workflow> captor = ArgumentCaptor.forClass(Workflow.class);
+        verify(workflowMapper).updateById(captor.capture());
+        WorkflowConfig saved = JSON.readValue(captor.getValue().getConfig(), WorkflowConfig.class);
+        assertThat(saved.getNodes()).extracting(WorkflowNode::getColumnId).containsExactly(10L, 30L);
+        assertThat(saved.getTransitions()).isEmpty();
+    }
+
+    /** 目标列不在工作流里时，报错要告诉用户去设计器接上，而不是含糊地说"不允许" */
+    @Test
+    void shouldTellUserWhenTargetColumnIsNotInWorkflow() {
+        WorkflowNode a = new WorkflowNode();
+        a.setColumnId(10L);
+        a.setName("待办");
+        WorkflowNode b = new WorkflowNode();
+        b.setColumnId(20L);
+        b.setName("进行中");
+        WorkflowTransition t = new WorkflowTransition();
+        t.setFromColumnId(10L);
+        t.setToColumnId(20L);
+        WorkflowConfig config = new WorkflowConfig();
+        config.setNodes(List.of(a, b));
+        config.setTransitions(List.of(t));
+        when(workflowMapper.selectOne(any())).thenReturn(workflowWithConfig(config));
+
+        Issue issue = issue(10L, 30L);
+
+        assertThatThrownBy(() -> service().validateTransition(issue, 10L, 30L, 100L))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("还没接入工作流");
+    }
+
+    /** 两个节点（待办 10 / 进行中 20）+ 一条连线，够用了 */
+    private WorkflowConfig twoNodeConfig() {
+        WorkflowNode a = new WorkflowNode();
+        a.setColumnId(10L);
+        a.setName("待办");
+        WorkflowNode b = new WorkflowNode();
+        b.setColumnId(20L);
+        b.setName("进行中");
+        WorkflowTransition t = new WorkflowTransition();
+        t.setFromColumnId(10L);
+        t.setToColumnId(20L);
+        WorkflowConfig config = new WorkflowConfig();
+        config.setNodes(List.of(a, b));
+        config.setTransitions(List.of(t));
+        return config;
+    }
+
+    private Workflow workflowWithConfig(WorkflowConfig config) {        try {
+            Workflow wf = new Workflow();
+            wf.setId(1L);
+            wf.setProjectId(7L);
+            wf.setIssueType("STORY");
+            wf.setIsActive(1);
+            wf.setIsDefault(0);
+            wf.setConfig(JSON.writeValueAsString(config));
+            return wf;
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     private SaveWorkflowRequest request() {

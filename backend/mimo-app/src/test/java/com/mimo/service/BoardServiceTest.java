@@ -218,6 +218,38 @@ class BoardServiceTest {
         verify(boardColumnMapper).insert(created);
     }
 
+    /**
+     * v2.22.26（BUG-200）：建列必须同时接进工作流，否则新列永远拖不进卡。
+     *
+     * <p>这不是"顺手补一刀"——实测是拖一下就 400「工作流不允许从「进行中」转换到「新列」」，
+     * 而界面上完全看不出这列和别的列有什么不同。</p>
+     */
+    @Test
+    void shouldAttachNewColumnToProjectWorkflows() {
+        when(boardColumnMapper.selectList(any())).thenReturn(List.of(column(1L, "待办")));
+        CreateColumnRequest request = new CreateColumnRequest();
+        request.setProjectId(3L);
+        request.setName("待验收");
+
+        BoardColumn created = service().createColumn(request);
+
+        verify(workflowService).attachColumnToWorkflows(3L, created);
+    }
+
+    /** v2.22.26（BUG-201）：删列要把工作流里的节点与连线一起清掉，别留幽灵节点 */
+    @Test
+    void shouldDetachColumnFromWorkflowsWhenDeleted() {
+        BoardColumn column = column(5L, "临时列");
+        column.setProjectId(3L);
+        when(issueMapper.exists(any())).thenReturn(false);
+        when(boardColumnMapper.selectById(5L)).thenReturn(column);
+
+        service().deleteColumn(5L);
+
+        verify(boardColumnMapper).deleteById(5L);
+        verify(workflowService).detachColumnFromWorkflows(3L, 5L);
+    }
+
     @Test
     void shouldRejectUpdatingMissingColumn() {
         when(boardColumnMapper.selectById(99L)).thenReturn(null);

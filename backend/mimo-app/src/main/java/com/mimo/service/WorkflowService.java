@@ -155,6 +155,8 @@ public class WorkflowService {
         List<String> createdColumns = projectFreeNodes(request.getProjectId(), config);
         // ②' 设计器里勾的「终态」写回看板列：终态是列上的数据，不是列名里的字（v2.22.13，BUG-171）
         syncTerminalFlags(config);
+        // ②'' 设计器里改的节点名字/颜色写回看板列（v2.22.26，BUG-199）：列是唯一存放处
+        syncColumnIdentity(config);
         // ③ 校验（列属于项目、责任人存在、至少一个终态）
         validateConfig(request.getProjectId(), config);
 
@@ -323,6 +325,167 @@ public class WorkflowService {
         return UUID.randomUUID().toString().replace("-", "").substring(0, 8);
     }
 
+    /**
+     * 写侧对齐：设计器里改了节点的名字/颜色，写回它绑定的看板列（v2.22.26，BUG-199）。
+     *
+     * <p>和 {@link #syncTerminalFlags} 是同一个道理：列是唯一存放处，设计器只是它的编辑界面。
+     * 反过来（列改名）不用在这里处理——读侧 {@link #overlayColumnIdentity} 已经保证
+     * 设计器永远显示列上的名字，所以两边不会分叉。</p>
+     */
+    private void syncColumnIdentity(WorkflowConfig config) {
+        if (config == null || config.getNodes() == null) return;
+        for (WorkflowNode node : config.getNodes()) {
+            if (node.getColumnId() == null) continue;
+            BoardColumn column = boardColumnMapper.selectById(node.getColumnId());
+            if (column == null) continue;
+            boolean dirty = false;
+            String wantName = trimToNull(node.getName());
+            if (wantName != null && !wantName.equals(column.getName())) {
+                column.setName(wantName);
+                dirty = true;
+            }
+            String wantColor = trimToNull(node.getColor());
+            if (wantColor != null && !wantColor.equals(column.getColor())) {
+                column.setColor(wantColor);
+                dirty = true;
+            }
+            if (dirty) {
+                boardColumnMapper.updateById(column);
+                log.info("同步节点名字/颜色到看板列: columnId={}, name={}, color={}",
+                        column.getId(), column.getName(), column.getColor());
+            }
+        }
+    }
+
+    /**
+     * 新列自动接入项目里所有**在用**工作流（v2.22.26，BUG-200）。
+     *
+     * <p>实测出来的坑：在看板上新建一列，工作流里不会长出对应节点，于是这列**永远拖不进卡**——
+     * 拖一下就报「工作流不允许从「进行中」转换到「新列」」。列在界面上看起来跟别的列一样，
+     * 实际是个死胡同，而且不给任何提示。</p>
+     *
+     * <p>接入规则（保守但可用）：非终态列 → 新列（都能流进来），新列 → 终态列（能流出去）。
+     * 不碰别的连线，也不改节点顺序，用户之后可以在设计器里随便调整。</p>
+     */
+    @Transactional
+    public void attachColumnToWorkflows(Long projectId, BoardColumn column) {
+        if (projectId == null || column == null || column.getId() == null) return;
+        List<Workflow> workflows = workflowMapper.selectList(
+                new LambdaQueryWrapper<Workflow>()
+                        .eq(Workflow::getProjectId, projectId)
+                        .eq(Workflow::getIsActive, 1));
+        if (workflows.isEmpty()) return;   // 还没工作流：ensureDefaultWorkflows 会按列生成
+        List<BoardColumn> columns = boardColumnMapper.selectList(
+                new LambdaQueryWrapper<BoardColumn>()
+                        .eq(BoardColumn::getProjectId, projectId)
+                        .orderByAsc(BoardColumn::getSortOrder));
+
+        for (Workflow wf : workflows) {
+            WorkflowConfig config;
+            try {
+                config = objectMapper.readValue(wf.getConfig(), WorkflowConfig.class);
+            } catch (Exception e) {
+                log.warn("工作流配置解析失败，跳过接入: workflowId={}, {}", wf.getId(), e.getMessage());
+                continue;
+            }
+            if (config.getNodes() == null) config.setNodes(new ArrayList<>());
+            boolean already = config.getNodes().stream()
+                    .anyMatch(n -> Objects.equals(n.getColumnId(), column.getId()));
+            if (already) continue;
+
+            WorkflowNode node = new WorkflowNode();
+            node.setNodeKey("col-" + column.getId());
+            node.setColumnId(column.getId());
+            node.setName(column.getName());
+            node.setColor(column.getColor());
+            node.setIsTerminal(column.getIsTerminal() != null && column.getIsTerminal() == 1);
+            int maxX = config.getNodes().stream()
+                    .map(WorkflowNode::getX).filter(Objects::nonNull)
+                    .mapToInt(Integer::intValue).max().orElse(40);
+            node.setX(maxX + 200);
+            node.setY(80);
+            config.getNodes().add(node);
+
+            if (config.getTransitions() == null) config.setTransitions(new ArrayList<>());
+            int added = 0;
+            for (BoardColumn other : columns) {
+                if (Objects.equals(other.getId(), column.getId())) continue;
+                if (BoardColumnRules.isTerminal(other)) {
+                    // 终态列：只给"流进去"的边（做完了就别直接再流回中途列）
+                    added += addTransitionIfAbsent(config, column.getId(), other.getId()) ? 1 : 0;
+                } else {
+                    // 非终态列：**双向**。只给单向的话，卡进了新列就回不去（实测 400：
+                    // 「工作流不允许从「探针新列」转换到「进行中」」）——新列成了单行道。
+                    added += addTransitionIfAbsent(config, other.getId(), column.getId()) ? 1 : 0;
+                    added += addTransitionIfAbsent(config, column.getId(), other.getId()) ? 1 : 0;
+                }
+            }
+            wf.setConfig(writeConfig(config));
+            workflowMapper.updateById(wf);
+            log.info("新看板列已接入工作流: workflowId={}, issueType={}, columnId={}, name={}, 新增连线 {} 条",
+                    wf.getId(), wf.getIssueType(), column.getId(), column.getName(), added);
+        }
+    }
+
+    /**
+     * 删列时把节点和连线一起清掉（v2.22.26，BUG-201）。
+     *
+     * <p>以前只删 {@code board_columns} 那行，工作流 JSON 里还留着指向它的节点与连线：
+     * 设计器画布上出现"点了没反应"的幽灵节点，而且配置里一直指向一个不存在的列。</p>
+     *
+     * <p>这里连**停用**的工作流一起清——停用的以后还会被启用，别把脏东西留在里面。</p>
+     */
+    @Transactional
+    public void detachColumnFromWorkflows(Long projectId, Long columnId) {
+        if (projectId == null || columnId == null) return;
+        List<Workflow> workflows = workflowMapper.selectList(
+                new LambdaQueryWrapper<Workflow>().eq(Workflow::getProjectId, projectId));
+        for (Workflow wf : workflows) {
+            WorkflowConfig config;
+            try {
+                config = objectMapper.readValue(wf.getConfig(), WorkflowConfig.class);
+            } catch (Exception e) {
+                log.warn("工作流配置解析失败，跳过清理: workflowId={}, {}", wf.getId(), e.getMessage());
+                continue;
+            }
+            boolean changed = false;
+            if (config.getNodes() != null) {
+                changed = config.getNodes().removeIf(n -> Objects.equals(n.getColumnId(), columnId));
+            }
+            if (config.getTransitions() != null) {
+                changed |= config.getTransitions().removeIf(t ->
+                        Objects.equals(t.getFromColumnId(), columnId) || Objects.equals(t.getToColumnId(), columnId));
+            }
+            if (!changed) continue;
+            wf.setConfig(writeConfig(config));
+            workflowMapper.updateById(wf);
+            log.info("删列后清理工作流残留: workflowId={}, columnId={}", wf.getId(), columnId);
+        }
+    }
+
+    /** 加一条连线（已存在就不加）；两端同时写 columnId 与 nodeKey，省得再归一化 */
+    private boolean addTransitionIfAbsent(WorkflowConfig config, Long fromColumnId, Long toColumnId) {
+        boolean exists = config.getTransitions().stream().anyMatch(t ->
+                Objects.equals(t.getFromColumnId(), fromColumnId) && Objects.equals(t.getToColumnId(), toColumnId));
+        if (exists) return false;
+        WorkflowTransition t = new WorkflowTransition();
+        t.setFromColumnId(fromColumnId);
+        t.setToColumnId(toColumnId);
+        t.setFromNodeKey(nodeKeyOf(config, fromColumnId));
+        t.setToNodeKey(nodeKeyOf(config, toColumnId));
+        config.getTransitions().add(t);
+        return true;
+    }
+
+    private String nodeKeyOf(WorkflowConfig config, Long columnId) {
+        if (columnId == null || config.getNodes() == null) return null;
+        return config.getNodes().stream()
+                .filter(n -> Objects.equals(n.getColumnId(), columnId))
+                .map(WorkflowNode::getNodeKey)
+                .filter(Objects::nonNull)
+                .findFirst().orElse(null);
+    }
+
     private String trimToNull(String value) {
         if (value == null) return null;
         String trimmed = value.trim();
@@ -393,6 +556,24 @@ public class WorkflowService {
         if (transition == null) {
             String fromName = getColumnName(projectId, fromColumnId);
             String toName = getColumnName(projectId, toColumnId);
+            // 目标列压根不在工作流里 → 说清楚怎么修（v2.22.26，BUG-200）。
+            // 以前统一报「工作流不允许从 A 转换到 B」，用户会以为是自己权限或条件的问题，
+            // 其实是这一列还没接进流程——新建列时最容易撞上。
+            List<WorkflowNode> nodes = wf.getConfig() != null ? wf.getConfig().getNodes() : null;
+            boolean toInWorkflow = nodes != null && nodes.stream()
+                    .anyMatch(n -> Objects.equals(n.getColumnId(), toColumnId));
+            boolean fromInWorkflow = nodes != null && nodes.stream()
+                    .anyMatch(n -> Objects.equals(n.getColumnId(), fromColumnId));
+            if (!toInWorkflow) {
+                throw new BusinessException(ResultCode.BAD_REQUEST,
+                        "「" + toName + "」这一列还没接入工作流：去「工作流设计器」给它加个节点和连线，"
+                                + "或者把这一列删掉。");
+            }
+            if (!fromInWorkflow) {
+                throw new BusinessException(ResultCode.BAD_REQUEST,
+                        "「" + fromName + "」这一列不在工作流里，卡片卡在这儿推不动："
+                                + "去「工作流设计器」把它接进流程。");
+            }
             throw new BusinessException(ResultCode.BAD_REQUEST,
                     "工作流不允许从「" + fromName + "」转换到「" + toName + "」");
         }
@@ -831,7 +1012,39 @@ public class WorkflowService {
         // 终态以**看板列上的标记**为准回填（v2.22.13）：终态只能有一个来源，
         // 否则"设计器说终态、看板说不是"就成了两套事实。列上没标记（null）才保留配置里的值。
         overlayTerminalFlags(config);
+        // 名字/颜色同理（v2.22.26）：列是这两个字段的**唯一存放处**，节点只是引用。
+        // 不覆盖的话，列改名之后设计器里还挂着旧名字——同一列在两页上叫两个名字。
+        overlayColumnIdentity(config);
         return vo;
+    }
+
+    /**
+     * 读侧对齐：绑定到看板列的节点，名字与颜色一律取列上的值（v2.22.26，BUG-199）。
+     *
+     * <p>以前节点自己存一份 name/color，列也存一份，两边各改各的：实测把列「待办」改名成
+     * 「待办改」，看板显示新名字、设计器还显示「待办」；反过来在设计器里改节点名，
+     * 看板也纹丝不动。谁都不是权威，用户只能猜哪个是真的。</p>
+     *
+     * <p>现在规则只有一条：**列说了算**。节点没有 columnId（自由节点）时才用自己的名字。</p>
+     */
+    private void overlayColumnIdentity(WorkflowConfig config) {
+        if (config == null || config.getNodes() == null) return;
+        List<Long> columnIds = config.getNodes().stream()
+                .map(WorkflowNode::getColumnId)
+                .filter(Objects::nonNull)
+                .distinct()
+                .collect(Collectors.toList());
+        if (columnIds.isEmpty()) return;
+        Map<Long, BoardColumn> byId = new HashMap<>();
+        for (BoardColumn column : boardColumnMapper.selectBatchIds(columnIds)) {
+            byId.put(column.getId(), column);
+        }
+        for (WorkflowNode node : config.getNodes()) {
+            BoardColumn column = node.getColumnId() != null ? byId.get(node.getColumnId()) : null;
+            if (column == null) continue;
+            if (trimToNull(column.getName()) != null) node.setName(column.getName());
+            if (trimToNull(column.getColor()) != null) node.setColor(column.getColor());
+        }
     }
 
     /** 读出自愈：节点的 isTerminal 与它对应的看板列对齐（一次批量查，不逐个查） */

@@ -95,6 +95,14 @@ public class BoardService {
         return board;
     }
 
+    /**
+     * 建列 = 同时把它接进项目的在用工作流（v2.22.26，BUG-200）。
+     *
+     * <p>不接的后果是实测出来的：新列建好、卡片拖过去，后端直接 400
+     * 「工作流不允许从「进行中」转换到「探针新列」」——列在界面上和别的列一模一样，
+     * 却永远拖不进卡。所以建列顺手补节点与连线（非终态列 → 新列，新列 → 终态列）。</p>
+     */
+    @Transactional
     public BoardColumn createColumn(CreateColumnRequest request) {
         BoardColumn col = new BoardColumn();
         col.setProjectId(request.getProjectId());
@@ -106,6 +114,7 @@ public class BoardService {
         col.setSortOrder(request.getSortOrder() != null ? request.getSortOrder() : maxSort + 1);
         col.setIsTerminal(toTerminalFlag(request.getIsTerminal(), request.getName()));
         boardColumnMapper.insert(col);
+        workflowService.attachColumnToWorkflows(request.getProjectId(), col);
         return col;
     }
 
@@ -130,12 +139,23 @@ public class BoardService {
         return BoardColumnRules.isTerminalName(name) ? 1 : 0;
     }
 
+    /**
+     * 删列 = 连同工作流里的节点与连线一起清（v2.22.26，BUG-201）。
+     *
+     * <p>以前只删 {@code board_columns} 那行，工作流 JSON 里还留着指向它的节点与连线，
+     * 设计器画布上就出现"点了没反应"的幽灵节点。</p>
+     */
+    @Transactional
     public void deleteColumn(Long columnId) {
         // 检查列下是否有任务
         if (issueMapper.exists(new LambdaQueryWrapper<Issue>().eq(Issue::getColumnId, columnId))) {
             throw new BusinessException(ResultCode.CONFLICT, "该列下还有任务，无法删除");
         }
+        BoardColumn col = boardColumnMapper.selectById(columnId);
         boardColumnMapper.deleteById(columnId);
+        if (col != null) {
+            workflowService.detachColumnFromWorkflows(col.getProjectId(), columnId);
+        }
     }
 
     /**
