@@ -273,8 +273,13 @@ jobs:
           # run-all 失败时会打印 `── 输出尾部 ──` + 最后 25 行，异常的 name/message/现场都在那儿；
           # 上一版只按关键字 grep，结果只捞到一行 `name: 'TimeoutError'`（run #113），
           # 白跑一轮。注解每个级别只有约 10 个名额，所以最有信息量的要放最前面。
+          # ① **先**把 FAIL 行全挤进去（这是真因，一条都不能被截掉；run #118 就是被截掉了）
+          grep -E "FAIL |失败项（" e2e-run.log | head -6 | while IFS= read -r line; do
+            echo "::error::${line:0:900}"
+          done
+          # ② 再带失败套件的输出尾部（现场感：最后几个 PASS 说明卡在哪一步）
           grep -A 26 "── 输出尾部 ──" e2e-run.log | grep -v "输出尾部" | grep -v "^--$" \
-            | tail -10 | while IFS= read -r line; do
+            | tail -4 | while IFS= read -r line; do
             echo "::error::${line:0:900}"
           done
           # 再加套件清单那几行（哪几套红了、几比几）——放后面，别把上面挤掉

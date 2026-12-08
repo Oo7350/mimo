@@ -167,7 +167,19 @@ for (const suite of selected) {
   const ok = r.code === 0;
   console.log(`${ok ? "通过" : "失败"} ${counts.total ? counts.passed + "/" + counts.total : ""}（${Math.round(r.ms / 1000)}s）`);
   if (!ok) {
-    // 失败时把尾巴打出来，别让人再去翻日志
+    // 失败时把**所有** FAIL 行先列出来（v2.22.30）。
+    // 为什么：只打"最后 25 行"会漏掉 FAIL —— run #118 就是 next-step 红了，
+    // 而它尾巴的 25 行全是 PASS 和"报告目录"，FAIL 被截在上面看不见，
+    // 于是注解里到底是哪一条红、红成什么样，谁也不知道。
+    const fails = r.out
+      .split("\n")
+      .filter((l) => l.includes("FAIL "))
+      .slice(0, 12);
+    if (fails.length) {
+      console.log(`  ── 失败项（${fails.length}${fails.length >= 12 ? "+" : ""} 条）──`);
+      for (const line of fails) console.log("  " + line.trim());
+    }
+    // 再把尾巴打出来，别让人再去翻日志
     const tail = r.out.trim().split("\n").slice(-25).join("\n");
     console.log("  ── 输出尾部 ──");
     console.log(
