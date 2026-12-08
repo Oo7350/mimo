@@ -269,10 +269,17 @@ jobs:
           if [ ! -f e2e-run.log ]; then
             echo "::error::e2e-run.log 不存在，e2e 在启动阶段就挂了"; exit 0
           fi
-          # v2.22.30：`失败项：` 后面为空说明那套是**抛异常退出**的（没有 record 到），
-          # 这种行占位置却没信息，滤掉；同时把未捕获异常/超时也收进来，否则栈会被截断在日志里。
-          lines=$(grep -E "FAIL |▶ .*失败|失败项：.|⏱ 超时|用例执行异常|TimeoutError|page.waitFor" e2e-run.log \
-            | grep -v "失败项：$" | head -12)
+          # v2.22.30 第二批：**先把失败套件的"输出尾部"挤进注解**。
+          # run-all 失败时会打印 `── 输出尾部 ──` + 最后 25 行，异常的 name/message/现场都在那儿；
+          # 上一版只按关键字 grep，结果只捞到一行 `name: 'TimeoutError'`（run #113），
+          # 白跑一轮。注解每个级别只有约 10 个名额，所以最有信息量的要放最前面。
+          grep -A 26 "── 输出尾部 ──" e2e-run.log | grep -v "输出尾部" | grep -v "^--$" \
+            | tail -10 | while IFS= read -r line; do
+            echo "::error::${line:0:900}"
+          done
+          # 再加套件清单那几行（哪几套红了、几比几）——放后面，别把上面挤掉
+          lines=$(grep -E "FAIL |▶ .*失败|失败项：.|⏱ 超时|用例执行异常" e2e-run.log \
+            | grep -v "失败项：$" | head -4)
           if [ -z "$lines" ]; then
             last=$(grep -E "^▶ " e2e-run.log | tail -1)
             echo "::error::e2e 没有失败行（可能整套被取消/挂住），最后开始的一套：${last:0:600}"

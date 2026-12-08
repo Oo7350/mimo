@@ -89,7 +89,25 @@ const apiData = await adminPage.evaluate(async (t) => {
 
 // 用 Hero 按钮进入（而不是面板里的切换），顺带验证这条入口真的能用
 await heroEntry.first().click();
-await adminPage.waitForSelector(".member-stream", { timeout: 20000 });
+// 这一步在 CI 上红过（run #112 / #113，注解只留下 `name: 'TimeoutError'`），而本机连跑三次都绿。
+// 所以超时的时候把**现场**打出来 —— 是"页面没切过去"还是"接口没回成员"，一眼能分。
+await adminPage.waitForSelector(".member-stream", { timeout: 20000 }).catch(async (e) => {
+  const dump = await adminPage
+    .evaluate(() => ({
+      url: location.pathname + location.search,
+      scopeSwitch: document.querySelectorAll(".admin-scope").length,
+      heroEntry: document.querySelectorAll(".dash-hero__admin-entry").length,
+      memberStream: document.querySelectorAll(".member-stream").length,
+      skeleton: document.querySelectorAll(".el-skeleton, .el-loading-mask").length,
+      text: document.body.innerText.replace(/\s+/g, " ").slice(0, 200),
+    }))
+    .catch(() => null);
+  throw new Error(
+    `点「全员任务流」后 .member-stream 20 秒没出现｜现场=${JSON.stringify(dump)}`
+      + `｜接口 members=${apiData?.members?.length ?? "?"} / memberTotal=${apiData?.memberTotal ?? "?"}`
+      + `｜原始错误=${String(e?.message || e).slice(0, 120)}`,
+  );
+});
 await adminPage.waitForTimeout(900);
 
 const streamCount = await adminPage.locator(".member-stream").count();
