@@ -7,7 +7,7 @@
 
 ```bash
 node e2e/run-all.mjs                    # 17 套套件，约 10 分钟
-node e2e/run-all.mjs --probes           # 连 3 个探针（版面 / 布局 / 配色）一起（控件探针 probe-ui 单独跑，见文末）
+node e2e/run-all.mjs --probes           # 连 4 个探针（版面 / 布局 / 配色 / 触屏拖列）一起（控件探针 probe-ui 单独跑，见文末）
 node e2e/run-all.mjs --only admin-flow,review-matrix   # 只跑挑中的（改哪儿跑哪儿）
 node e2e/run-all.mjs --base http://localhost:5173 --api http://localhost:8080/api
 ```
@@ -44,7 +44,7 @@ node e2e/warm-frontend.mjs http://localhost:5173 1   # 第二个参数是项目 
   预热失败不该让整轮变红，该红的事由用例去红。
 - 它顺手会打印每个路由的首帧毫秒；看板忽然从 1.8s 变成 18s，说明该查前端依赖或磁盘了。
 
-当前清单（**17 套 191 条 + 3 探针**，另有 probe-ui.mjs / perf-probe.mjs / perf-write.mjs / query-probe.mjs / perf-multi-instance.mjs / perf-concurrent.mjs 六支单独跑的探针）：
+当前清单（**17 套 191 条 + 4 探针**，另有 probe-ui.mjs / perf-probe.mjs / perf-write.mjs / query-probe.mjs / perf-multi-instance.mjs / perf-concurrent.mjs 六支单独跑的探针）：
 
 | 套件 | 条数 | 覆盖 |
 |---|---|---|
@@ -65,6 +65,18 @@ node e2e/warm-frontend.mjs http://localhost:5173 1   # 第二个参数是项目 
 | `ai-degrade.mjs` | 3 | 未配 Key 的降级表现 |
 | `xss-markdown.mjs` | 10 | Markdown 渲染 XSS（跑仓库真实源码） |
 | `authz.mjs` | 26 | 接口级越权（外人打各读接口必须 4xx） |
+
+**跟着 `run-all --probes` 一起跑的四支探针**（只出结论/数字；`--gate` 的控件探针单独跑，见文末）：
+
+| 探针 | 断言 | 覆盖 |
+|---|---|---|
+| `probe-text.mjs` | 12 页小字无真裁切 | 字号/行高在真实数据下的断行 |
+| `probe-layout.mjs` | 15 页 0 溢出 0 裁切 | 版面越界 |
+| `theme-audit.mjs` | 配色对比度 | 浅色/深色两套主题的文本对比 |
+| `probe-touch-drag.mjs` | 5 | **触屏拖列**（v2.22.21）：CDP 真触摸事件 touchStart/Move/End，界面顺序 + 库里 `sort_order` 双向核对，收尾写回 |
+
+> `probe-touch-drag` 的两个坑：① 必须先关新手引导（`driver-overlay` 会把触摸全吃掉，
+> 第一版探针因此 2/4，差一点写成"触屏拖不动列"）；② 它自己会改列顺序，**收尾一定写回**。
 
 **不进 `run-all` 的验证（需要两台后端）**
 

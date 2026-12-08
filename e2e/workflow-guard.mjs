@@ -179,9 +179,22 @@ async function newPage(browser, creds = ADMIN) {
 async function dragCard(page, title, targetColumn) {
   const card = page.locator(`.issue-card-wrapper:has-text("${title}")`).first();
   await card.waitFor({ state: "visible", timeout: 15000 });
+  // 卡片可能排在列的下方、滚出可视区（列里有 6 张卡就够）：鼠标点视口外的坐标
+  // 等于什么都没点，于是"没有提示也没有移动"——红得查不出原因（BUG-194）。
+  await card.scrollIntoViewIfNeeded();
   const box = await card.boundingBox();
   const tbox = await targetColumn.boundingBox();
   if (!box || !tbox) throw new Error("拿不到卡片/列的位置");
+  // 真的按一下"光标下面是什么"：不是这张卡就立刻停，别装作拖过了
+  const hit = await page.evaluate(
+    ([x, y]) => {
+      const el = document.elementFromPoint(x, y);
+      if (!el) return "视口外";
+      return el.closest(".issue-card-wrapper") ? "card" : String(el.className || el.tagName);
+    },
+    [Math.round(box.x + box.width / 2), Math.round(box.y + 14)]
+  );
+  if (hit !== "card") throw new Error(`卡片起点不可点（命中 ${hit}）——被遮挡或不在可视区，拖拽根本没发生`);
   await page.mouse.move(box.x + box.width / 2, box.y + 14);
   await page.mouse.down();
   await page.waitForTimeout(150);

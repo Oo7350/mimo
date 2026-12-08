@@ -181,9 +181,20 @@ try {
   const target = page.locator(".board__column").nth(1);
   if (await card.count()) {
     // vuedraggable(SortableJS) 只认鼠标事件序列，dragTo 不触发，手工模拟拖拽
+    // 卡片排在列底、可能滚出视口：点视口外的坐标等于没点，红线会变成"没反应"（BUG-194）
+    await card.scrollIntoViewIfNeeded();
     const box = await card.boundingBox();
     const tbox = await target.boundingBox();
     if (!box || !tbox) throw new Error("拿不到卡片/列的位置");
+    const hit = await page.evaluate(
+      ([x, y]) => {
+        const el = document.elementFromPoint(x, y);
+        if (!el) return "视口外";
+        return el.closest(".issue-card-wrapper") ? "card" : String(el.className || el.tagName);
+      },
+      [Math.round(box.x + box.width / 2), Math.round(box.y + 12)]
+    );
+    if (hit !== "card") throw new Error(`卡片起点不可点（命中 ${hit}）——被遮挡或不在可视区，拖拽根本没发生`);
     await page.mouse.move(box.x + box.width / 2, box.y + 12);
     await page.mouse.down();
     await page.mouse.move(box.x + box.width / 2 + 8, box.y + 20, { steps: 5 });

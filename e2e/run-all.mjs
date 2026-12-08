@@ -76,6 +76,9 @@ const SUITES = [
   { file: "probe-text.mjs", name: "版面探针", arg: BASE, kind: "probe" },
   { file: "probe-layout.mjs", name: "布局探针", arg: BASE, kind: "probe" },
   { file: "theme-audit.mjs", name: "配色审计", arg: BASE, kind: "probe" },
+  // 触屏能不能拖列（v2.22.21）：用真的触摸事件（CDP），不是鼠标事件伪装。
+  // 它自己会关掉新手引导——遮罩会把触摸事件吃掉，第一版就是这么误判的。
+  { file: "probe-touch-drag.mjs", name: "触屏拖列", arg: BASE, kind: "probe" },
 ];
 
 const selected = SUITES.filter((s) => {
