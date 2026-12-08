@@ -157,6 +157,122 @@ try {
   record("收尾：原顺序已写回", restored && JSON.stringify(finalOrder) === JSON.stringify(originalOrder), finalOrder.join(","));
 
   await context.close();
+
+  // ==================== 移动视口：横划该滚动，不该换列（v2.22.22） ====================
+  // 看板 `.board__columns` 是 overflow-x: auto（手机上一屏放不下 3 列）。
+  // 列把手就是整个列头，而 SortableJS 默认没有 delay/touchStartThreshold：
+  // 手指按在列头上一横划，到底算"滚动看看板"还是"换列顺序"？**没量过就是不知道。**
+  // 视口用 820：**刻意不用 isMobile: true** —— 本页没有 viewport meta，
+  // 开 isMobile 会把布局视口按 980 缩放，量出来的坐标和真实手感都不一样；
+  // 390 又太窄（左侧栏固定 262px，看板只剩 120px，连列头中心都落在视口外，
+  // 触摸事件会被当成视口外事件直接丢掉——第一版就是这样量出"什么都没发生"的）。
+  // 820 = 触摸设备 + 桌面布局的诚实取值：看板真的需要横向滚动，列头也在视口里。
+  const mobile = await browser.newContext({
+    viewport: { width: 820, height: 1000 },
+    hasTouch: true,
+    isMobile: false,
+  });
+  const mobilePage = await mobile.newPage();
+  mobilePage.setDefaultTimeout(30000);
+  await mobilePage.goto(`${BASE}/login`, { waitUntil: "domcontentloaded" });
+  await mobilePage.getByPlaceholder("请输入用户名").fill(ACCOUNT.username);
+  await mobilePage.getByPlaceholder("请输入密码").fill(ACCOUNT.password);
+  await mobilePage.getByRole("button", { name: /登\s*录/ }).click();
+  await mobilePage.waitForURL((u) => !u.pathname.startsWith("/login"), { timeout: 30000 });
+  await mobilePage.goto(`${BASE}/projects/${PROJECT_ID}/board`, { waitUntil: "domcontentloaded" });
+  await mobilePage.waitForSelector(COLUMN, { timeout: 25000 });
+  await killTour(mobilePage);
+  await mobilePage.waitForTimeout(600);
+
+  const mOrder = () =>
+    mobilePage.$$eval(`${COLUMN} .board__column-name`, (els) => els.map((e) => (e.textContent || "").trim()));
+  const scrollLeft = () => mobilePage.$eval('[data-test="columns-sortable"]', (el) => el.scrollLeft);
+  const mobileClient = await mobile.newCDPSession(mobilePage);
+
+  const mBefore = await mOrder();
+  const canScroll = await mobilePage.$eval(
+    '[data-test="columns-sortable"]',
+    (el) => el.scrollWidth > el.clientWidth + 20
+  );
+  record(
+    "移动视口：看板真的需要横向滚动（否则这条量不出东西）",
+    canScroll,
+    `列=${mBefore.join(" | ")}，可横向滚动=${canScroll}`
+  );
+
+  // 手指按在**列头**上，快速横划 220px —— 这是用户"想看右边那一列"的常见动作
+  // 先再确认一次引导没回来：820 视口首帧更慢，引导会在数据回来之后才长出来
+  // （BUG-185 那件事），遮罩一盖上，触摸事件就一个都到不了页面。
+  await killTour(mobilePage);
+  await mobilePage.waitForTimeout(400);
+  const mobileTour = await mobilePage.locator(".driver-overlay, .driver-popover").count();
+  record("移动视口：引导已关掉（遮罩会把触摸吃掉）", mobileTour === 0, `遮罩残留 ${mobileTour}`);
+  const hBox = await mobilePage.locator(COLUMN).nth(0).locator(".board__column-header").first().boundingBox();
+  const sBefore = await scrollLeft();
+  const sx = Math.round(hBox.x + hBox.width / 2);
+  const sy = Math.round(hBox.y + hBox.height / 2);
+  await mobileClient.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: sx, y: sy }] });
+  for (let i = 1; i <= 10; i++) {
+    await mobileClient.send("Input.dispatchTouchEvent", {
+      type: "touchMove",
+      touchPoints: [{ x: Math.round(sx - (220 * i) / 10), y: sy }],
+    });
+    await mobilePage.waitForTimeout(16);
+  }
+  await mobileClient.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  await mobilePage.waitForTimeout(900);
+
+  const sAfter = await scrollLeft();
+  const mAfterSwipe = await mOrder();
+  record(
+    "移动视口：横划列头 → 看板滚动了（scrollLeft 变大）",
+    sAfter > sBefore + 40,
+    `scrollLeft ${sBefore} → ${sAfter}`
+  );
+  record(
+    "移动视口：横划没有把列顺序改掉（滚动 ≠ 换列）",
+    JSON.stringify(mAfterSwipe) === JSON.stringify(mBefore),
+    `${mBefore.join(" | ")}  →  ${mAfterSwipe.join(" | ")}`
+  );
+
+  // 反过来也要成立：**长按**再拖，仍然能换列（别为了滚动把手势拖死）
+  await killTour(mobilePage);
+  await mobilePage.waitForTimeout(300);
+  await mobilePage.$eval('[data-test="columns-sortable"]', (el) => {
+    el.scrollLeft = 0;
+  });
+  await mobilePage.waitForTimeout(300);
+  const h0 = await mobilePage.locator(COLUMN).nth(0).locator(".board__column-header").first().boundingBox();
+  const h1 = await mobilePage.locator(COLUMN).nth(1).locator(".board__column-header").first().boundingBox();
+  const holdX = Math.round(h0.x + h0.width / 2);
+  const holdY = Math.round(h0.y + h0.height / 2);
+  await mobileClient.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: holdX, y: holdY }] });
+  await mobilePage.waitForTimeout(300); // 长按（比 delay 长，确认"按住不放"能进拖拽）
+  for (let i = 1; i <= 10; i++) {
+    await mobileClient.send("Input.dispatchTouchEvent", {
+      type: "touchMove",
+      touchPoints: [{ x: Math.round(holdX + ((h1.x + h1.width / 2 + 60 - holdX) * i) / 10), y: holdY }],
+    });
+    await mobilePage.waitForTimeout(30);
+  }
+  await mobileClient.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  await mobilePage.waitForTimeout(1200);
+  const mAfterHold = await mOrder();
+  record(
+    "移动视口：长按 300ms 再拖 → 仍然能换列",
+    JSON.stringify(mAfterHold) !== JSON.stringify(mBefore),
+    `${mBefore.join(" | ")}  →  ${mAfterHold.join(" | ")}`
+  );
+
+  // 收尾：不管上面红没红，写回原顺序
+  const restoreMobile = await api("PUT", "/board/column/sort", { columnIds: originalOrder }, token);
+  const finalMobile = (await columnsNow()).map((c) => c.id);
+  record(
+    "收尾（移动视口这一段）：原顺序已写回",
+    restoreMobile?.code === 200 && JSON.stringify(finalMobile) === JSON.stringify(originalOrder),
+    finalMobile.join(",")
+  );
+  await mobile.close();
 } finally {
   await browser.close();
   if (!restored) {

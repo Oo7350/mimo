@@ -73,10 +73,12 @@ node e2e/warm-frontend.mjs http://localhost:5173 1   # 第二个参数是项目 
 | `probe-text.mjs` | 12 页小字无真裁切 | 字号/行高在真实数据下的断行 |
 | `probe-layout.mjs` | 15 页 0 溢出 0 裁切 | 版面越界 |
 | `theme-audit.mjs` | 配色对比度 | 浅色/深色两套主题的文本对比 |
-| `probe-touch-drag.mjs` | 5 | **触屏拖列**（v2.22.21）：CDP 真触摸事件 touchStart/Move/End，界面顺序 + 库里 `sort_order` 双向核对，收尾写回 |
+| `probe-touch-drag.mjs` | 11 | **触屏拖列 + 横划不换列**（v2.22.21/22）：CDP 真触摸事件 touchStart/Move/End。桌面视口验「长按拖动换列、库里 `sort_order` 跟着变、收尾写回」；移动视口（820×1000 + hasTouch）验「横划列头 = 滚动而不是换列、长按 300ms 仍能换列」（BUG-195） |
 
-> `probe-touch-drag` 的两个坑：① 必须先关新手引导（`driver-overlay` 会把触摸全吃掉，
-> 第一版探针因此 2/4，差一点写成"触屏拖不动列"）；② 它自己会改列顺序，**收尾一定写回**。
+> `probe-touch-drag` 的三个坑：① 必须先关新手引导（`driver-overlay` 会把触摸全吃掉，
+> 第一版探针因此 2/4，差一点写成"触屏拖不动列"）；② 移动视口**别开 `isMobile`**
+> （本页没有 viewport meta，会被按 980 缩放；390 宽时看板只剩 120px，列头中心落在视口外，
+> 触摸事件直接丢光）——用 `820×1000 + hasTouch`；③ 它自己会改列顺序，**收尾一定写回**。
 
 **不进 `run-all` 的验证（需要两台后端）**
 

@@ -132,12 +132,19 @@
           列顺序（v2.22.17）：整块列容器交给 vuedraggable，把手只认 `.board__column-header--draggable`。
           为什么把手放列头、而不是给列里每张卡留位置：卡片自己已经有一个 draggable（group=tasks），
           两者靠 handle 区分手势，互不抢。`#footer` 专门留给「+ 新建列」，否则它会被当成一列参与排序。
+
+          触屏（v2.22.22）：列头就是把手，而 `.board__columns` 是 overflow-x: auto —— 手指按在列头上
+          一横划，SortableJS 会立刻接管手势（实测：10 次 touchmove 全程带着 `.sortable-chosen`），
+          于是**既没滚动看板、也没换列**，一个手势白做。加 `delay` 让触摸先"按住" 120ms 才算拖，
+          手指一上来就走 = 交给浏览器原生滚动；`delayOnTouchOnly` 保证鼠标拖拽（含 e2e）不受影响。
         -->
         <draggable
           v-model="orderedColumns"
           item-key="id"
           handle=".board__column-header--draggable"
           :animation="150"
+          :delay="120"
+          :delay-on-touch-only="true"
           ghost-class="board__column-ghost"
           drag-class="board__column-dragging"
           class="board__columns"
