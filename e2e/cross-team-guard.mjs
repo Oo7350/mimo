@@ -29,6 +29,10 @@ const ADMIN = { username: "admin", password: "123456" };
 const OUTSIDER = { username: `zzguard${STAMP}`, password: "123456", email: `zzguard${STAMP}@mimo.dev` };
 
 const results = [];
+/** 探针自己造的团队/项目 id：收尾要自检"真的删干净了"（第 9 条） */
+let ownIterTeamId = null;
+let ownApprovalTeamId = null;
+let ownIterProjectId = null;
 function record(name, ok, detail) {
   results.push({ name, ok, detail });
   // 失败详情必须和 FAIL 同在一行：CI 注解只捞以 FAIL 开头的行
@@ -275,8 +279,13 @@ async function main() {
       record("6c. 外人也不能用自己项目的迭代去拽别人的任务（issue 与 sprint 必须同项目）", false, "外人建不出团队/项目/迭代，测不到");
       record("6d. 复查：那张任务没被塞进外人的迭代", false, "同上");
     }
-    if (ownProjectId) await call("DELETE", `/projects/${ownProjectId}`, { token: admin.token });
-    if (ownTeamId) await call("DELETE", `/teams/${ownTeamId}`, { token: admin.token });
+    // 收尾要用**外人自己的** token：`deleteTeam` 只允许团队所有者（系统管理员也不行，
+    // 「仅团队所有者可删除团队」），第一版用 admin 的 token 删，接口静默拒绝、开发库里留了
+    // 一串 `zz外人迭代团队…`（v2.22.30 收尾时在库里数出来的）。删除失败会被第 9 条抓住。
+    ownIterProjectId = ownProjectId || null;
+    ownIterTeamId = ownTeamId || null;
+    if (ownProjectId) await call("DELETE", `/projects/${ownProjectId}`, { token: outsider.token });
+    if (ownTeamId) await call("DELETE", `/teams/${ownTeamId}`, { token: outsider.token });
   }
 
   // ---------- 7. columnId 跨项目：卡片会从自己看板上消失 ----------
@@ -343,8 +352,26 @@ async function main() {
         `建单=${created ? "成功" : "被拒"} 审批=${approvedCode ?? "-"} 靶子项目还在=${survived}`
       );
       record("8b. 复查：靶子项目没被审批流程删掉", survived, survived ? "还在" : "被删了（真删了）");
-      await call("DELETE", `/teams/${attackerTeamId}`, { token: admin.token });
+      ownApprovalTeamId = attackerTeamId;
+      await call("DELETE", `/teams/${attackerTeamId}`, { token: outsider.token });
     }
+  }
+
+  // ---------- 9. 收尾自检：探针自己造的东西必须删干净 ----------
+  // 为什么要单独断言一条"删干净了"：前面的清理调用没人核对返回码，而"运行完什么都不留下"
+  // 是这套尺子的一部分 —— 开发库里那些 `zz外人团队…` 就是清理失败却没人发现的证据。
+  {
+    const left = [];
+    for (const [kind, id] of [["teams", ownIterTeamId], ["teams", ownApprovalTeamId], ["projects", ownIterProjectId]]) {
+      if (!id) continue;
+      const r = await call("GET", `/${kind}/${id}`, { token: outsider.token });
+      if (r.json?.code === 200 && r.json?.data?.id) left.push(`${kind}#${id}`);
+    }
+    record(
+      "9. 收尾：探针自己建的团队/项目都删干净了（开发库不留残留）",
+      left.length === 0,
+      left.length ? "还留着 " + left.join(", ") : "都删了"
+    );
   }
 
   // ---------- 收尾 ----------

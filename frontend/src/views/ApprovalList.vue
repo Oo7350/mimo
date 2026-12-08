@@ -1,6 +1,6 @@
 <template>
   <div class="approval-page">
-    <PageHeader title="审批管理" subtitle="处理团队成员的审批请求" />
+    <PageHeader title="审批管理" :subtitle="pageSubtitle" />
 
     <!-- 从通知点进来时高亮那条请求：否则用户落到一个列表页，还得自己找刚收到的是哪一条 -->
     <el-alert
@@ -14,7 +14,13 @@
     />
 
     <el-tabs v-model="activeTab" @tab-change="onTabChange">
-      <el-tab-pane label="待审批" name="pending">
+      <!--
+        「待审批」只对管理员/团队管理员显示（v2.22.30 / BUG-207）。
+        普通成员没有待审批，但他**必须**能进这一页看自己提过的申请 —— 通知里那个
+        「审批已通过」的点击就是指向这里的，把整页弹回工作台等于把他的申请进度藏起来
+        （CI run #112 就是这么红的：chain-links 用 lisi 点通知，lisi 在全新库里不是团队管理员）。
+      -->
+      <el-tab-pane v-if="isManager" label="待审批" name="pending">
         <!--
           读不出来 ≠ 没有请求（v2.22.30 / BUG-207）。
           以前 fetchData 把两个接口塞进一个 Promise.all，还配一个空 catch：
@@ -41,16 +47,11 @@
           <!-- 表格空态也要说清"这条流程长什么样"，不能只写"暂无" -->
           <template #empty>
             <EmptyGuide
-              v-if="pendingDenied"
-              :icon="Stamp"
-              title="你是普通成员，没有待审批的请求"
-              reason="删项目、删任务这类动到别人东西的操作，会先提交给你所在团队的管理员，由他们通过或拒绝。你提交过的每一条都能在「我的申请」里看到进度。"
-            />
-            <EmptyGuide
-              v-else
               :icon="Stamp"
               title="现在没有需要你审批的请求"
-              reason="别人删项目、删任务这类敏感操作会先落到这里，由你通过或拒绝；处理完会通知申请人。你所在的团队/项目里有人提请求时，这里会自动出现。"
+              :reason="pendingDenied
+                ? '你是这个团队的成员，但不是审批人 —— 审批由团队管理员处理，所以这一栏对你一直是空的。你提过的申请在「我的申请」里。'
+                : '别人删项目、删任务这类敏感操作会先落到这里，由你通过或拒绝；处理完会通知申请人。你所在的团队/项目里有人提请求时，这里会自动出现。'"
             />
           </template>
           <el-table-column prop="title" label="请求" min-width="180" />
@@ -119,7 +120,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { ref, computed, onMounted, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { getPendingApprovals, getAllPendingApprovals, getMyApprovals, approveRequest, rejectRequest } from '@/api/approval'
 import { getMyTeams } from '@/api/team'
@@ -132,6 +133,12 @@ import { formatRelativeTime } from '@/utils/constants'
 
 const route = useRoute()
 const userStore = useUserStore()
+
+/** 审批人（系统管理员 / 团队管理员）才看「待审批」；普通成员只有「我的申请」 */
+const isManager = computed(() => userStore.isManager)
+const pageSubtitle = computed(() =>
+  isManager.value ? '处理团队成员的审批请求' : '你提过的审批请求与处理结果'
+)
 
 const activeTab = ref('pending')
 const pendingLoading = ref(false)
@@ -253,9 +260,26 @@ async function handleReject(row: any) {
   fetchPending()
 }
 
-onMounted(() => {
-  fetchPending()
+/**
+ * 进页面先确认"我是谁"再决定取哪一份（v2.22.30）。
+ *
+ * 为什么要等 `GET /auth/profile`：刷新 / 从通知直接进来时 token 在 localStorage 里，
+ * `userInfo` 还是空的，`adminScope` 会退回 `NONE` —— 管理员会被当成普通成员，
+ * 「待审批」标签直接不渲染（第一版就是这里翻的车，CI run #112 红在 chain-links）。
+ */
+onMounted(async () => {
+  if (!userStore.userInfo) await userStore.fetchUserInfo()
+  if (isManager.value) {
+    fetchPending()
+  } else {
+    activeTab.value = 'mine'
+  }
   fetchMine()
+})
+
+// 身份晚到（profile 请求慢）时补一次：标签出现了再去取那一份数据
+watch(isManager, (yes) => {
+  if (yes && !pendingList.value.length) fetchPending()
 })
 </script>
 

@@ -20,6 +20,9 @@ SELECT id FROM users
 WHERE username LIKE 'probe-%'
    OR username LIKE 'wiki-probe-%'
    OR username LIKE 'chain%'
+   -- v2.22.30：cross-team-guard.mjs 注册的「外人」统一 zz 前缀（zzguard…/zzplain…/zzdash…），
+   -- 它没有删用户的接口，只能靠这里清（这就是计划书里「没有删除用户 API」那条欠账的现场）
+   OR username LIKE 'zz%'
    OR username LIKE 'e2e-%';
 
 -- ---------- 2. 它们建的项目 + 名字带「链路项目」的 ----------
@@ -30,6 +33,8 @@ SELECT id FROM projects
 WHERE owner_id IN (SELECT id FROM tmp_users)
    OR name LIKE '链路项目%'
    OR name LIKE 'e2e项目%'
+   -- v2.22.30：探针被塞进别处的靶子项目 / 外人自建项目
+   OR name LIKE 'zz%'
    -- v2.22.1：各套用例自建的项目统一带 e2e 前缀（e2e空态项目… 等），
    -- 逻辑删除的行也要物理清掉，否则表里越积越多、看起来像"没残留"
    OR name LIKE 'e2e%';
@@ -43,6 +48,7 @@ WHERE project_id IN (SELECT id FROM tmp_projects)
    OR reporter_id IN (SELECT id FROM tmp_users)
    OR assignee_id IN (SELECT id FROM tmp_users)
    OR title LIKE 'E2E任务%'
+   OR title LIKE 'zz%'
    OR title LIKE '工作流用例%';
 
 DELETE FROM comments WHERE issue_id IN (SELECT id FROM tmp_issues);
@@ -78,6 +84,8 @@ INSERT INTO tmp_teams
 SELECT id FROM teams
 WHERE owner_id IN (SELECT id FROM tmp_users)
    OR name LIKE '链路团队%'
+   -- v2.22.30：跨团队写越权探针自建的「zz越权团队…/zz外人团队…/zz外人迭代团队…」
+   OR name LIKE 'zz%'
    OR name LIKE 'e2e团队%';
 
 DELETE FROM chat_messages WHERE team_id IN (SELECT id FROM tmp_teams);

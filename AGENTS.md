@@ -392,7 +392,8 @@ node e2e/run-all.mjs --probes                                                   
 | 决定 | 具体做法 | 为什么 | 代价 / 边界 |
 |---|---|---|---|
 | **写接口必须校验"被写的那个对象"的归属** | 除了"你有没有这个项目的权限"，还要校验"这个列/迭代/任务/项目是不是这个项目/团队的"：`requireColumnOfProject`、`issue.projectId == sprint.projectId`、审批的 `teamId` 与 `dataJson.projectId` 一致性 | v2.22.30 一量就是 7 个洞。模式都一样：**校验的是路径里那个"我有权限的对象"，而不是真正被写的对象**。最重的一条是"在自己团队提一条审批就能删掉别人团队的项目"（混淆代理） | `e2e/cross-team-guard.mjs` 盯着：外人打写接口必须全被拒，管理员打同样接口必须全成功（别把门焊死） |
-| **守卫必须等用户信息到位再判权限** | `requiresManager` / `requiresPermission` 这类守卫先 `await userStore.fetchUserInfo()`（或等权限 store），再读 `adminScope` | v2.22.30 第一版直接读 `adminScope`，刷新页面时 `userInfo` 还是空的 → 退回 `"NONE"`，**管理员自己也被弹回工作台** | 多一次 `/auth/profile`（同一个请求内已缓存）；不要在前端自己拼权限码去"兜" |
+| **守卫必须等用户信息到位再判权限** | `requiresPermission` 这类守卫先 `await userStore.fetchUserInfo()`（或等权限 store），再读 `adminScope` / 旧字段 `role` | v2.22.30 第一版直接读，刷新页面时 `userInfo` 还是空的 → `adminScope` 退回 `"NONE"`，**管理员自己也被弹回工作台** | 多一次 `/auth/profile`（同一请求内已缓存）；不要在前端自己拼权限码去"兜" |
+| **别把"谁能进"当成权限修复的全部** | 审批管理页**不加** `requiresManager`：任何登录用户都能进，「待审批」标签用 `v-if="isManager"` 藏起来，普通成员看到的是「我的申请」 | CI run #112 就红在这：申请人点「审批已通过」的通知要去看自己的进度，而整页门槛把他弹回了工作台（本机绿是因为本机 lisi 恰好是团队管理员，CI 新库里不是） | 页面要按 `adminScope` 分档取数；进不来的人原本要在这一页干什么，得先问一句 |
 | **不建数据库外键** | 只有 `announcements/issues/projects/teams/users/user_email_accounts` 走逻辑删除（`deleted`），其余物理删除；引用关系由应用层保证 | MyBatis-Plus 逻辑删除与外键约束冲突：删项目会撞一串 FK 错误 | 可能出现孤儿行 → 用 `tools/integrity-check.sql` 体检（本轮 BUG-104 就是它扫出来的） |
 | **消息出口只有一个类** | 所有下行消息走 `WebSocketService` → `RealtimeBridge`（`LocalRealtimeBridge` / `RedisRealtimeBridge`），业务代码不直接碰 `SimpMessagingTemplate` | 改造 KNOWN-002 时只要换这一层，20 个调用点一个都不用改；也才可能"每个浏览器只收一次" | 新消息必须走这个出口，绕过它就等于只发本实例 |
 | **Redis 是可选能力，连不上不影响启动** | `mimo.realtime.store=auto` 时启动探一次 Redis（300ms）：通就用 Redis，不通就用进程内；`RedisAutoConfiguration` **仍然排除**，连接工厂自己建 | 多实例共享是可选增强，不该让"没装 Redis 的开发机"起不来；自己建工厂也顺手避免 Spring Data Redis 仓库自动配置去要一个 `redisTemplate` bean | 两套实现要各自维护；`RealtimeRedisConfig` / `RealtimeLocalConfig` 靠互斥条件装配（`RedisReachableCondition` + 取反版） |
@@ -840,7 +841,7 @@ All v2.15 AI roadmap items are implemented. Future work may replace the lexical 
 **任务**：用户点的「整理这几天 + 看有没有潜在 bug + 以管理员账号和普通账号分别跑一下流程」。
 
 1. **先补尺子**：`e2e/authz.mjs` 的 26 条**全是读接口**（换个 projectId 能不能看到别人的看板/Wiki/任务），
-   写路径一条都没有。新增 `e2e/cross-team-guard.mjs`（16 条）：注册一个不属于目标团队的外人，
+   写路径一条都没有。新增 `e2e/cross-team-guard.mjs`（17 条）：注册一个不属于目标团队的外人，
    逐条打写接口**要求全部被拒**，同时用管理员打同样的接口**要求全部成功**（防止把门焊死）。
 2. **一量就红 9 个检查点**（修之前 5/14）：上传附件 / 写评论 / 删工作流 / 生成别人项目的报告草稿
    （正文里带着对方全部任务标题）/ 改别人的报告正文 / 跨项目列 / 跨项目迭代 /
@@ -860,7 +861,7 @@ All v2.15 AI roadmap items are implemented. Future work may replace the lexical 
    侧边栏「审批管理」对团队管理员可见（后端本来就允许，只是前端藏了入口）；
    每个页面的 unload 权限策略违规用 `Permissions-Policy: unload=(self)`（**vite 与 nginx 两边都加**）消掉。
 6. **数字**：后端单测 323 → **324**（40 个类）；e2e 17 套 **197** + **6 探针**
-   （新增「跨团队写越权」16 条、「控制台噪声」2 条）；`buglog_stats --check` 一致（BUG **214** / KNOWN 0）；
+   （新增「跨团队写越权」17 条、「控制台噪声」2 条）；`buglog_stats --check` 一致（BUG **214** / KNOWN 0）；
    `node e2e/run-all.mjs --probes` 全绿。
 
 ### v2.22.29 — 空列和空泳道那片「暂无」，根本不是投放区（BUG-204）(2026-12-10)

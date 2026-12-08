@@ -134,13 +134,14 @@ const routes: RouteRecordRaw[] = [
         meta: { requiresPermission: "level.manage" },
       },
       {
-        // 审批管理是"管理员 ∪ 团队管理员"的页面：团队管理员不在 RBAC 的 approval.manage 里，
-        // 但后端明确允许他们审批本团队的请求（GET /approvals/team/{id}/pending）。
-        // 只按 approval.manage 拦会把团队管理员弹回工作台，菜单和页面对不上。
+        // 审批管理是"管理员 ∪ 团队管理员 ∪ 普通成员"都能进的页面（v2.22.30 / BUG-207）：
+        //   - 管理员 / 团队管理员：看「待审批」+「我的申请」（页面里按 adminScope 决定取哪一份）
+        //   - 普通成员：只看「我的申请」。**不能把他弹回工作台** —— 通知里
+        //     「审批已通过」的点击就指向这里，弹回去等于把他的申请进度藏起来
+        //     （CI run #112 就是这么红的：chain-links 用 lisi 点通知，而 lisi 在全新库里不是团队管理员）。
         path: "admin/approvals",
         name: "ApprovalList",
         component: () => import("@/views/ApprovalList.vue"),
-        meta: { requiresManager: true },
       },
       {
         path: "admin/roles",
@@ -197,21 +198,13 @@ router.beforeEach(async (to, _from, next) => {
     return;
   }
 
-  // 管理者级入口（v2.22.30 / BUG-207）：只认后端给的 adminScope（SYSTEM / TEAM / NONE），
-  // 不自己拼权限码 —— 团队管理员的身份在后端才算得准，前端自己算会漏掉旧字段兜底的那种。
-  if (to.meta.requiresManager) {
-    // 刷新页面时 token 在 localStorage 里、userInfo 还是空的：不等一次 `GET /auth/profile`，
-    // adminScope 会退回 "NONE"，**管理员自己**也会被弹回工作台（第一版就是这么错的，量出来的）。
-    if (!userStore.userInfo) await userStore.fetchUserInfo();
-    if (userStore.adminScope === "NONE") {
-      ElMessage.error("无访问权限：审批管理只对管理员与团队管理员开放");
-      next({ name: "Dashboard" });
-      return;
-    }
-  }
-
   // 权限码检查
   if (to.meta.requiresPermission) {
+    // 刷新页面时 token 在 localStorage 里、userInfo 还是空的：不等一次 `GET /auth/profile`，
+    // 下面那句旧字段兜底（`userInfo?.role === "ROLE_ADMIN"`）读到的永远是 undefined，
+    // 于是"管理员自己"也会被弹回工作台并提示无访问权限（v2.22.30 的 requiresManager
+    // 第一版就是这么错的，量出来的；这里同族，一并等一次）。
+    if (!userStore.userInfo) await userStore.fetchUserInfo();
     const { usePermissionStore } = await import("@/store/permission");
     const permStore = usePermissionStore();
     // await 在途请求本身（fetch 现在返回同一个 promise），否则并发拉取时会拿到空结果

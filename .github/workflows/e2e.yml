@@ -248,7 +248,9 @@ jobs:
         run: |
           f=probe-ui.log
           if [ ! -f "$f" ]; then
-            echo "::error::probe-ui.log 不存在，控件探针在启动阶段就挂了"; exit 0
+            # v2.22.30：前面某一步红了这一步根本没跑，日志当然不存在 —— 这是连坐，不是原因。
+            # 用 notice 不占失败注解的名额，真因才挤得进来（CI #112 就是被这两条挤掉了）。
+            echo "::notice::probe-ui.log 不存在（前面的步骤已经失败，这一步没跑到）"; exit 0
           fi
           grep -E "明细|｜|\[GATE\]|没量成" "$f" | tail -6 | while IFS= read -r line; do
             echo "::error::${line:0:900}"
@@ -267,7 +269,10 @@ jobs:
           if [ ! -f e2e-run.log ]; then
             echo "::error::e2e-run.log 不存在，e2e 在启动阶段就挂了"; exit 0
           fi
-          lines=$(grep -E "FAIL |▶ .*失败|失败项|⏱ 超时" e2e-run.log | head -6)
+          # v2.22.30：`失败项：` 后面为空说明那套是**抛异常退出**的（没有 record 到），
+          # 这种行占位置却没信息，滤掉；同时把未捕获异常/超时也收进来，否则栈会被截断在日志里。
+          lines=$(grep -E "FAIL |▶ .*失败|失败项：.|⏱ 超时|用例执行异常|TimeoutError|page.waitFor" e2e-run.log \
+            | grep -v "失败项：$" | head -12)
           if [ -z "$lines" ]; then
             last=$(grep -E "^▶ " e2e-run.log | tail -1)
             echo "::error::e2e 没有失败行（可能整套被取消/挂住），最后开始的一套：${last:0:600}"
@@ -311,7 +316,9 @@ jobs:
         if: failure()
         run: |
           if [ ! -f probe-concurrent.log ]; then
-            echo "::error::probe-concurrent.log 不存在，并发探针在启动阶段就挂了"; exit 0
+            # v2.22.30：前面某一步红了这一步根本没跑，日志当然不存在 —— 这是连坐，不是原因。
+            # 用 notice 不占失败注解的名额，真因才挤得进来（CI #112 就是被这两条挤掉了）。
+            echo "::notice::probe-concurrent.log 不存在（前面的步骤已经失败，这一步没跑到）"; exit 0
           fi
           head -6 probe-concurrent.log | while IFS= read -r line; do
             echo "::error::${line:0:900}"
@@ -342,7 +349,9 @@ jobs:
         if: failure()
         run: |
           if [ ! -f rehearse.log ]; then
-            echo "::error::rehearse.log 不存在，演练在启动阶段就挂了"; exit 0
+            # v2.22.30：前面某一步红了这一步根本没跑，日志当然不存在 —— 这是连坐，不是原因。
+            # 用 notice 不占失败注解的名额，真因才挤得进来（CI #112 就是被这两条挤掉了）。
+            echo "::notice::rehearse.log 不存在（前面的步骤已经失败，这一步没跑到）"; exit 0
           fi
           grep -m4 -E "演练失败|不一致|✗|ERROR" rehearse.log | while IFS= read -r line; do
             echo "::error::${line:0:900}"
