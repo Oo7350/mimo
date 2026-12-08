@@ -210,10 +210,18 @@
               </div>
             </div>
 
+            <!--
+              触屏（v2.22.24）：卡片本身也是把手，而看板/页面是能上下滚的 —— 手指在卡片上
+              一划，SortableJS 立刻接管（实测：轻扫 180px 后第 1 张卡被静默挪到了最后一张），
+              用户只是想往下翻卡。加 `delay` 让触摸先"按住" 120ms 才算拖，
+              一上来就划 = 交给浏览器原生滚动；`delay-on-touch-only` 保证鼠标拖拽（含 e2e）不变。
+            -->
             <draggable
               :list="col.issues"
               group="tasks"
               itemKey="id"
+              :delay="120"
+              :delay-on-touch-only="true"
               ghost-class="issue-card-ghost"
               drag-class="issue-card-dragging"
               :pull="true"
@@ -266,10 +274,13 @@
               <span class="board__column-count">{{ bcol.issues.length }}</span>
             </div>
 
+            <!-- 缺陷泳道的卡片同理（v2.22.24）：触摸要按住 120ms 才进拖拽，轻扫交给滚动 -->
             <draggable
               :list="bcol.issues"
               group="bugs"
               itemKey="id"
+              :delay="120"
+              :delay-on-touch-only="true"
               ghost-class="issue-card-ghost"
               drag-class="issue-card-dragging"
               :pull="true"

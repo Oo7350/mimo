@@ -30,6 +30,8 @@ const ACCOUNT = { username: "admin", password: "123456" };
 const PROJECT_ID = 1;
 
 const results = [];
+/** 卡片段自己建的卡，收尾必须删掉（探针不许在演示库里留数据） */
+let probeCardId = null;
 function record(name, ok, detail = "") {
   results.push({ name, ok });
   console.log(`${ok ? "PASS" : "FAIL"}  ${name}${detail ? " — " + detail : ""}`);
@@ -264,6 +266,131 @@ try {
     `${mBefore.join(" | ")}  →  ${mAfterHold.join(" | ")}`
   );
 
+  // 卡片段之前先把列顺序写回去：上面那条"长按换列"把待办挪到了第二位，
+  // 卡片段要是沿用这个顺序去点 nth(1)，目标列就是卡片自己所在的列（第一版就这么红的）。
+  const restoreBeforeCards = await api("PUT", "/board/column/sort", { columnIds: originalOrder }, token);
+  const orderBeforeCards = (await columnsNow()).map((c) => c.id);
+  record(
+    "卡片段之前：列顺序已写回原样",
+    restoreBeforeCards?.code === 200 && JSON.stringify(orderBeforeCards) === JSON.stringify(originalOrder),
+    orderBeforeCards.join(",")
+  );
+
+  // ==================== 卡片上的手势（v2.22.24 / BUG-197） ====================
+  // 卡片本身也是拖拽把手，而页面/列体是能上下滚的。轻扫一下到底是"翻卡"还是"把卡挪走"？
+  // 这条是回归断言：修之前轻扫 180px 会把第 1 张卡静默挪到最后一张（而且落了库）。
+  const CARD_TITLE = `探针触屏卡-${Date.now().toString().slice(-6)}`;
+  const createdCard = await api(
+    "POST",
+    "/issues",
+    {
+      projectId: PROJECT_ID,
+      type: "TASK",
+      title: CARD_TITLE,
+      status: "TODO",
+      columnId: originalOrder[0],
+      priority: "LOW",
+    },
+    token
+  );
+  probeCardId = createdCard?.data?.id || null;
+  record("卡片段前提：探针建了一张卡（收尾会删）", Boolean(probeCardId), `卡 id=${probeCardId}`);
+
+  if (probeCardId) {
+    await mobilePage.reload({ waitUntil: "domcontentloaded" });
+    await mobilePage.waitForSelector(COLUMN, { timeout: 25000 });
+    await killTour(mobilePage);
+    await mobilePage.waitForTimeout(700);
+
+    const cardSel = `${COLUMN} .issue-card-wrapper:has-text("${CARD_TITLE}")`;
+    const cardTitles = () =>
+      mobilePage.$$eval(`${COLUMN} .issue-card-wrapper`, (els) =>
+        els.map((e) => (e.textContent || "").trim().slice(0, 14))
+      );
+    const columnOfCard = async () => {
+      const b = await api("GET", `/issues/${probeCardId}`, null, token);
+      return b?.data?.columnId ?? null;
+    };
+
+    // ① 轻扫（不按住）→ 不该被拖走
+    const cardBox = await mobilePage.locator(cardSel).first().boundingBox();
+    if (!cardBox) {
+      record("卡片段：能在看板上找到刚建的卡", false, "找不到卡片");
+    } else {
+      const orderBefore = await cardTitles();
+      const cx = Math.round(cardBox.x + cardBox.width / 2);
+      const cy = Math.round(cardBox.y + cardBox.height / 2);
+      await mobileClient.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: cx, y: cy }] });
+      for (let i = 1; i <= 10; i++) {
+        await mobileClient.send("Input.dispatchTouchEvent", {
+          type: "touchMove",
+          touchPoints: [{ x: cx, y: Math.round(cy + (180 * i) / 10) }],
+        });
+        await mobilePage.waitForTimeout(16);
+      }
+      await mobileClient.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+      await mobilePage.waitForTimeout(900);
+      const orderAfter = await cardTitles();
+      const colAfter = await columnOfCard();
+      record(
+        "移动视口：轻扫卡片（不按住）→ 卡片没被拖走、顺序没变",
+        JSON.stringify(orderBefore) === JSON.stringify(orderAfter) && colAfter === originalOrder[0],
+        `顺序变了=${JSON.stringify(orderBefore) !== JSON.stringify(orderAfter)}，卡还在列 ${colAfter}`
+      );
+
+      // ② 长按 300ms 再拖到"右边那一列" → 仍然能换列（别为了滚动把手势拖死）
+      // 目标列按**渲染位置**取：卡片所在列的下一列（最后一列就取左边那列），
+      // 别写死 nth(1)——列顺序会被上面的用例改过（第一版就是这么误判成红的）。
+      await mobilePage.$eval('[data-test="columns-sortable"]', (el) => {
+        el.scrollLeft = 0;
+      });
+      await mobilePage.waitForTimeout(200);
+      const renderedNames = await mobilePage.$$eval(`${COLUMN} .board__column-name`, (els) =>
+        els.map((e) => (e.textContent || "").trim())
+      );
+      const cardColIdx = await mobilePage.$$eval(
+        COLUMN,
+        (els, title) => els.findIndex((e) => (e.textContent || "").includes(title)),
+        CARD_TITLE
+      );
+      const targetIdx = cardColIdx >= 0 && cardColIdx + 1 < renderedNames.length ? cardColIdx + 1 : Math.max(0, cardColIdx - 1);
+      const boardNow = await api("GET", `/board/${PROJECT_ID}`, null, token);
+      const expectTargetId =
+        (boardNow?.data?.columns || []).find((c) => c.name === renderedNames[targetIdx])?.id ?? null;
+      record(
+        "卡片段：找到了卡片所在列与右边那一列",
+        cardColIdx >= 0 && expectTargetId != null,
+        `卡片在第 ${cardColIdx + 1} 列（${renderedNames[cardColIdx]}），目标第 ${targetIdx + 1} 列（${renderedNames[targetIdx]}，id=${expectTargetId}）`
+      );
+      const box2 = await mobilePage.locator(cardSel).first().boundingBox();
+      const target = await mobilePage.locator(COLUMN).nth(targetIdx).boundingBox();
+      const hx = Math.round(box2.x + box2.width / 2);
+      const hy = Math.round(box2.y + box2.height / 2);
+      await mobileClient.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: hx, y: hy }] });
+      await mobilePage.waitForTimeout(300); // 比 delay(120) 长：确认"按住不放"能进拖拽
+      for (let i = 1; i <= 12; i++) {
+        await mobileClient.send("Input.dispatchTouchEvent", {
+          type: "touchMove",
+          touchPoints: [
+            {
+              x: Math.round(hx + ((target.x + target.width / 2 - hx) * i) / 12),
+              y: Math.round(hy + ((target.y + 120 - hy) * i) / 12),
+            },
+          ],
+        });
+        await mobilePage.waitForTimeout(30);
+      }
+      await mobileClient.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+      await mobilePage.waitForTimeout(1600);
+      const colAfterHold = await columnOfCard();
+      record(
+        "移动视口：长按卡片 300ms 再拖 → 卡片换到了右边那一列（以库为准）",
+        expectTargetId != null && colAfterHold === expectTargetId,
+        `卡现在在列 ${colAfterHold}（期望 ${expectTargetId}）`
+      );
+    }
+  }
+
   // 收尾：不管上面红没红，写回原顺序
   const restoreMobile = await api("PUT", "/board/column/sort", { columnIds: originalOrder }, token);
   const finalMobile = (await columnsNow()).map((c) => c.id);
@@ -278,6 +405,13 @@ try {
   if (!restored) {
     const r = await api("PUT", "/board/column/sort", { columnIds: originalOrder }, token).catch(() => null);
     console.log(`（兜底写回列顺序：${r?.code === 200 ? "成功" : "失败"}）`);
+  }
+  // 探针自己建的卡必须删掉——删不掉就直说，别留脏数据在演示库里
+  if (probeCardId) {
+    const del = await api("DELETE", `/issues/${probeCardId}`, null, token).catch(() => null);
+    const still = await api("GET", `/issues/${probeCardId}`, null, token).catch(() => null);
+    const gone = del?.code === 200 && (still?.code !== 200 || still?.data == null);
+    console.log(`（收尾删探针建的卡 ${probeCardId}：${gone ? "成功" : "失败——请手动清"}）`);
   }
 }
 

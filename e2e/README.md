@@ -73,7 +73,7 @@ node e2e/warm-frontend.mjs http://localhost:5173 1   # 第二个参数是项目 
 | `probe-text.mjs` | 12 页小字无真裁切 | 字号/行高在真实数据下的断行 |
 | `probe-layout.mjs` | 15 页 0 溢出 0 裁切 | 版面越界 |
 | `theme-audit.mjs` | 配色对比度 | 浅色/深色两套主题的文本对比 |
-| `probe-touch-drag.mjs` | 11 | **触屏拖列 + 横划不换列**（v2.22.21/22）：CDP 真触摸事件 touchStart/Move/End。桌面视口验「长按拖动换列、库里 `sort_order` 跟着变、收尾写回」；移动视口（820×1000 + hasTouch）验「横划列头 = 滚动而不是换列、长按 300ms 仍能换列」（BUG-195） |
+| `probe-touch-drag.mjs` | 16 | **触屏手势三件事**（v2.22.21/22/24）：CDP 真触摸事件 touchStart/Move/End。① 桌面视口：长按拖列 → 顺序变、库里 `sort_order` 跟着变、收尾写回；② 移动视口（820×1000 + hasTouch）：横划列头 = 滚动而不是换列、长按 300ms 仍能换列（BUG-195）；③ 卡片段：轻扫卡片**不许**被拖走（BUG-197）、长按 300ms 拖卡能换列（以库为准），自建的卡收尾必删 |
 
 > `probe-touch-drag` 的三个坑：① 必须先关新手引导（`driver-overlay` 会把触摸全吃掉，
 > 第一版探针因此 2/4，差一点写成"触屏拖不动列"）；② 移动视口**别开 `isMobile`**
