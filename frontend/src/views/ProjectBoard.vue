@@ -241,8 +241,7 @@
               ghost-class="issue-card-ghost"
               drag-class="issue-card-dragging"
               :pull="true"
-              :put="(evt: any) => !evt?.fromEl?.classList?.contains('bug-column-body')"
-              @change="(evt: any) => handleDragChange(evt, col.id)"
+              :put="(to: any, from: any) => !from?.el?.classList?.contains('bug-column-body')"              @change="(evt: any) => handleDragChange(evt, col.id)"
               @start="() => dragOverColumnId = col.id"
               @end="() => dragOverColumnId = null"
               class="board__column-body"
@@ -260,6 +259,11 @@
               </template>
             </draggable>
 
+            <!-- 空列占位（v2.22.29，BUG-204）：
+                 它**不能**放进 draggable 内部——Sortable 判断"空列表"用的是 `lastChild(list)`，
+                 只要列表里有任何子节点（哪怕只是一句"暂无任务"），空列表的投放判定就整条失效，
+                 拖过来的卡会静默弹回。所以占位留在列表外，用 CSS 绝对定位压在列表上方
+                 （`pointer-events: none`），既看得见"这列是空的"，又不挡投放。 -->
             <div v-if="filteredIssues(col).length === 0" class="board__column-empty">
               <el-icon :size="28"><Box /></el-icon>
               <span>暂无任务</span>
@@ -290,7 +294,14 @@
               <span class="board__column-count">{{ bcol.issues.length }}</span>
             </div>
 
-            <!-- 缺陷泳道的卡片同理（v2.22.24）：触摸要按住 120ms 才进拖拽，轻扫交给滚动 -->
+            <!-- 缺陷泳道的卡片同理（v2.22.24）：触摸要按住 120ms 才进拖拽，轻扫交给滚动。
+                 `:put` 的签名（v2.22.29 量过两种写法）：Sortable 的 `group.put` 是
+                 `(to, from, dragEl, evt)`，`from` 是来源列表的 Sortable 实例，列表元素在 `from.el` 上。
+                 旧写法 `(evt) => evt?.fromEl?.classList…` 也能用（vuedraggable 传进来的第一个参数
+                 就是事件对象，`evt.fromEl` 是当时的来源元素）——**两种写法都用真拖验证过能拖**，
+                 这里换成显式签名，只为不依赖"第一个参数恰好是事件"这件事。
+                 真缺陷在别处：空泳道的列表只有 45px 高、占位又在列表外面，
+                 落在"暂无"那片会静默弹回（BUG-204，见下方 `.board__column-empty` 的注释）。 -->
             <draggable
               :list="bcol.issues"
               group="bugs"
@@ -300,7 +311,7 @@
               ghost-class="issue-card-ghost"
               drag-class="issue-card-dragging"
               :pull="true"
-              :put="(evt: any) => evt?.fromEl?.classList?.contains('bug-column-body')"
+              :put="(to: any, from: any) => from?.el?.classList?.contains('bug-column-body')"
               @change="(evt: any) => handleBugDragChange(evt, bcol.key)"
               @start="() => dragOverColumnId = bcol.id"
               @end="() => dragOverColumnId = null"
@@ -319,6 +330,7 @@
               </template>
             </draggable>
 
+            <!-- 同任务列：占位在列表外、用绝对定位压在列表上（见上面的注释） -->
             <div v-if="bcol.issues.length === 0" class="board__column-empty">
               <el-icon :size="20"><Box /></el-icon>
             </div>
@@ -1295,6 +1307,8 @@ onMounted(async () => {
     max-height: calc(100vh - 210px);
     transition: border-color 0.15s;
     overflow: hidden;
+    /* 空列占位是绝对定位压上来的（见 &__column-empty），需要一个定位参照 */
+    position: relative;
 
     &:hover { border-color: rgba(0,0,0,0.12); }
   }
@@ -1404,9 +1418,14 @@ onMounted(async () => {
     &:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 1px; }
   }
 
-  &__column-body { flex: 1; overflow-y: auto; padding: 0 12px 12px; min-height: 70px; }
+  &__column-body { flex: 1; overflow-y: auto; padding: 0 12px 12px; min-height: 120px; }
 
   &__column-empty {
+    /* 绝对定位压在列表上方（v2.22.29，BUG-204）：
+       - 留在列表外，才不会破坏 Sortable 的"空列表可投放"判定（它只看 lastChild）；
+       - `pointer-events: none`，用户拖卡过来时指针穿过去落在列表上，整条泳道/整列都能放。 */
+    position: absolute; left: 12px; right: 12px; bottom: 12px;
+    pointer-events: none;
     display: flex; flex-direction: column; align-items: center; gap: 8px;
     padding: 30px 16px; color: var(--text-secondary); font-size: 12.5px;
     .el-icon { opacity: 0.4; }
@@ -1448,7 +1467,9 @@ onMounted(async () => {
       max-height: calc(100vh - 260px);
       .board__column-header { padding: 10px 12px 8px; border-top-width: 3px; }
       .board__column-name { font-size: 12.5px; }
-      .board__column-body { padding: 0 8px 8px; min-height: 45px; }
+      /* 别把投放区压扁（v2.22.29，BUG-204）：45px 高的列表，用户把卡拖到泳道中下部
+         就落在列表外面，卡片静默弹回。120px 让整条泳道的可视区域基本都在投放区内。 */
+      .board__column-body { padding: 0 8px 8px; min-height: 120px; }
       .board__column-empty { padding: 18px 8px; font-size: 12px; }
     }
   }
