@@ -783,11 +783,28 @@ public class WorkbenchService {
         return summary;
     }
 
+    /**
+     * 这三处只取**用得着的列**（v2.22.20，投影第二刀）。
+     *
+     * 尺子（`tools/bench-workbench-projection.sql`）：`issues` 有 38 列、其中 5 个 TEXT，
+     * 一份"像真的一样宽"的工作项整行是 **6559 字节**，而这三处真正用到的 4 列只要 **96 字节**
+     * ——**每行扔掉 6.4KB（98.5%）**。本地一次请求只取 7~10 行（省约 100KB），
+     * 但行数是"我名下几条待处理"、会随团队待处理量线性涨：几百条时就是 MB 级。
+     *
+     * 消费方用到的字段（逐处核对过，改投影必须同时改这里）：
+     *   loadIssues  → id / issueKey / title / projectId   （待审批、待验收、被打回的展示）
+     *   loadProjects→ id / name                            （projectName() 只取 name）
+     *   loadSprints → id / name                            （迭代名）
+     * 被 `WorkbenchServiceTest` 三条断言钉住：投影一旦改回整行就红。
+     */
     private Map<Long, Project> loadProjects(List<Long> projectIds) {
         // 可变 Map：projectName() 会往里补"我不在但有权审批"的项目
         Map<Long, Project> map = new HashMap<>();
         if (projectIds.isEmpty()) return map;
-        projectMapper.selectBatchIds(projectIds).forEach(p -> map.put(p.getId(), p));
+        projectMapper.selectList(new LambdaQueryWrapper<Project>()
+                        .select(Project::getId, Project::getName)
+                        .in(Project::getId, projectIds))
+                .forEach(p -> map.put(p.getId(), p));
         return map;
     }
 
@@ -795,13 +812,19 @@ public class WorkbenchService {
         Set<Long> sprintIds = issues.stream().map(Issue::getSprintId)
                 .filter(Objects::nonNull).collect(Collectors.toSet());
         if (sprintIds.isEmpty()) return Collections.emptyMap();
-        return sprintMapper.selectBatchIds(sprintIds).stream()
+        return sprintMapper.selectList(new LambdaQueryWrapper<Sprint>()
+                        .select(Sprint::getId, Sprint::getName)
+                        .in(Sprint::getId, sprintIds))
+                .stream()
                 .collect(Collectors.toMap(Sprint::getId, Function.identity()));
     }
 
     private Map<Long, Issue> loadIssues(Set<Long> issueIds) {
         if (issueIds.isEmpty()) return Collections.emptyMap();
-        return issueMapper.selectBatchIds(issueIds).stream()
+        return issueMapper.selectList(new LambdaQueryWrapper<Issue>()
+                        .select(Issue::getId, Issue::getIssueKey, Issue::getTitle, Issue::getProjectId)
+                        .in(Issue::getId, issueIds))
+                .stream()
                 .collect(Collectors.toMap(Issue::getId, Function.identity()));
     }
 

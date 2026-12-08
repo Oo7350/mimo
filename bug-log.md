@@ -332,6 +332,52 @@ PASS  第一列的「左移」和最后一列的「右移」是禁用的（不�
 
 ---
 
+## v2.22.20 — 投影第二刀：工作台那三个 loader 不再把 5 个 TEXT 列读进内存（BUG-193）(2026-12-10)
+
+上一轮收尾时留下的那条欠账（⑥ 只做了成员那一段）：
+
+> **还没动**：同文件的 `loadProjects` / `loadSprints` / `loadIssues` 仍是 `selectBatchIds` 整行，
+> 浪费量没量过，不敢顺手改（`loadIssues` 取的是整行 `description`，量出来可能比成员那条更大）。
+
+这轮先造尺子再动手。尺子是 `tools/bench-workbench-projection.sql`：造一张 2000 行、"像真的一样宽"的
+工作项影子表（描述 800 字、复现步骤 400、期望/实际各 300、验收标准 3 条 JSON），**整行 vs 投影**各量一遍：
+
+| 形状 | 行数 | 整行字节 | 投影字节 | 降幅 |
+|---|---|---|---|---|
+| `issues`（`loadIssues`，影子表 2000 行） | 2000 | **13117899** | 191810 | **-98.5%**（每行 6559 → 96） |
+| `issues`（`loadIssues`，演示库真实那批行） | 17 | 1206 | 602 | -50% |
+| `projects`（`loadProjects`，演示库） | 12 | 770 | 245 | -68% |
+| `sprints`（`loadSprints`，演示库） | 9 | 510 | 176 | -65% |
+
+影子表那行才是这处浪费的真实量级——演示库的描述只有 26 字（`AVG(CHAR_LENGTH(description))` = 26、最长 49），
+拿它量出来的差会小到失真。这正是「尺子别撒谎」：**同一份代码换个数据形状，浪费从 50% 变成 98.5%**。
+
+### BUG-193: 工作台的待办/待验收/被打回仍是整行读取，5 个 TEXT 列全进了内存 [Low]
+
+- **文件**：`backend/mimo-app/src/main/java/com/mimo/service/WorkbenchService.java`
+  （`loadProjects` / `loadSprints` / `loadIssues`）
+- **现象**：`issues` 38 列、其中 5 个 TEXT（`description` / `steps_to_repro` / `expected_result` /
+  `actual_result` / `acceptance_criteria`）。而这三处的消费方只用得到：
+  `loadIssues → id / issueKey / title / projectId`、`loadProjects → id / name`、`loadSprints → id / name`。
+  待验收/待审批/被打回**在界面上只显示编号、标题、项目名**，正文一个字都不显示。
+- **判断依据**：不是"慢"。本地待处理 17 行、省 1.5KB 看不出差别；问题是**行数会随团队待处理量线性涨**
+  （团队管理员的待验收是几百条时就是 MB 级），而且正文里是用户写的东西——和 BUG-189 一个道理：
+  「把不可能变成可能之前先掐掉」。
+- **修复**：三处改成带 `select` 列表的 `LambdaQueryWrapper`（`selectList`），列清单与"消费方用哪个字段"
+  写在方法上方注释里——改投影必须同时改那里。
+- **怎么保证没改坏**：把两个工作台接口的响应**逐字节比对**（改前 `snap-workbench-before.json`、
+  改后 `snap-workbench-after.json`）：`admin-my` 3930、`admin-team` 8486、`zhangsan-my` 13297、
+  `zhangsan-team` 7986 字节，**四个请求全部逐字节一致**——投影只省了"读进来又不用"的部分。
+- **用例**：`WorkbenchServiceTest` 新增两条断言（13 → 15 项）：
+  `projectAndSprintLookupsAskOnlyForTheFieldsTheyShow`、`pendingItemLookupsAskOnlyForTheFieldsTheyShow`——
+  断言的是**查询里要了哪几列**，且五个 TEXT 列一个都不许出现；改回整行立刻红。
+- **验证**：后端单测 **312 项**全绿（39 个测试类）；e2e 17 套 191 条 + 3 探针全绿。
+- **顺手记一笔**：三处改投影后，纯 Mockito 用例里 `Project` / `Sprint` 也要像 `User` 那样手动
+  `TableInfoHelper.initTableInfo` 一次，否则报 `can not find lambda cache for this entity`
+  ——这条坑写进测试的 `@BeforeAll` 注释了。
+
+---
+
 ## v2.22.18 — 前提条件从 3 条变 5 条，顺手堵掉「配了不生效」：不认识的前提/条件现在存不进去（BUG-186）(2026-12-09)
 
 #### 这一轮一览（BUG-186）
@@ -5554,13 +5600,14 @@ KNOWN-024 剩下的唯一风险是"Windows 上绿、Linux runner 上红"。既�
 | Critical | 6 |
 | High | 57 |
 | Medium | 75 |
-| Low | 54 |
-| **已修复（BUG 条目）** | **192** |
+| Low | 55 |
+| **已修复（BUG 条目）** | **193** |
 | **已知未修复（KNOWN 条目）** | **0** |
-| **总计** | **192** |
+| **总计** | **193** |
 
 | 版本段 | BUG 条数 |
 |--------|---------|
+| v2.22.20 — 投影第二刀 (2026-12-10) | 1 |
 | v2.22.19 — 清账夜 (2026-12-10) | 4 |
 | v2.22.18 — 前提条件 3 → 5 条 + 不认识的配置存不进去 + 两处用例侧的洞（BUG-186~188）(2026-12-09) | 3 |
 | v2.22.17 — 列可以拖了：顺序落库 / 卡片手势不被抢 / 文档请求体写错 / 越权排序列 / 引导少讲两步（BUG-183~185）(2026-12-08) | 3 |

@@ -69,6 +69,9 @@ class WorkbenchServiceTest {
         TableInfoHelper.initTableInfo(assistant, BoardColumn.class);
         // v2.22.19（item⑥）：成员的用户信息改成"只取四列"的投影，这里就得有 User 的元数据
         TableInfoHelper.initTableInfo(assistant, User.class);
+        // v2.22.20：loadProjects / loadSprints 也改成投影了，同样要元数据
+        TableInfoHelper.initTableInfo(assistant, Project.class);
+        TableInfoHelper.initTableInfo(assistant, Sprint.class);
     }
 
     @Mock
@@ -137,7 +140,7 @@ class WorkbenchServiceTest {
         Project project = new Project();
         project.setId(10L);
         project.setName("Mimo");
-        when(projectMapper.selectBatchIds(any())).thenReturn(List.of(project));
+        when(projectMapper.selectList(any())).thenReturn(List.of(project));
 
         Sprint sprint = new Sprint();
         sprint.setId(20L);
@@ -145,7 +148,7 @@ class WorkbenchServiceTest {
         sprint.setProjectId(10L);
         sprint.setStatus("ACTIVE");
         sprint.setIsActive(1);
-        when(sprintMapper.selectBatchIds(any())).thenReturn(List.of(sprint));
+        when(sprintMapper.selectList(any())).thenReturn(List.of(sprint));
 
         WorkLog firstLog = workLog(1L, new BigDecimal("1.50"));
         WorkLog secondLog = workLog(5L, new BigDecimal("2.00"));
@@ -196,7 +199,7 @@ class WorkbenchServiceTest {
         Issue issue = issue(31L, "TASK", "外部项目的待验收任务", "HIGH",
                 LocalDate.now().plusDays(3), 77L, null);
         when(issueReviewService.listPendingForUser(1L)).thenReturn(List.of(review(5L, 31L, 18L)));
-        when(issueMapper.selectBatchIds(any())).thenReturn(List.of(issue));
+        when(issueMapper.selectList(any())).thenReturn(List.of(issue));
         when(projectMapper.selectById(77L)).thenReturn(project(77L, "别人的项目"));
 
         WorkbenchVO result = service().getMyWorkbench(1L);
@@ -237,7 +240,7 @@ class WorkbenchServiceTest {
         Issue nobody = issue(5L, "BUG", "没人认领的缺陷", "HIGHEST", today.plusDays(1), 100L, null);
         when(issueMapper.selectList(any())).thenReturn(
                 List.of(zhangsanOverdue, zhangsanTodo, lisiDoing, lisiDone, nobody));
-        when(projectMapper.selectBatchIds(any())).thenReturn(List.of(teamProject(100L, 1L)));
+        when(projectMapper.selectList(any())).thenReturn(List.of(teamProject(100L, 1L)));
         when(presenceService.filterOnline(any())).thenReturn(Set.of(11L));
         // lisi 是旧字段里的团队管理员（team_members.role = ROLE_ADMIN）：批量判定要把他挑出来
         when(accessControlService.filterTeamAdmins(any(), any())).thenReturn(Set.of(11L));
@@ -302,6 +305,76 @@ class WorkbenchServiceTest {
     }
 
     @Test
+    void projectAndSprintLookupsAskOnlyForTheFieldsTheyShow() {
+        // v2.22.20（投影第二刀）：这两处以前是 selectBatchIds——整行。projects 最宽的列是
+        // description(500)、sprints 是 goal(500)，而这里只用到「名字」。
+        // 断言的是「查询只要了 id 和 name」，改回整行立刻红。
+        when(accessControlService.isSystemAdmin(1L)).thenReturn(true);
+        when(teamMapper.selectList(any())).thenReturn(List.of(team(1L, "Mimo 团队")));
+        when(teamMemberMapper.selectList(any())).thenReturn(List.of(teamMember(1L, 10L, "ROLE_MEMBER")));
+        when(userMapper.selectList(any())).thenReturn(List.of(user(10L, "zhangsan", "ROLE_MEMBER")));
+        when(projectMapper.selectList(any())).thenReturn(List.of(teamProject(100L, 1L)));
+        when(sprintMapper.selectList(any())).thenReturn(List.of(sprint(300L, "Sprint 7", 100L)));
+        Issue withSprint = issue(1L, "TASK", "挂了迭代的任务", "MEDIUM", LocalDate.now().plusDays(2), 100L, 300L);
+        withSprint.setAssigneeId(10L);
+        when(issueMapper.selectList(any())).thenReturn(List.of(withSprint));
+        when(presenceService.filterOnline(any())).thenReturn(Set.of());
+
+        TeamWorkbenchVO result = service().getTeamWorkbench(1L);
+
+        // 功能不变：项目名与迭代名照样拼得出来
+        assertThat(result.getMembers().get(0).getTasks().get(0).getProjectName()).isEqualTo("项目 100");
+        assertThat(result.getMembers().get(0).getTasks().get(0).getSprintName()).isEqualTo("Sprint 7");
+
+        assertProjectionSelect(projectMapper, "name");
+        assertProjectionSelect(sprintMapper, "name");
+    }
+
+    @Test
+    void pendingItemLookupsAskOnlyForTheFieldsTheyShow() {
+        // v2.22.20：loadIssues 以前是 selectBatchIds，一次把整行读进来（尺子实测：一份"像真的一样宽"
+        // 的工作项整行 6559 字节，而这里用到的 4 列只要 96 字节）。而 issues 有 5 个 TEXT 列，
+        // 待验收/待审批/被打回**只显示编号、标题、项目**，正文一个字都不显示。
+        when(projectService.listByUser(1L)).thenReturn(List.of());
+        Issue issue = issue(31L, "TASK", "外部项目的待验收任务", "HIGH",
+                LocalDate.now().plusDays(3), 77L, null);
+        when(issueReviewService.listPendingForUser(1L)).thenReturn(List.of(review(5L, 31L, 18L)));
+        when(issueMapper.selectList(any())).thenReturn(List.of(issue));
+        when(projectMapper.selectById(77L)).thenReturn(project(77L, "别人的项目"));
+
+        WorkbenchVO result = service().getMyWorkbench(1L);
+
+        assertThat(result.getPendingTaskReviews()).hasSize(1);
+        assertThat(result.getPendingTaskReviews().get(0).getIssueKey()).isEqualTo(issue.getIssueKey());
+
+        assertProjectionSelect(issueMapper, "issue_key", "title", "project_id");
+    }
+
+    /** 把某个 mapper 上所有"带 select 列表"的 wrapper 抓出来，断言列名集合正是预期的那些 */
+    private <T> void assertProjectionSelect(com.baomidou.mybatisplus.core.mapper.BaseMapper<T> mapper,
+                                            String... expectedColumns) {
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<Wrapper<T>> captor = ArgumentCaptor.forClass(Wrapper.class);
+        verify(mapper, org.mockito.Mockito.atLeastOnce()).selectList(captor.capture());
+        java.util.List<String> selects = captor.getAllValues().stream()
+                .filter(w -> w instanceof LambdaQueryWrapper)
+                .map(w -> ((LambdaQueryWrapper<T>) w).getSqlSelect())
+                .filter(java.util.Objects::nonNull)
+                .toList();
+        assertThat(selects).as("这三处 loader 必须带 select 列表（整行读取会红）").isNotEmpty();
+        String columns = String.join(",", selects);
+        for (String column : expectedColumns) {
+            assertThat(columns).as("投影里必须有 %s", column).contains(column);
+        }
+        // 正文那几列一个都不许出现——它们在界面上根本不显示
+        assertThat(columns).doesNotContain("description")
+                .doesNotContain("steps_to_repro")
+                .doesNotContain("expected_result")
+                .doesNotContain("actual_result")
+                .doesNotContain("acceptance_criteria");
+    }
+
+    @Test
     void teamWorkbenchKeepsMembersWithoutTasks() {
         // 空闲的人也是信息：如果前端只能看到"有任务的人"，管理员会以为团队只有三个人
         when(accessControlService.isSystemAdmin(1L)).thenReturn(true);
@@ -316,7 +389,7 @@ class WorkbenchServiceTest {
         Issue busy = issue(1L, "TASK", "只有他有活", "MEDIUM", LocalDate.now().plusDays(2), 100L, null);
         busy.setAssigneeId(10L);
         when(issueMapper.selectList(any())).thenReturn(List.of(busy));
-        when(projectMapper.selectBatchIds(any())).thenReturn(List.of(teamProject(100L, 1L)));
+        when(projectMapper.selectList(any())).thenReturn(List.of(teamProject(100L, 1L)));
         when(presenceService.filterOnline(any())).thenReturn(Set.of());
 
         TeamWorkbenchVO result = service().getTeamWorkbench(1L);
@@ -355,7 +428,7 @@ class WorkbenchServiceTest {
         when(userMapper.selectList(any())).thenReturn(List.of(user(10L, "zhangsan", "ROLE_MEMBER")));
         when(projectMapper.selectList(any())).thenReturn(List.of(teamProject(100L, 1L)));
         when(issueMapper.selectList(any())).thenReturn(List.of());
-        when(projectMapper.selectBatchIds(any())).thenReturn(List.of(teamProject(100L, 1L)));
+        when(projectMapper.selectList(any())).thenReturn(List.of(teamProject(100L, 1L)));
         when(presenceService.filterOnline(any())).thenReturn(Set.of());
 
         TeamWorkbenchVO result = service().getTeamWorkbench(1L);
@@ -502,7 +575,7 @@ class WorkbenchServiceTest {
         when(teamMemberMapper.selectList(any())).thenReturn(members);
         when(userMapper.selectList(any())).thenReturn(users);
         when(projectMapper.selectList(any())).thenReturn(List.of(teamProject(100L, 1L)));
-        when(projectMapper.selectBatchIds(any())).thenReturn(List.of(teamProject(100L, 1L)));
+        when(projectMapper.selectList(any())).thenReturn(List.of(teamProject(100L, 1L)));
         when(presenceService.filterOnline(any())).thenReturn(Set.of());
     }
 
@@ -566,6 +639,14 @@ class WorkbenchServiceTest {
         review.setCompletionNote("做完了");
         review.setSubmittedAt(LocalDateTime.now());
         return review;
+    }
+
+    private Sprint sprint(Long id, String name, Long projectId) {
+        Sprint sprint = new Sprint();
+        sprint.setId(id);
+        sprint.setName(name);
+        sprint.setProjectId(projectId);
+        return sprint;
     }
 
     private Project project(Long id, String name) {
