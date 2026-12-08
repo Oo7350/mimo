@@ -81,11 +81,77 @@ check("Hero 上有「全员任务流」按钮（不用翻面板就能找到）",
 
 // 接口真值，用来和界面比
 const token = await adminPage.evaluate(() => localStorage.getItem("token"));
-const apiData = await adminPage.evaluate(async (t) => {
+let apiData = await adminPage.evaluate(async (t) => {
   const res = await fetch("/api/workbench/team", { headers: { Authorization: `Bearer ${t}` } });
   const json = await res.json();
   return json.data;
 }, token);
+
+// ==================== 自己造一张"带负责人的锚点卡"（v2.22.30）====================
+// 为什么：CI 空库预热补的两张基线卡**没有负责人**（`seed-fresh-db.mjs` 只给了项目/列/标题），
+// 于是全员流里一张 `.flow-task` 都没有 —— run #114 就死在这里：
+// `waiting for locator('.flow-task').first().locator('.flow-task__title')`，等到 25 秒超时，
+// 剩下 20 多条检查一条数据都没拿到。本机演示库常年有卡，所以本机一直绿（BUG-118 的老毛病：
+// **靠"碰巧有数据"的用例，换台机器就红**）。
+// 本仓库的规矩是"用例自己造、自己删"，所以：全员流里没卡就自己造一张（指派给别人、非终态列），
+// 跑完在收尾处删掉，不留残渣。
+// 这一套里自己造的工作项（锚点卡 / 代提交候选）都在这里，收尾统一删 —— 不留残渣。
+const createdIssueIds = [];
+const flowHasTask = (apiData?.members || []).some((m) => (m.tasks?.length || 0) > 0);
+// 本机想练这条 CI 专属的路（开发库常年有卡，平时走不到）：E2E_FORCE_ANCHOR=1 node e2e/admin-flow.mjs
+const forceAnchor = process.env.E2E_FORCE_ANCHOR === "1";
+if (!flowHasTask || forceAnchor) {
+  const seeded = await adminPage.evaluate(async (t) => {
+    const j = async (path) => {
+      const r = await fetch(`/api${path}`, { headers: { Authorization: `Bearer ${t}` } });
+      return (await r.json().catch(() => ({})))?.data;
+    };
+    const projects = await j("/projects/my");
+    const project = Array.isArray(projects) ? projects[0] : null;
+    if (!project) return { error: "这个账号没有项目，造不出锚点卡" };
+    const board = await j(`/board/${project.id}`);
+    const cols = board?.columns || [];
+    // 优先「进行中」列：后面「管理员代提交验收」那一步要找一张 IN_PROGRESS 的卡做锚点，
+    // 顺手把两条路都走通；没有这个列名再退回第一个非终态列。
+    const col =
+      cols.find((c) => !c.isTerminal && c.name.includes("进行中")) ||
+      cols.find((c) => !c.isTerminal) ||
+      cols[0];
+    const team = await j("/workbench/team");
+    const members = team?.members || [];
+    // 指派给别人（不是 admin）：自己负责的卡验不出"管理员代提交"
+    const owner = members.find((m) => m.username !== "admin");
+    if (!col || !owner) {
+      return { error: `没有非终态列或没有别的成员（列=${cols.length} 成员=${members.length}）` };
+    }
+    const res = await fetch("/api/issues", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${t}` },
+      body: JSON.stringify({
+        projectId: project.id,
+        title: `全员流锚点 ${Date.now().toString().slice(-5)}`,
+        type: "TASK",
+        priority: "MEDIUM",
+        assigneeId: owner.userId,
+        columnId: col.id,
+        status: col.name === "进行中" ? "IN_PROGRESS" : "TODO",
+      }),
+    });
+    const created = (await res.json().catch(() => ({})))?.data;
+    return { id: created?.id, key: created?.issueKey, owner: owner.username, column: col.name };
+  }, token);
+  if (seeded?.id) {
+    createdIssueIds.push(seeded.id);
+    console.log(`  全员流里没卡，造了一张锚点卡：${seeded.key}（${seeded.owner} 负责，列 ${seeded.column}）—— 收尾会删掉`);
+  } else {
+    console.log(`  ⚠ 锚点卡没造出来：${JSON.stringify(seeded)}`);
+  }
+  apiData = await adminPage.evaluate(async (t) => {
+    const res = await fetch("/api/workbench/team", { headers: { Authorization: `Bearer ${t}` } });
+    const json = await res.json();
+    return json.data;
+  }, token);
+}
 
 // 用 Hero 按钮进入（而不是面板里的切换），顺带验证这条入口真的能用
 await heroEntry.first().click();
@@ -204,31 +270,50 @@ check(
 );
 
 // ==================== 详情抽屉 ====================
-const firstTask = adminPage.locator(".flow-task").first();
-const taskTitle = (await firstTask.locator(".flow-task__title").innerText()).trim();
-await firstTask.click();
-await adminPage.waitForSelector(".task-drawer__title", { timeout: 15000 });
-await adminPage.waitForTimeout(700);
-const drawerTitle = (await adminPage.locator(".task-drawer__title").innerText()).trim();
-check("点任务卡片能打开详情抽屉，标题一致", drawerTitle === taskTitle, `抽屉「${drawerTitle}」/ 卡片「${taskTitle}」`);
+// v2.22.30：CI run #114 就红在下面这一行的等待（`.flow-task` 一张都没有 → innerText 等到 25 秒超时），
+// 而注解里只剩 `waiting for locator('.flow-task').first().locator('.flow-task__title')`，
+// 看不出是"接口没给任务"还是"页面没渲染出来"。所以：
+//   ① 先数一下有多少张卡，把接口侧的成员/任务数一起打出来；
+//   ② 一张都没有就**记一条 FAIL 并跳过这三条**，别让一个前置条件的等待把整套用例打死
+//      （打死之后后面的 20 多条一条数据都拿不到，下次还是只能从注解里猜）。
+const flowTaskCount = await adminPage.locator(".flow-task").count();
+const apiTaskTotal = (apiData?.members || []).reduce((n, m) => n + (m.tasks?.length || 0), 0);
+const apiMembersWithTasks = (apiData?.members || []).filter((m) => (m.tasks?.length || 0) > 0).length;
+const memberStreamCount = await adminPage.locator(".member-stream").count();
+const flowScene = `界面 .flow-task=${flowTaskCount} 张｜成员列=${memberStreamCount}｜`
+  + `接口 members=${apiData?.members?.length ?? "?"}、有任务的成员=${apiMembersWithTasks}、任务总数=${apiTaskTotal}`;
+let taskTitle = null;
+if (flowTaskCount === 0) {
+  check("点任务卡片能打开详情抽屉，标题一致", false, `全员流里一张卡都没有：${flowScene}`);
+  check("抽屉里字段齐全（不是空壳）", false, "同上（没有卡可点）");
+  check("Esc 能关掉抽屉", false, "同上（没有卡可点）");
+} else {
+  const firstTask = adminPage.locator(".flow-task").first();
+  taskTitle = (await firstTask.locator(".flow-task__title").innerText()).trim();
+  await firstTask.click();
+  await adminPage.waitForSelector(".task-drawer__title", { timeout: 15000 });
+  await adminPage.waitForTimeout(700);
+  const drawerTitle = (await adminPage.locator(".task-drawer__title").innerText()).trim();
+  check("点任务卡片能打开详情抽屉，标题一致", drawerTitle === taskTitle, `抽屉「${drawerTitle}」/ 卡片「${taskTitle}」`);
 
-const drawerMeta = await adminPage.evaluate(() =>
-  Array.from(document.querySelectorAll(".task-drawer__meta-item")).map((el) => ({
-    label: el.querySelector(".task-drawer__meta-label")?.textContent?.trim(),
-    value: el.querySelector(".task-drawer__meta-value")?.textContent?.trim(),
-  })),
-);
-check(
-  "抽屉里字段齐全（不是空壳）",
-  drawerMeta.length >= 5 && drawerMeta.some((item) => item.value && item.value !== "—"),
-  drawerMeta.map((item) => `${item.label}=${item.value}`).join(" / "),
-);
+  const drawerMeta = await adminPage.evaluate(() =>
+    Array.from(document.querySelectorAll(".task-drawer__meta-item")).map((el) => ({
+      label: el.querySelector(".task-drawer__meta-label")?.textContent?.trim(),
+      value: el.querySelector(".task-drawer__meta-value")?.textContent?.trim(),
+    })),
+  );
+  check(
+    "抽屉里字段齐全（不是空壳）",
+    drawerMeta.length >= 5 && drawerMeta.some((item) => item.value && item.value !== "—"),
+    drawerMeta.map((item) => `${item.label}=${item.value}`).join(" / "),
+  );
 
-await adminPage.keyboard.press("Escape");
-await adminPage.waitForTimeout(800);
-// el-drawer 关闭后内容仍留在 DOM 里（只是隐藏），所以要判可见性而不是 count
-const drawerHidden = !(await adminPage.locator(".task-drawer__title").first().isVisible().catch(() => false));
-check("Esc 能关掉抽屉", drawerHidden, drawerHidden ? "已隐藏" : "抽屉仍然可见");
+  await adminPage.keyboard.press("Escape");
+  await adminPage.waitForTimeout(800);
+  // el-drawer 关闭后内容仍留在 DOM 里（只是隐藏），所以要判可见性而不是 count
+  const drawerHidden = !(await adminPage.locator(".task-drawer__title").first().isVisible().catch(() => false));
+  check("Esc 能关掉抽屉", drawerHidden, drawerHidden ? "已隐藏" : "抽屉仍然可见");
+}
 
 // ==================== 旧字段兜底的团队管理员（v2.19.8 修复的那个坑） ====================
 //
@@ -515,6 +600,7 @@ await toggleTheme(adminPage); // 还原亮色，避免影响后续用例
           assigneeId: found.id,
         });
         if (created?.id) {
+          createdIssueIds.push(created.id);
           await call("PUT", "/issues", { id: created.id, status: "IN_PROGRESS" });
           await adminPage.goto(`${BASE}/projects/${projectId}/board?issue=${created.id}`, {
             waitUntil: "domcontentloaded",
@@ -591,6 +677,30 @@ await toggleTheme(adminPage); // 还原亮色，避免影响后续用例
     reviewEnabled && !blockedHint,
     `按钮存在=${hasReviewBtn} 可点=${reviewEnabled} 挂拦截说明=${blockedHint}`,
   );
+}
+
+// 自己造的锚点卡自己删 —— 探针/套件不留残渣是硬规矩（v2.22.30 的跨团队探针就是因为清理
+// 静默失败，在开发库里留了 6 个团队）。
+if (createdIssueIds.length) {
+  const codes = await adminPage
+    .evaluate(
+      async ([t, ids]) => {
+        const out = [];
+        for (const id of ids) {
+          const r = await fetch(`/api/issues/${id}`, {
+            method: "DELETE",
+            headers: { Authorization: `Bearer ${t}` },
+          });
+          out.push({ id, code: (await r.json().catch(() => ({})))?.code });
+        }
+        return out;
+      },
+      [token, createdIssueIds],
+    )
+    .catch(() => [{ id: "?", code: "evaluate 失败" }]);
+  console.log(`  收尾删掉自造的工作项：${codes.map((c) => `${c.id}→${c.code}`).join(" ")}`);
+  const leftover = codes.filter((c) => c.code !== 200);
+  if (leftover.length) console.log(`  ⚠ 有没删掉的（去 cleanup-residue.sql 里查）：${JSON.stringify(leftover)}`);
 }
 
 console.log(`\n普通成员账号（清理用）：${PLAIN.username}`);

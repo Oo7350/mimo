@@ -1155,3 +1155,9 @@ node e2e/console-clean.mjs http://localhost:5173
 修法是给前端显式 opt-in：dev 在 `frontend/vite.config.ts` 的 `server.headers`，
 生产在 `frontend/nginx.conf` 的 `add_header Permissions-Policy "unload=(self)"`（**两边都要**）。
 量到的数：加头之前 **5 条**，加头之后 **0 条**。
+
+**v2.22.30 补的一课（BUG-215）**：这套用例要「全员任务流」里有一张卡当锚点，而 CI 空库预热补的
+两张基线卡**没有负责人**，全员流按成员分列 → 一列一列都是空的，用例等到 25 秒超时把整套打死。
+现在它自己造：优先挑名字带「进行中」的非终态列、`assigneeId` 给**别人**，收尾统一删掉；
+真造不出来就记一条 FAIL 并跳过那三条抽屉检查（不再超时打死其余 20 多条）。
+本机想练这条路（开发库常年有卡，平时走不到）：`E2E_FORCE_ANCHOR=1 node e2e/admin-flow.mjs`。

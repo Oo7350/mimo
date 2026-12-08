@@ -861,7 +861,15 @@ All v2.15 AI roadmap items are implemented. Future work may replace the lexical 
    侧边栏「审批管理」对团队管理员可见（后端本来就允许，只是前端藏了入口）；
    每个页面的 unload 权限策略违规用 `Permissions-Policy: unload=(self)`（**vite 与 nginx 两边都加**）消掉。
 6. **数字**：后端单测 323 → **324**（40 个类）；e2e 17 套 **197** + **6 探针**
-   （新增「跨团队写越权」17 条、「控制台噪声」2 条）；`buglog_stats --check` 一致（BUG **214** / KNOWN 0）；
+   （新增「跨团队写越权」17 条、「控制台噪声」2 条）；`buglog_stats --check` 一致（BUG **215** / KNOWN 0）；
+
+**BUG-215（CI 连红三轮的那条，本机一直绿）**：`admin-flow` 要「全员任务流」里有一张卡当锚点，
+而空库预热补的两张基线卡**没有负责人**（`seed-fresh-db.mjs` 只给项目/列/标题）——
+全员流按成员分列，没负责人的卡不属于任何一列，于是 `.flow-task` = 0，`innerText()` 等到 25 秒超时，
+**整套 26 条一起被打死**，注解里只剩 `name: 'TimeoutError'`。本机绿只是因为开发库里碰巧有
+`DEMO4-7`（zhangsan 负责、进行中、没提交过验收）。修法：用例自己造锚点卡（优先「进行中」列、
+指派给别人）、收尾统一删；一张都没有时记 FAIL 而不是超时；CI 注解先带失败套件的输出尾部
+（这才拿到行号 `admin-flow.mjs:208`）。本机用 `E2E_FORCE_ANCHOR=1` 把这条路练了一遍：26/26。
    `node e2e/run-all.mjs --probes` 全绿。
 
 ### v2.22.29 — 空列和空泳道那片「暂无」，根本不是投放区（BUG-204）(2026-12-10)
