@@ -263,8 +263,13 @@ a:hover { color: var(--color-primary-dark); }
 /* info 浅 tag（"待开始 / 草稿"这类）：Element 默认 #909399 字压 #f4f4f5 底只有 2.8:1，
    换成次要文字变量后浅色主题是 #64748b（实测 4.33:1，与改前一致）、暗色主题自动变 #94a3b8（实测 5.99:1），
    **不再为暗色单独写一份字色** —— 同一个语义只留一个来源，暗色不会漏改（v2.22.19，item⑦） */
+/* v2.22.30 修正（BUG-216）：上面这条规则的 `:not(.is-dark)` 挡不住 Element 2.x 的
+   `effect="dark"` —— 它的类名是 `el-tag--dark`，不是 `is-dark`。结果**实色底**的信息标签
+   （抽屉头部的「待开始」）文字被涂成 --text-secondary，暗色主题下文字 #94a3b8 压在同样
+   #94a3b8 的底色上：**1:1，等于看不见**（亮色也只剩 1.2:1）。CI run #115 就是这一条红的。
+   现在把两种 dark 写法都挡掉，只修"浅色底"那一种。 */
 .el-tag--info.is-light .el-tag__content,
-.el-tag--info:not(.is-dark):not(.is-plain) .el-tag__content {
+.el-tag--info:not(.el-tag--dark):not(.el-tag--plain):not(.is-dark):not(.is-plain) .el-tag__content {
   color: var(--text-secondary);
 }
 

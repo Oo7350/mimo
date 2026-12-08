@@ -861,7 +861,17 @@ All v2.15 AI roadmap items are implemented. Future work may replace the lexical 
    侧边栏「审批管理」对团队管理员可见（后端本来就允许，只是前端藏了入口）；
    每个页面的 unload 权限策略违规用 `Permissions-Policy: unload=(self)`（**vite 与 nginx 两边都加**）消掉。
 6. **数字**：后端单测 323 → **324**（40 个类）；e2e 17 套 **197** + **6 探针**
-   （新增「跨团队写越权」17 条、「控制台噪声」2 条）；`buglog_stats --check` 一致（BUG **215** / KNOWN 0）；
+   （新增「跨团队写越权」17 条、「控制台噪声」2 条）；`buglog_stats --check` 一致（BUG **216** / KNOWN 0）；
+
+**BUG-216（CI #115 的最后一条红）**：抽屉头部的「待开始」状态标签在暗色下**字色 = 底色**（对比度 1:1，
+等于看不见）。两层原因叠在一起：① `global.css` 修 info 浅色标签那条规则用的是 `:not(.is-dark)`，
+而 Element 2.x 的实色效果类名是 `el-tag--dark` —— 挡不住，实色底标签的文字也被涂成次要文字色；
+② 主题里 `--el-color-info` 是浅灰蓝 `#94a3b8`，白字压上去本来就只有 2.6:1。
+修法：选择器把 `el-tag--dark`/`is-dark`/`el-tag--plain`/`is-plain` 都挡掉（只修浅色底那种）；
+抽屉头部改 `effect="plain"`，和全站其它状态标签一个口径。改后同一把尺子量为 ≈7:1。
+
+**经验**：`el-tag` 的三种效果类是 `el-tag--dark/-plain/-light`，**不是** `is-dark/is-plain`；
+写"只修某一种效果"的全局覆盖时，用错类名就等于**悄悄改掉了另外两种**。
 
 **BUG-215（CI 连红三轮的那条，本机一直绿）**：`admin-flow` 要「全员任务流」里有一张卡当锚点，
 而空库预热补的两张基线卡**没有负责人**（`seed-fresh-db.mjs` 只给项目/列/标题）——

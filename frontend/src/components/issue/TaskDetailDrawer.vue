@@ -36,7 +36,10 @@
         </div>
         <h2 class="task-drawer__title">{{ issue.title }}</h2>
         <div class="task-drawer__tags">
-          <el-tag size="small" :type="statusType" effect="dark">{{ statusLabel }}</el-tag>
+          <!-- v2.22.30（BUG-216）：原来用 effect="dark"（实色底 + 白字），而本主题的
+               --el-color-info 是浅灰蓝 #94a3b8 —— 白字压上去只有 2.6:1，读不清；
+               改成 plain（浅色底 + 同色字），和全站其它状态标签一个口径。 -->
+          <el-tag size="small" :type="statusType" effect="plain">{{ statusLabel }}</el-tag>
           <el-tag size="small" effect="plain" :type="priorityType(issue.priority)">
             {{ PRIORITY_LABEL[issue.priority] || issue.priority }}
           </el-tag>
