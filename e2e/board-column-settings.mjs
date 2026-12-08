@@ -187,10 +187,38 @@ async function main() {
 
   const terminalIdx = before.findIndex((c) => c.isTerminal);
   const normalIdx = before.findIndex((c) => !c.isTerminal);
-  const busyIdx = before.findIndex((c) => c.count > 0);
+  let busyIdx = before.findIndex((c) => c.count > 0);
   if (terminalIdx < 0) throw new Error("演示看板上没有终态列，用例没法验「改名不改语义」");
   if (normalIdx < 0) throw new Error("演示看板上没有普通列，用例没法验「普通列改终态」");
-  if (busyIdx < 0) throw new Error("演示看板上没有带卡片的列，用例没法验「有卡的列删不掉」");
+  // 「有卡的列删不掉」需要一个真的塞着卡的列。库里一张卡都没有时**自己造一张**（v2.22.29）：
+  // 这条验的是"按钮点不动 + 库里不动"，跟卡是谁建的一点关系都没有。
+  // 以前这里直接 throw，于是空库上整套 0 秒退出（CI #107 的「看板列设置 0s」）。
+  let ownCardId = null;
+  if (busyIdx < 0) {
+    const host = before.find((c) => !c.isTerminal) || before[0];
+    if (!host) throw new Error("看板一列都没有，没法验「有卡的列删不掉」");
+    const created = await api(
+      "POST",
+      "/issues",
+      {
+        projectId: PROJECT_ID,
+        type: "TASK",
+        title: `列设置用例卡-${STAMP}`,
+        status: "TODO",
+        columnId: host.id,
+        priority: "LOW",
+      },
+      token
+    );
+    ownCardId = created?.data?.id ?? null;
+    if (!ownCardId) {
+      throw new Error("想造一张卡来验「有卡的列删不掉」也没成：" + JSON.stringify(created).slice(0, 200));
+    }
+    console.log(`（库里没有带卡的列，自己造了一张：${ownCardId} → 列 ${host.name}）`);
+    const again = await boardColumns(token);
+    busyIdx = again.findIndex((c) => c.count > 0);
+    if (busyIdx < 0) throw new Error("自己造的卡没出现在看板列上（数据没落库？）");
+  }
   const terminalCol = before[terminalIdx];
   const normalCol = before[normalIdx];
 
@@ -433,6 +461,10 @@ async function main() {
   } finally {
     // 中途红了也要把演示列改回去、把建出来的列删掉，否则后面所有套件都会跟着红
     try {
+      if (ownCardId) {
+        await api("DELETE", `/issues/${ownCardId}`, null, token);
+        console.log(`（收尾）删掉本用例自己造的卡 id=${ownCardId}`);
+      }
       if (createdColId) {
         const ok = await removeColumn(token, createdColId);
         console.log(`（收尾）删掉本用例新建的列 id=${createdColId}：${ok ? "成功" : "失败"}`);

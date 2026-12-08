@@ -443,21 +443,28 @@ async function main() {
       record("看报告", false, "没有项目，跳过");
     }
   } finally {
-    // 清理：先用新账号自己删（项目 owner / 团队管理员），删不掉再让 admin 兜底
+    // 清理：先用新账号自己删（项目 owner / 团队管理员），删不掉再让 admin 兜底。
+    //
+    // v2.22.29 补的是**兜底那一步**：这句注释从 v2.19 就写着"再让 admin 兜底"，
+    // 但代码里只有新账号那一半 —— 于是每跑一次就在库里留一个「e2e项目验收…」，
+    // 攒到 13 个才在清库时被发现（本机拿 admin 删一个实测 200，能删）。
+    // 用例自己的注释骗了自己，比红灯更难发现：红灯至少有人看。
+    const tryDelete = async (path, ownToken, label) => {
+      const mine = await api("DELETE", path, null, ownToken);
+      if (mine?.code === 200) return `${label}=200`;
+      const backup = await api("DELETE", path, null, adminToken);
+      if (backup?.code === 200) return `${label}=200(admin 兜底)`;
+      return `${label}=${mine?.code ?? "?"}→${backup?.code ?? "?"}`;
+    };
+
     const cleanup = [];
-    if (created.issueId) {
-      const r = await api("DELETE", `/issues/${created.issueId}`, null, newbieToken);
-      cleanup.push(`issue=${r?.code}`);
-    }
-    if (created.projectId) {
-      const r = await api("DELETE", `/projects/${created.projectId}`, null, newbieToken);
-      cleanup.push(`project=${r?.code}`);
-    }
-    if (created.teamId) {
-      const r = await api("DELETE", `/teams/${created.teamId}`, null, newbieToken);
-      cleanup.push(`team=${r?.code}`);
-    }
-    const leftovers = cleanup.filter((c) => !c.endsWith("=200"));
+    if (created.issueId) cleanup.push(await tryDelete(`/issues/${created.issueId}`, newbieToken, "issue"));
+    if (created.projectId)
+      cleanup.push(await tryDelete(`/projects/${created.projectId}`, newbieToken, "project"));
+    if (created.teamId) cleanup.push(await tryDelete(`/teams/${created.teamId}`, newbieToken, "team"));
+
+    const leftovers = cleanup.filter((c) => !c.includes("=200"));
+    console.log(`\n清理：${cleanup.join(" / ")}`);
     if (leftovers.length) {
       console.warn(`⚠ 清理未成功：${leftovers.join(" ")}（team=${created.teamId} user=${created.userId}）`);
     }

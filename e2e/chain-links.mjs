@@ -50,6 +50,8 @@ function record(name, ok, detail) {
 }
 
 /** 直接打接口做数据准备/断言（浏览器里的点击才是被测对象） */
+let adminUserId = null;
+
 async function apiLogin(creds) {
   const res = await fetch(`${BASE}/api/auth/login`, {
     method: "POST",
@@ -58,6 +60,7 @@ async function apiLogin(creds) {
   });
   const json = await res.json();
   if (!json?.data?.token) throw new Error("登录失败: " + JSON.stringify(json).slice(0, 200));
+  if (String(creds?.username) === ADMIN.username) adminUserId = json.data.userInfo?.id ?? null;
   return json.data.token;
 }
 
@@ -114,9 +117,53 @@ async function main() {
     size: 10,
     projectId: project.id,
   });
-  const issues = Array.isArray(issuePage?.data) ? issuePage.data : issuePage?.data?.records || [];
-  if (!issues.length) throw new Error("项目下没有工作项，无法执行用例");
-  const issue = issues[0];
+  let issues = Array.isArray(issuePage?.data) ? issuePage.data : issuePage?.data?.records || [];
+
+  // 挑一条**指派人不是自己**的卡（v2.22.29 量出来的真因）：
+  // 被 @ 的人如果正好是这条卡的指派人，后端按设计**只发「新评论」、不再发「提到了你」**
+  // （`CommentService#notifyMentions` 里的 `notifiedAssignee` —— 避免同一件事打扰两次）。
+  // 本地演示库 DEMO-1 的指派人就是 admin，于是「@提及通知」这条在开发机上一直是红的，
+  // 而 CI 的库里没有这张卡、走的是自己造的空指派卡，所以 CI 反而绿。
+  // 这条断言要验的是「@ 会发通知」，那就得挑一条真能发的卡。
+  // 项目里一张卡都没有时**自己造一张**（v2.22.29，和 BUG-205 同一类问题）：
+  // 这套用例要拿一条真实工作项去验「外部链接接到看板并打开详情」，
+  // 以前靠"别的用例留下的卡"，库一干净就 0 秒退出（CI #107 的「链路口径 0s」）。
+  // 基线卡由 e2e/seed-fresh-db.mjs 负责，但用例自己也不该被空库卡死。
+  let createdIssueId = null;
+  const pickable =
+    adminUserId === null
+      ? issues[0]
+      : issues.find((i) => String(i.assigneeId ?? "") !== String(adminUserId));
+  if (!issues.length || !pickable) {
+    if (issues.length) {
+      console.log(
+        `（现有 ${issues.length} 条工作项的指派人都不是"能被 @ 到"的那种，自己造一条空指派的卡）`
+      );
+    }
+    const boardJson = await api(adminToken, "GET", `/board/${project.id}`);
+    const cols = boardJson?.data?.columns || [];
+    const target = cols.find((c) => !c.isTerminal) || cols[0];
+    if (!target) throw new Error("项目连看板列都没有（先跑 e2e/seed-fresh-db.mjs）");
+    const created = await api(adminToken, "POST", "/issues", {
+      projectId: project.id,
+      type: "TASK",
+      title: `链路口径用例卡-${Date.now() % 100000}`,
+      status: "TODO",
+      columnId: target.id,
+      priority: "LOW",
+    });
+    createdIssueId = created?.data?.id ?? null;
+    if (!createdIssueId) throw new Error("想自己造一张卡也没成：" + JSON.stringify(created).slice(0, 200));
+    const again = await api(adminToken, "POST", "/issues/query", { page: 1, size: 10, projectId: project.id });
+    issues = Array.isArray(again?.data) ? again.data : again?.data?.records || [];
+    console.log(`（库里没有可用的工作项，自己造了一张：${createdIssueId}）`);
+  }
+  const issue =
+    (createdIssueId && issues.find((i) => String(i.id) === String(createdIssueId))) ||
+    (adminUserId === null
+      ? issues[0]
+      : issues.find((i) => String(i.assigneeId ?? "") !== String(adminUserId))) ||
+    issues[0];
   console.log(`准备完毕：project=${project.id} issue=${issue.id}(${issue.issueKey})\n`);
 
   const browser = await chromium.launch({ headless: true });
@@ -295,6 +342,11 @@ async function main() {
       if (createdCommentId) {
         const t = await apiLogin(ADMIN);
         await api(t, "DELETE", `/comments/${createdCommentId}`);
+      }
+      if (createdIssueId) {
+        const t = await apiLogin(ADMIN);
+        await api(t, "DELETE", `/issues/${createdIssueId}`);
+        console.log(`（收尾删掉自己造的卡 ${createdIssueId}）`);
       }
     } catch {
       /* 清理失败不影响结论 */

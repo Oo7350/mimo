@@ -10,7 +10,15 @@
  *   1. 确认 admin 能登录（由后端 `mimo.bootstrap.admin-username` 在启动时创建）；
  *   2. 团队 1 不存在就建一个「Mimo 团队」，并把 admin 设为团队管理员；
  *   3. 项目 1 不存在就建一个「Mimo 演示项目」（SCRUM 模板，默认三列自动生成）；
- *   4. 打印最终 id，方便和 e2e 里的硬编码对上。
+ *   4. 项目里一张工作项都没有时，补两张示例卡（v2.22.29）；
+ *   5. 打印最终 id，方便和 e2e 里的硬编码对上。
+ *
+ * 第 4 条是 v2.22.29 补的，来历值得记一下：CI 的库一直是"有团队有项目、**一张卡都没有**"，
+ * 而好几套用例都要一张卡当锚点（引导讲 6 步、点卡片开详情、有卡的列删不掉、拖卡换列、
+ * 润色失败不改正文）。以前它们能过，是因为**前面的套件留下的卡还没删**——core-flows 每跑一次
+ * 就在待办里留一张「E2E任务…」。v2.22.29 给 core-flows 补了收尾删卡，库干净了，CI #107 立刻红在
+ * 「引导 9/11」「AI 降级 2/3」「看板列设置 0 秒退出」「链路口径 0 秒退出」。
+ * 结论不是"把卡留下别删"，而是**基线数据该由预热脚本负责**——用例自己造、自己删。
  *
  * 用法：
  *   node e2e/seed-fresh-db.mjs                       # 默认 http://localhost:8080/api
@@ -107,6 +115,44 @@ async function main() {
   const workflow = await api("GET", `/workflow/project/${project.id}/type/STORY`, null, token);
   const nodeCount = workflow.json?.data?.config?.nodes?.length ?? 0;
   console.log(`✓ STORY 工作流节点 ${nodeCount} 个（首次访问按看板列自动生成）`);
+
+  // ---------- 5. 基线卡片（v2.22.29）：项目里一张工作项都没有时补两张 ----------
+  // 为什么至少要两张：一套用例拖一张去别的列、另一套点开一张看详情，互相不抢同一张卡。
+  // 为什么只补非终态列：终态列（已完成）里的卡不能随便拖走（验收门禁会拒绝）。
+  const issuePage = await api("POST", "/issues/query", { page: 1, size: 1, projectId: project.id }, token);
+  const existing = issuePage.json?.data?.records?.length ?? (Array.isArray(issuePage.json?.data) ? issuePage.json.data.length : 0);
+  if (existing > 0) {
+    console.log(`✓ 项目里已有 ${existing > 0 ? "至少 " + existing : 0} 条工作项，基线卡片不补`);
+  } else {
+    const freshBoard = await api("GET", `/board/${project.id}`, null, token);
+    const cols = freshBoard.json?.data?.columns || [];
+    const target = cols.find((c) => !c.isTerminal) || cols[0];
+    if (!target) {
+      console.warn("⚠ 看板没有列，基线卡片跳过（e2e 里几套要卡当锚点的用例会红）");
+    } else {
+      for (const n of [1, 2]) {
+        const created = await api(
+          "POST",
+          "/issues",
+          {
+            projectId: project.id,
+            type: "TASK",
+            title: `基线任务-${n}`,
+            status: target.name === "进行中" ? "IN_PROGRESS" : "TODO",
+            columnId: target.id,
+            priority: "MEDIUM",
+            description: "空库预热自动补的基线卡（e2e 需要一个可拖、可点的真实工作项）",
+          },
+          token
+        );
+        if (created.json?.code === 200 || created.json?.code === 201) {
+          console.log(`+ 补了基线卡「基线任务-${n}」→ 列 ${target.name}（id=${target.id}）`);
+        } else {
+          fail(`补基线卡失败（列 ${target.name}）`, created.json);
+        }
+      }
+    }
+  }
 
   console.log(`\n预热完成：teamId=${team.id}，projectId=${project.id}`);
   console.log("接下来：node e2e/run-all.mjs --probes");

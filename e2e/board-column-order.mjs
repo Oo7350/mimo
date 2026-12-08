@@ -226,7 +226,15 @@ async function main() {
     const rendered = await page.$$eval(COLUMN, (cols) =>
       cols.map((c) => c.querySelectorAll(".issue-card-wrapper").length),
     );
-    const srcIdx = rendered.findIndex((n) => n > 0);
+    // 起点列要选**非终态列里的任务卡**（v2.22.29）：终态列（已完成）里的卡拖不出来 ——
+    // 验收门禁会以「最新验收轮次尚未通过」拒绝，看起来像"把手抢了卡片手势"，其实是数据选错了。
+    // 演示库干净时可能一张能拖的卡都没有，那就如实跳过（由预热脚本负责基线卡）。
+    const srcIdx = snapBefore.findIndex(
+      (c, i) => rendered[i] > 0 && !c.isTerminal && (c.issues || []).some((it) => it.type !== "BUG"),
+    );
+    if (srcIdx < 0 && rendered.some((n) => n > 0)) {
+      console.log("（没有「非终态列里的任务卡」，这条按跳过记——预热脚本 e2e/seed-fresh-db.mjs 会补基线卡）");
+    }
     const dstIdx = snapBefore.findIndex((c, i) => i !== srcIdx && !c.isTerminal);
     if (srcIdx < 0) {
       check("拖列没抢走卡片拖拽（这张看板上没有渲染出来的卡，跳过）", true, "没有可拖的卡");

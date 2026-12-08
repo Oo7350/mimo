@@ -83,6 +83,9 @@ async function clickMenuItem(text) {
   await page.waitForTimeout(800);
 }
 
+// 用例自己建的卡（finally 里删；声明在 try 外面，否则 finally 读不到）
+let tourCardId = null;
+
 try {
   await login();
   // 只清引导自己的标记：localStorage 里还有登录 token，整片 clear 会被踢回登录页
@@ -93,6 +96,38 @@ try {
       .filter((k) => k.startsWith("mimo_tour_session"))
       .forEach((k) => sessionStorage.removeItem(k));
   });
+
+  // ---- 0. 用例自己造一张卡（v2.22.29）----
+  // 以前这一步靠"别的用例留下的卡"：core-flows 跑完会把卡留在演示库里，于是引导里锚在
+  // 卡片上的两步（计时胶囊 / 卡片快捷操作）总有东西可锚。v2.22.29 给 core-flows 补了收尾删卡，
+  // 演示库干净了，这两步就无从谈起（CI #107 红在「10.页面卡片=0」「4.卡片可点=false」）。
+  // 用例自给自足才叫量过：自己建、自己删，不靠别人留垃圾。
+  tourCardId = await page.evaluate(async () => {
+      const t = localStorage.getItem("token") || "";
+      const h = { "Content-Type": "application/json", Authorization: "Bearer " + t };
+      const board = await (await fetch("/api/board/1", { headers: h })).json();
+      const col = (board?.data?.columns || [])[0];
+      const r = await (
+        await fetch("/api/issues", {
+          method: "POST",
+          headers: h,
+          body: JSON.stringify({
+            projectId: 1,
+            type: "TASK",
+            title: `引导用例卡-${Date.now() % 100000}`,
+            status: "TODO",
+            columnId: col?.id,
+            priority: "LOW",
+          }),
+        })
+      ).json();
+      return r?.data?.id ?? null;
+    }).catch(() => null);
+  rec(
+    "0.用例自己造一张卡（引导里有两步锚在卡片上）",
+    Boolean(tourCardId),
+    `卡 id=${tourCardId}`
+  );
 
   // ---- 1. 首次进看板自动触发，且步骤是完整的一套 ----
   await page.goto(`${BASE}/projects/1/board`, { waitUntil: "domcontentloaded" });
@@ -247,6 +282,20 @@ try {
   rec("用例执行", false, String(e).slice(0, 200));
 } finally {
   await page.screenshot({ path: path.join(SHOTS, "tour-final.png") }).catch(() => {});
+  // 自己建的卡自己删（删不掉就直说，别留脏数据在演示库里）
+  if (tourCardId) {
+    const cleaned = await page
+      .evaluate(async (id) => {
+        const t = localStorage.getItem("token") || "";
+        const r = await fetch(`/api/issues/${id}`, {
+          method: "DELETE",
+          headers: { Authorization: "Bearer " + t },
+        });
+        return r.status;
+      }, tourCardId)
+      .catch(() => 0);
+    console.log(`（收尾删掉用例建的卡 ${tourCardId}：HTTP ${cleaned}）`);
+  }
   await browser.close();
 }
 
