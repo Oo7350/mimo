@@ -85,6 +85,28 @@ public class ProjectAccessService {
      * <p>比 {@link #canAccessProject} 严一档：不要求是本团队成员，但要够"管理"级别。
      * 用在"删除别人的数据""改项目配置"这类动作上。</p>
      */
+    /**
+     * 谁能**直接**删掉这条工作项（v2.22.31，BUG-217）。
+     *
+     * <p>以前 {@code DELETE /issues/{id}} 只要求"能进这个项目"，于是团队里**任何人**
+     * （包括今天刚被拉进团队的新人）都能把别人手上的卡删掉，而且只在操作日志里留一行；
+     * 审批页的说明还写着"删任务不会直接生效，而是先生成一条请求" —— 界面在撒谎，
+     * 后端根本没有 {@code ISSUE_DELETE} 这类审批（只有 PROJECT_CREATE/UPDATE/DELETE）。
+     *
+     * <p>现在的口径（和后端已有的"提交验收/验收"同一族）：负责人、创建人、
+     * 或够管理级别的（系统管理员 / 项目负责人 / 团队管理员）。其他人要删，
+     * 得让负责人或管理员来 —— 错误文案直接把这句话说出来，别让人猜。</p>
+     */
+    public void requireCanDeleteIssue(Issue issue, Long userId) {
+        if (issue == null) throw new BusinessException(ResultCode.ISSUE_NOT_FOUND);
+        requireProject(issue.getProjectId(), userId);
+        boolean mine = (issue.getAssigneeId() != null && issue.getAssigneeId().equals(userId))
+                || (issue.getReporterId() != null && issue.getReporterId().equals(userId));
+        if (mine || canManageProject(issue.getProjectId(), userId)) return;
+        throw new BusinessException(ResultCode.FORBIDDEN,
+                "只有这条工作项的负责人、创建人或管理员（项目负责人 / 团队管理员 / 系统管理员）能删除");
+    }
+
     public boolean canManageProject(Long projectId, Long userId) {
         if (projectId == null || userId == null) return false;
         Project project = RowCaches.project(projectMapper, projectId);

@@ -52,7 +52,12 @@ WHERE project_id IN (SELECT id FROM tmp_projects)
    OR title LIKE '工作流用例%'
    OR title LIKE '全员流锚点%'   -- v2.22.30：admin-flow 在空库里自造的锚点卡（收尾会删，这里兜底）
    OR title LIKE '探针锚点%'     -- v2.22.30：probe-ui 打开详情抽屉前自造的锚点卡（同上）
-   OR title LIKE '代提交验证%';   -- v2.22.30：同上，管理员代提交那条路自造的候选卡
+   OR title LIKE '代提交验证%'   -- v2.22.30：同上，管理员代提交那条路自造的候选卡
+   -- v2.22.31：新加的「普通成员主流程」自己造的两张卡（一张指派给自己、一张指派给 admin），
+   -- 以及侦察"外人能不能删别人的卡"时造的那张靶子卡
+   OR title LIKE '走查任务%'
+   OR title LIKE '走查自建%'
+   OR title LIKE '越权靶子%';
 
 DELETE FROM comments WHERE issue_id IN (SELECT id FROM tmp_issues);
 DELETE FROM work_logs WHERE issue_id IN (SELECT id FROM tmp_issues);
@@ -171,6 +176,8 @@ SELECT (SELECT COUNT(*) FROM users)    AS users,
        (SELECT COUNT(*) FROM projects) AS projects,
        (SELECT COUNT(*) FROM issues WHERE deleted = 0) AS issues_live,
        (SELECT COUNT(*) FROM issues WHERE title LIKE 'E2E任务%') AS leftover_e2e,
+       -- v2.22.31：普通成员走查造的那几张（按名字兜底；正常收尾时它们自己就删了）
+       (SELECT COUNT(*) FROM issues WHERE title LIKE '走查%' OR title LIKE '越权靶子%') AS leftover_walk,
        -- v2.22.1：项目这一层也要有数。e2e 删项目走的是逻辑删除（deleted=1），
        -- 行还留在表里；只数 issue 会得到"0 残留"的假干净。
        (SELECT COUNT(*) FROM projects WHERE name LIKE 'e2e%') AS leftover_e2e_projects,

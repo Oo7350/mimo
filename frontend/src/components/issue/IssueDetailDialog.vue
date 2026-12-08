@@ -304,7 +304,7 @@
       <el-button v-if="isEdit && form.type === 'STORY'" type="success" plain @click="showAiSplitter = true">
         <el-icon><MagicStick /></el-icon>AI 拆分
       </el-button>
-      <el-button v-if="isEdit" type="danger" @click="handleDelete" :loading="loading">删除</el-button>
+      <el-button v-if="canDelete" type="danger" @click="handleDelete" :loading="loading">删除</el-button>
       <el-button type="primary" @click="handleSave" :loading="loading">
         {{ isEdit ? '保存' : '创建' }}
       </el-button>
@@ -572,9 +572,24 @@ const titlePlaceholder = computed(() => {
   }
 })
 
+/**
+ * 能不能直接删这条工作项（v2.22.31，BUG-217）。
+ *
+ * 后端口径：负责人 / 创建人 / 够管理级别的（系统管理员、项目负责人、团队管理员）。
+ * 这里只做"明显不能删的人连按钮都别给"，最终以后端为准 —— 它会给一句能读懂的 403
+ * （见 ProjectAccessService#requireCanDeleteIssue）。
+ */
+const canDelete = computed(() => {
+  if (!isEdit.value || !form.id) return false
+  if (userStore.isManager) return true
+  const me = currentUserId.value
+  if (!me) return false
+  return Number(form.assigneeId) === me || Number(form.reporterId) === me
+})
+
 const form = reactive<any>({
   title: "", type: "TASK", priority: "MEDIUM", status: "TODO",
-  columnId: null, assigneeId: null, storyPoints: null,
+  columnId: null, assigneeId: null, reporterId: null, storyPoints: null,
   dueDate: null, description: "", severity: null, stepsToRepro: null,
   labels: [], sprintId: null,
   // 甘特图 — v2.9.3
@@ -596,7 +611,7 @@ async function loadIssue() {
   Object.assign(form, {
     id: issue.id, title: issue.title, type: issue.type,
     priority: issue.priority, status: issue.status,
-    columnId: issue.columnId, assigneeId: issue.assigneeId,
+    columnId: issue.columnId, assigneeId: issue.assigneeId, reporterId: issue.reporterId,
     storyPoints: issue.storyPoints, dueDate: issue.dueDate,
     description: issue.description || "",
     severity: issue.severity, stepsToRepro: issue.stepsToRepro,
@@ -777,7 +792,7 @@ watch(() => props.visible, async (v) => {
     if (!isEdit.value) fetchStories()
     Object.assign(form, {
       id: null, title: "", type: "TASK", priority: "MEDIUM", status: "TODO",
-      columnId: null, assigneeId: null, storyPoints: null,
+      columnId: null, assigneeId: null, reporterId: null, storyPoints: null,
       dueDate: null, description: "", severity: null, stepsToRepro: null,
       labels: [], sprintId: null,
       planStartDate: null, planEndDate: null, dependencies: "",

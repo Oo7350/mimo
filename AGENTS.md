@@ -374,7 +374,7 @@ Mimo is a lightweight Trello-like project management platform for small teams. I
 cd frontend && npx vue-tsc --noEmit          # 类型
 cd .. && node tools/check-unstyled.mjs --selftest && node tools/check-unstyled.mjs   # 静态尺子（1 秒）
 node e2e/probe-ui.mjs http://localhost:5173 --gate                                    # 控件探针四项全 0
-node e2e/run-all.mjs --probes                                                         # 全部套件 + 3 探针
+node e2e/run-all.mjs --probes                                                         # 全部套件 + 6 探针
 ```
 
 > v2.22.16 的 run #72：前三条里的类型、e2e、控件探针全绿，**唯独静态尺子没在本地跑过**，
@@ -393,6 +393,7 @@ node e2e/run-all.mjs --probes                                                   
 |---|---|---|---|
 | **写接口必须校验"被写的那个对象"的归属** | 除了"你有没有这个项目的权限"，还要校验"这个列/迭代/任务/项目是不是这个项目/团队的"：`requireColumnOfProject`、`issue.projectId == sprint.projectId`、审批的 `teamId` 与 `dataJson.projectId` 一致性 | v2.22.30 一量就是 7 个洞。模式都一样：**校验的是路径里那个"我有权限的对象"，而不是真正被写的对象**。最重的一条是"在自己团队提一条审批就能删掉别人团队的项目"（混淆代理） | `e2e/cross-team-guard.mjs` 盯着：外人打写接口必须全被拒，管理员打同样接口必须全成功（别把门焊死） |
 | **守卫必须等用户信息到位再判权限** | `requiresPermission` 这类守卫先 `await userStore.fetchUserInfo()`（或等权限 store），再读 `adminScope` / 旧字段 `role` | v2.22.30 第一版直接读，刷新页面时 `userInfo` 还是空的 → `adminScope` 退回 `"NONE"`，**管理员自己也被弹回工作台** | 多一次 `/auth/profile`（同一请求内已缓存）；不要在前端自己拼权限码去"兜" |
+| **删东西的权限不能只看到"能不能进这个项目"** | 破坏性动作（删工作项、删列、删项目）除了项目访问门，还要一道"这东西是不是你的/你有没有管理级别"的门：`ProjectAccessService#requireCanDeleteIssue`（负责人 / 创建人 / 系统管理员 / 项目负责人 / 团队管理员）。前端把按钮藏给"明显不能删的人"，后端永远复核 | v2.22.31 实测：新进团队的普通成员删一张指派给 admin 的卡拿到 **200**，admin 再删得 1301；而审批页还写着"删任务会先走审批"（后端根本没有 `ISSUE_DELETE` 这类审批） | 界面文案只能承诺代码里真的有的流程：写"会走审批"之前，先去 `ApprovalExecutionService` 里找到那个 case |
 | **CI 红了先修"看得见"再修"为什么"** | 失败原因的出口只有 Actions 注解（匿名可读，约 10 条/步）——先让注解带上失败套件的**输出尾部**，把连坐的"日志不存在"降级成 notice，再动手查 | v2.22.30 连红五次：#113 的注解只剩一行 `name: 'TimeoutError'`，白跑一轮；改成"先带尾部"之后 #114 直接给出 `admin-flow.mjs:208` 与等待的 locator | 套件自己也要在超时处打印现场（URL/关键选择器计数/接口数字），别让下一个人再从注解里猜 |
 | **别把"谁能进"当成权限修复的全部** | 审批管理页**不加** `requiresManager`：任何登录用户都能进，「待审批」标签用 `v-if="isManager"` 藏起来，普通成员看到的是「我的申请」 | CI run #112 就红在这：申请人点「审批已通过」的通知要去看自己的进度，而整页门槛把他弹回了工作台（本机绿是因为本机 lisi 恰好是团队管理员，CI 新库里不是） | 页面要按 `adminScope` 分档取数；进不来的人原本要在这一页干什么，得先问一句 |
 | **不建数据库外键** | 只有 `announcements/issues/projects/teams/users/user_email_accounts` 走逻辑删除（`deleted`），其余物理删除；引用关系由应用层保证 | MyBatis-Plus 逻辑删除与外键约束冲突：删项目会撞一串 FK 错误 | 可能出现孤儿行 → 用 `tools/integrity-check.sql` 体检（本轮 BUG-104 就是它扫出来的） |
@@ -602,7 +603,7 @@ npm run build        # Type-check (vue-tsc) + production build to dist/
 
 ```bash
 PLAYWRIGHT_BROWSERS_PATH=<浏览器目录> PLAYWRIGHT_MODULE=<playwright 包目录> NO_PROXY=localhost,127.0.0.1 \
-  node e2e/run-all.mjs                 # 17 套 187 条，约 10 分钟；--probes 连探针一起；--only x,y 只跑几套
+  node e2e/run-all.mjs                 # 18 套 219 条，约 12 分钟；--probes 连探针一起；--only x,y 只跑几套
 node e2e/two-instance-presence.mjs   # 双实例验证（需两个后端共用同一 Redis）；--local 跑进程内基线
 node e2e/presence-source-label.mjs   # 在线人数"口径"文案（已并入 run-all 清单）
 ```
@@ -836,6 +837,35 @@ All v2.15 AI roadmap items are implemented. Future work may replace the lexical 
   多实例部署需要共享 Redis，否则在线人数与实时消息各算各的（接口会如实下发 `presenceShared=false`，界面写「仅本实例」）。
 
 ## Version History
+
+### v2.22.31 — 普通成员这条路从来没人走过：他删得掉别人的卡（BUG-217）(2026-12-09)
+
+**任务**：用户说「以管理员账号和普通账号分别跑一下流程，总有问题的」。上一轮（v2.22.30）刚因为
+"本机账号恰好是团队管理员"翻过一次车，所以这轮先把**普通成员**这条路做成一把固定的尺子。
+
+1. **新套件 `e2e/member-flow.mjs`（22 条）**：自己注册 `zzmember…` → 管理员拉进团队 1 → 管理员造两张卡
+   （一张**指派给他**、一张**指派给 admin**）→ 以他的身份走：登录 / 工作台（无管理员徽标、无「我的·全员」）/
+   侧边栏（6 个管理入口都不该出现）/ 项目列表 / 看板 / 界面新建任务 / 详情评论 / 提交验收 / 收件箱 / 日历 /
+   团队页（邀请按钮不该可用）/ 四条"不该能做"的接口 → 收尾自己删干净并断言 `GET /issues/{id}` = 1301。
+2. **第一遍 12/20 通过，其中 7 条是尺子自己的错**：`.project-card`（真名 `.project-list__grid .list-card`）、
+   `/inbox`（真路由 `/email/inbox`）、`.calendar-grid`（真名 `.calendar-page`）、把弹窗头部的「编辑任务」当卡标题。
+   **教训**：断言里每个选择器都得先在代码里找到出处，否则量到的 0 是"你没找到"，不是"它不存在"。
+3. **唯一那条真问题（BUG-217，High）**：团队里**任何人**都能删掉别人的工作项 ——
+   `DELETE /api/issues/{id}` 只验"能进这个项目"（`ProjectAccessService#requireIssue`），
+   过了这道门就没人管你是谁。实测：新注册、刚进团队的普通成员删一张指派给 admin 的卡 → **200 删除成功**，
+   随后 admin 再删同一个 id → **1301 不存在**（真删了）。外人（不在任何团队）删 → 403（这道门一直有，
+   所以洞的位置很明确：不是没有门，是门只管到"项目"这一层）。
+4. **同一件事的第二半**：审批页写着「删项目、**删任务**这类动到别人东西的操作，不会直接生效」，
+   而后端审批 `targetType` 只有 `PROJECT_CREATE / PROJECT_UPDATE / PROJECT_DELETE` ——
+   **没有 `ISSUE_DELETE`**。这句话从写下那天起就是假的，改成只说真的。
+5. **修法（三处一个口径）**：`ProjectAccessService#requireCanDeleteIssue`（负责人 / 创建人 /
+   系统管理员 / 项目负责人 / 团队管理员，其他人 403 且文案说清谁能删）挂在 `IssueController#delete`；
+   详情弹窗「删除」按钮由 `v-if="isEdit"` 改 `v-if="canDelete"`（`IssueVO` 早就有 `reporterId`，前端没接）；
+   审批页两句文案改成"删项目 / 改项目走审批，工作项删除由负责人、创建人或管理员直接操作"。
+6. **数字**：后端单测 324 → **328**（40 类，新增 4 条：负责人/创建人/项目负责人可删、普通队友 403）；
+   e2e 17 套 197 → **18 套 219** + 6 探针；`buglog_stats --check` 一致（BUG **217** / KNOWN 0）。
+7. **顺手清的一笔账**：`bug-log.md` 头部写"按版本倒序排列"，实际 v2.22.30 被塞在 v2.22.19 下面 ——
+   按版本号重排 63 段，**内容一字节没动**（脚本断言段落总长度不变）。
 
 ### v2.22.30 — 双账号走查：写接口不查归属的七个洞（BUG-207~214）(2026-12-09)
 

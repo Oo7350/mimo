@@ -6,7 +6,7 @@
 ## 一条命令跑全部（`run-all.mjs`）
 
 ```bash
-node e2e/run-all.mjs                    # 17 套套件，约 10 分钟
+node e2e/run-all.mjs                    # 18 套套件，约 12 分钟
 node e2e/run-all.mjs --probes           # 连 6 个探针（版面 / 布局 / 配色 / 触屏拖列 / 跨团队写越权 / 控制台噪声）一起（控件探针 probe-ui 单独跑，见文末）
 node e2e/run-all.mjs --only admin-flow,review-matrix   # 只跑挑中的（改哪儿跑哪儿）
 node e2e/run-all.mjs --base http://localhost:5173 --api http://localhost:8080/api
@@ -48,7 +48,7 @@ node e2e/warm-frontend.mjs http://localhost:5173 1   # 第二个参数是项目 
   预热失败不该让整轮变红，该红的事由用例去红。
 - 它顺手会打印每个路由的首帧毫秒；看板忽然从 1.8s 变成 18s，说明该查前端依赖或磁盘了。
 
-当前清单（**17 套 197 条 + 4 探针**，另有 probe-ui.mjs / perf-probe.mjs / perf-write.mjs / query-probe.mjs / perf-multi-instance.mjs / perf-concurrent.mjs 六支单独跑的探针）：
+当前清单（**18 套 219 条 + 6 探针**，另有 probe-ui.mjs / perf-probe.mjs / perf-write.mjs / query-probe.mjs / perf-multi-instance.mjs / perf-concurrent.mjs 六支单独跑的探针）：
 
 | 套件 | 条数 | 覆盖 |
 |---|---|---|
@@ -62,7 +62,8 @@ node e2e/warm-frontend.mjs http://localhost:5173 1   # 第二个参数是项目 
 | `board-column-settings.mjs` | 21 | 看板列设置：改名不改语义 / 终态开关 / 新建列 / 有卡的列删不掉（v2.22.16；**没有带卡的列时自己造一张、收尾删**，v2.22.29 / BUG-205） |
 | `board-column-order.mjs` | 10 | 看板列顺序：拖列换顺序落库、刷新仍在、**卡片拖拽没被抢走**（v2.22.17；起点列只挑**非终态列里的任务卡**，v2.22.29——终态列里的卡拖出来会被验收门禁拒绝，看着像「把手抢了手势」） |
 | `sprint-plan-empty.mjs` | 6 | 迭代规划的空态说清三种原因并给出路（v2.22.1，BUG-122） |
-| `admin-flow.mjs` | 26 | 管理员视角（徽标/全员流/分页/筛选/趋势/抽屉/主题/权限/代提交） |
+| `admin-flow.mjs` | 26 | 管理员视角（徽标/全员流/分页/筛选/趋势/抽屉/主题/权限/代提交）；**空库里自己造锚点卡、收尾删**（v2.22.30 / BUG-215） |
+| `member-flow.mjs` | 22 | **普通成员主流程**（v2.22.31 / BUG-217）：自己注册 `zzmember…` + 管理员拉进团队，然后以他的身份走 登录 / 工作台 / 侧边栏（6 个管理入口都不该有）/ 项目列表 / 看板 / 界面新建任务 / 详情里评论 + 提交验收 / 收件箱 / 日历 / 团队页；再用接口验四条"不该能做"（全员视角 403 / 邀请成员 1103 / **删别人的卡 403** / 手打 `/admin/roles` 被弹回），最后**自己的卡删得掉**（200）、别人那张卡的详情里**数不到「删除」按钮** + 收尾删干净 |
 | `presence.mjs` | 4 | 在线人数按会话算 |
 | `presence-source-label.mjs` | 6 | 在线人数的口径写在界面上（「仅本实例」/ 共享两种口径，v2.21.0） |
 | `tour.mjs` | 12 | 新手引导（跳过/重播/Esc/**看板数据晚到也讲满 6 步**，BUG-185；**卡片在时少讲两步要红**，BUG-202）；**开场自己建一张卡、收尾自己删**（v2.22.29，BUG-205——以前靠别的用例留下的卡，库里干净了引导那两步就无从谈起） |
@@ -70,13 +71,15 @@ node e2e/warm-frontend.mjs http://localhost:5173 1   # 第二个参数是项目 
 | `xss-markdown.mjs` | 10 | Markdown 渲染 XSS（跑仓库真实源码） |
 | `authz.mjs` | 26 | 接口级越权（外人打各读接口必须 4xx） |
 
-**跟着 `run-all --probes` 一起跑的四支探针**（只出结论/数字；`--gate` 的控件探针单独跑，见文末）：
+**跟着 `run-all --probes` 一起跑的六支探针**（只出结论/数字；`--gate` 的控件探针单独跑，见文末）：
 
 | 探针 | 断言 | 覆盖 |
 |---|---|---|
 | `probe-text.mjs` | 12 页小字无真裁切 | 字号/行高在真实数据下的断行 |
 | `probe-layout.mjs` | 15 页 0 溢出 0 裁切 | 版面越界 |
 | `theme-audit.mjs` | 配色对比度 | 浅色/深色两套主题的文本对比 |
+| `cross-team-guard.mjs` | 17 | **跨团队的写接口**（v2.22.30）：注册一个不属于目标团队的外人，逐条打写接口要求全部被拒；同时用管理员打同样的接口要求全部成功（防止把门焊死）。`authz.mjs` 只打读接口，写路径以前一条用例都没有 |
+| `console-clean.mjs` | 2 | 控制台噪声（v2.22.30）：5 个页面 0 条违规。以前**每个页面**都在报 unload 权限策略违规，多到没人看 |
 | `probe-touch-drag.mjs` | 25 | **触屏手势四件事**（v2.22.21/22/24/29）：CDP 真触摸事件 touchStart/Move/End。① 桌面视口：长按拖列 → 顺序变、库里 `sort_order` 跟着变、收尾写回；② 移动视口（820×1000 + hasTouch）：横划列头 = 滚动而不是换列、长按 300ms 仍能换列（BUG-195）；③ 卡片段：轻扫卡片**不许**被拖走（BUG-197）、长按 300ms 拖卡能换列（以库为准），自建的卡收尾必删；④ **缺陷泳道段（v2.22.29）**：先关掉引导遮罩（否则点击/触摸都被吃掉）→ 切到「缺陷」Tab → 6 条泳道都渲染出来 → 轻扫缺陷卡 180px **不许**改状态 → 长按 300ms 拖到相邻泳道，库里 `bugStatus` 跟着变（相邻才合法：缺陷状态是单向门禁）；同时断言**投放区覆盖整条泳道**（列表 ≥100px，防 BUG-204 回退）。落点一律取**列表本体**（`.board__column-body` / `.bug-column-body`），不是整列的 box——拿整列算会落到列表外面，量出来就是「拖不动」的假缺陷 |
 
 > `probe-touch-drag` 的三个坑：① 必须先关新手引导（`driver-overlay` 会把触摸全吃掉，

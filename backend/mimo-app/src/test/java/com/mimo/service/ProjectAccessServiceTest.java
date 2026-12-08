@@ -154,6 +154,60 @@ class ProjectAccessServiceTest {
         assertThat(service().canManageProject(7L, 11L)).isTrue();
     }
 
+    /**
+     * BUG-217：`DELETE /issues/{id}` 以前只要求"能进这个项目"，团队里任何人都能删别人的卡，
+     * 而审批页的说明还写着"删任务不会直接生效"。下面四条锁住新口径：
+     * 负责人 / 创建人 / 项目负责人 / 团队管理员可删，别的普通成员不行。
+     */
+    @Test
+    void canDeleteIssueAllowsAssignee() {
+        Issue issue = issue(100L, 900L);
+        when(projectMapper.selectById(7L)).thenReturn(project());
+        when(teamService.isTeamMember(3L, 100L)).thenReturn(true);
+
+        service().requireCanDeleteIssue(issue, 100L);
+    }
+
+    @Test
+    void canDeleteIssueAllowsReporter() {
+        Issue issue = issue(900L, 100L);
+        when(projectMapper.selectById(7L)).thenReturn(project());
+        when(teamService.isTeamMember(3L, 100L)).thenReturn(true);
+
+        service().requireCanDeleteIssue(issue, 100L);
+    }
+
+    @Test
+    void canDeleteIssueAllowsProjectOwnerWhoIsNotAssignee() {
+        Project owned = project();
+        owned.setOwnerId(100L);
+        when(projectMapper.selectById(7L)).thenReturn(owned);
+        when(teamService.isTeamMember(3L, 100L)).thenReturn(true);
+        when(teamService.isTeamAdmin(3L, 100L)).thenReturn(false);
+
+        service().requireCanDeleteIssue(issue(900L, 901L), 100L);
+    }
+
+    @Test
+    void canDeleteIssueRejectsPlainTeammate() {
+        when(projectMapper.selectById(7L)).thenReturn(project());
+        when(teamService.isTeamMember(3L, 100L)).thenReturn(true);
+        when(teamService.isTeamAdmin(3L, 100L)).thenReturn(false);
+
+        assertThatThrownBy(() -> service().requireCanDeleteIssue(issue(900L, 901L), 100L))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("负责人、创建人或管理员");
+    }
+
+    private Issue issue(Long assigneeId, Long reporterId) {
+        Issue issue = new Issue();
+        issue.setId(42L);
+        issue.setProjectId(7L);
+        issue.setAssigneeId(assigneeId);
+        issue.setReporterId(reporterId);
+        return issue;
+    }
+
     private ProjectAccessService service() {
         return new ProjectAccessService(projectMapper, issueMapper, userMapper, teamService,
                 new AccessControlService(roleService, userMapper, teamMemberMapper));

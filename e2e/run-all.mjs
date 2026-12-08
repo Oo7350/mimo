@@ -66,6 +66,10 @@ const SUITES = [
   { file: "board-column-order.mjs", name: "看板列顺序", arg: BASE, kind: "suite" },
   { file: "sprint-plan-empty.mjs", name: "迭代空态", arg: BASE, kind: "suite" },
   { file: "admin-flow.mjs", name: "管理员视角", arg: BASE, kind: "suite" },
+  // 普通成员主流程（v2.22.31）：仓库里 17 套用例用的都是 admin / zhangsan / lisi，
+  // 而 zhangsan、lisi 在开发库里都是**团队管理员** —— "普通成员"这条路其实一直没人走过。
+  // 它自己注册账号、造两张卡（一张指派给自己、一张指派给别人），走完主流程后自己删干净。
+  { file: "member-flow.mjs", name: "普通成员主流程", arg: BASE, kind: "suite" },
   { file: "presence.mjs", name: "在线状态", arg: BASE, kind: "suite" },
   // 在线人数的"口径"是否写在界面上（KNOWN-002）：用拦截接口覆盖"仅本实例/跨实例"两种口径
   { file: "presence-source-label.mjs", name: "在线口径文案", arg: BASE, kind: "suite" },

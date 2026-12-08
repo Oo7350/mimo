@@ -77,15 +77,16 @@ public class IssueController {
     @DeleteMapping("/{id}")
     public Result<Void> delete(@PathVariable Long id, Authentication auth) {
         Long userId = getLongPrincipal(auth);
-        projectAccessService.requireIssue(id, userId);
-        Issue issue = issueMapper.selectById(id);
+        Issue issue = projectAccessService.requireIssue(id, userId);
+        // BUG-217：以前这里只验"能进这个项目"，团队里任何人都能删别人的卡。
+        // 口径 = 负责人 / 创建人 / 管理员，与"提交验收/验收"同一族（见 ProjectAccessService）。
+        projectAccessService.requireCanDeleteIssue(issue, userId);
         issueService.delete(id, userId);
-        if (issue != null) {
-            Project p = projectMapper.selectById(issue.getProjectId());
-            webhookDispatcher.dispatch("ISSUE_DELETED", issue.getProjectId(),
-                    p == null ? null : p.getTeamId(),
-                    java.util.Collections.singletonMap("issueId", id));
-        }
+        // requireIssue 拿不到就直接抛了，这里 issue 一定非空（以前那句 if (issue != null) 是死代码）
+        Project p = projectMapper.selectById(issue.getProjectId());
+        webhookDispatcher.dispatch("ISSUE_DELETED", issue.getProjectId(),
+                p == null ? null : p.getTeamId(),
+                java.util.Collections.singletonMap("issueId", id));
         return Result.successMessage("删除成功");
     }
 
