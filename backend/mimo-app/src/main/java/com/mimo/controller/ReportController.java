@@ -28,13 +28,20 @@ public class ReportController {
     @PostMapping("/generate")
     public Result<ReportVO> generateDraft(@Valid @RequestBody CreateRequest request, Authentication auth) {
         Long userId = getLongPrincipal(auth);
+        // v2.22.30（BUG-210）：草稿正文会把该项目**全部**任务的编号与标题拼进 Markdown，
+        // 却不校验项目归属 —— 换个 projectId 就能读到别人团队的任务清单。
+        projectAccessService.requireProject(request.getProjectId(), userId);
         return Result.success(reportService.generateDraft(request, userId));
     }
 
     @PutMapping
     public Result<ReportVO> updateContent(@Valid @RequestBody UpdateRequest request, Authentication auth) {
         Long userId = getLongPrincipal(auth);
-        return Result.success(reportService.updateContent(request, userId));
+        // v2.22.30（BUG-210）：同 Controller 的 submit / getById 都 assertReportOwner，
+        // 只有"改正文"不看人 —— 任何登录用户知道报告 id 就能覆盖别人写好的报告。
+        assertReportOwner(request.getId(), userId);
+        reportService.updateContent(request, userId);
+        return Result.success(reportService.getById(request.getId()));
     }
 
     @PutMapping("/{id}/submit")

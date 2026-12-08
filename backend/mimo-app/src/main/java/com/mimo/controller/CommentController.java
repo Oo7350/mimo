@@ -29,6 +29,10 @@ public class CommentController {
     @AuditLog(targetType = "'COMMENT'", targetId = "#result.data.id", action = "'CREATE'", detail = "'添加评论到任务#' + #request.issueId")
     public Result<CommentVO> create(@Valid @RequestBody CreateRequest request, Authentication auth) {
         Long userId = getLongPrincipal(auth);
+        // v2.22.30（BUG-209）：列表要求 requireIssue，创建评论却不校验 ——
+        // 外人可以对别人团队的任务刷评论，并借 NotificationService 给该任务指派人
+        // 持续推站内信/邮件（既是越权写，也是一条骚扰通道）。
+        projectAccessService.requireIssue(request.getIssueId(), userId);
         return Result.success(commentService.create(request, userId));
     }
 

@@ -13,16 +13,41 @@
       @close="highlightId = null"
     />
 
-    <el-tabs v-model="activeTab" @tab-change="fetchData">
+    <el-tabs v-model="activeTab" @tab-change="onTabChange">
       <el-tab-pane label="待审批" name="pending">
+        <!--
+          读不出来 ≠ 没有请求（v2.22.30 / BUG-207）。
+          以前 fetchData 把两个接口塞进一个 Promise.all，还配一个空 catch：
+          普通成员调 /approvals/pending 必然 403，于是「待审批」和「我的申请」**同时**被丢掉，
+          界面显示"你还没提过审批请求"——而他其实提过 100 条。空状态在撒谎。
+        -->
+        <div v-if="pendingError" class="approval-page__error">
+          <el-alert
+            type="error"
+            show-icon
+            :closable="false"
+            title="待审批列表没读出来（不是「没有请求」）"
+            :description="pendingError"
+          />
+          <el-button size="small" type="primary" plain @click="fetchPending">重试</el-button>
+        </div>
+
         <el-table
+          v-else
           :data="pendingList"
-          v-loading="loading"
+          v-loading="pendingLoading"
           :row-class-name="highlightRowClass"
         >
           <!-- 表格空态也要说清"这条流程长什么样"，不能只写"暂无" -->
           <template #empty>
             <EmptyGuide
+              v-if="pendingDenied"
+              :icon="Stamp"
+              title="你是普通成员，没有待审批的请求"
+              reason="删项目、删任务这类动到别人东西的操作，会先提交给你所在团队的管理员，由他们通过或拒绝。你提交过的每一条都能在「我的申请」里看到进度。"
+            />
+            <EmptyGuide
+              v-else
               :icon="Stamp"
               title="现在没有需要你审批的请求"
               reason="别人删项目、删任务这类敏感操作会先落到这里，由你通过或拒绝；处理完会通知申请人。你所在的团队/项目里有人提请求时，这里会自动出现。"
@@ -35,6 +60,7 @@
               <el-tag size="small">{{ typeLabel(row.targetType) }}</el-tag>
             </template>
           </el-table-column>
+          <el-table-column prop="teamName" label="团队" width="120" />
           <el-table-column label="时间" width="160">
             <template #default="{ row }">{{ formatTime(row.createdAt) }}</template>
           </el-table-column>
@@ -48,7 +74,19 @@
       </el-tab-pane>
 
       <el-tab-pane label="我的申请" name="mine">
-        <el-table :data="myList" v-loading="loading">
+        <!-- 同理：这里读失败也不能显示成"你还没提过" -->
+        <div v-if="myError" class="approval-page__error">
+          <el-alert
+            type="error"
+            show-icon
+            :closable="false"
+            title="你的申请列表没读出来（不是「你没提过」）"
+            :description="myError"
+          />
+          <el-button size="small" type="primary" plain @click="fetchMine">重试</el-button>
+        </div>
+
+        <el-table v-else :data="myList" v-loading="myLoading">
           <template #empty>
             <EmptyGuide
               :icon="DocumentChecked"
@@ -84,6 +122,8 @@
 import { ref, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
 import { getPendingApprovals, getAllPendingApprovals, getMyApprovals, approveRequest, rejectRequest } from '@/api/approval'
+import { getMyTeams } from '@/api/team'
+import { useUserStore } from '@/store/user'
 import PageHeader from '@/components/common/PageHeader.vue'
 import EmptyGuide from '@/components/common/EmptyGuide.vue'
 import { Stamp, DocumentChecked } from '@element-plus/icons-vue'
@@ -91,11 +131,18 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { formatRelativeTime } from '@/utils/constants'
 
 const route = useRoute()
+const userStore = useUserStore()
 
 const activeTab = ref('pending')
-const loading = ref(false)
+const pendingLoading = ref(false)
+const myLoading = ref(false)
 const pendingList = ref<any[]>([])
 const myList = ref<any[]>([])
+/** 「读取失败」与「真的没有」必须分开：前者要能重试并说明原因，后者才是空状态 */
+const pendingError = ref('')
+const myError = ref('')
+/** 普通成员：后端明确拒绝他看待审批（不是空，是没这个权限） */
+const pendingDenied = ref(false)
 
 /** 通知里带过来的审批 id，用来高亮那一行（通知点击 → /admin/approvals?id=…） */
 const highlightId = ref<number | null>(
@@ -116,20 +163,86 @@ function typeLabel(t: string) {
 
 function formatTime(s: string) { return formatRelativeTime(s) }
 
-async function fetchData() {
-  loading.value = true
+/** 把请求层抛出来的错误压成一句人话（接口有时只给 message，有时给 response.data.message） */
+function describeError(e: any): string {
+  return (
+    e?.response?.data?.message ||
+    e?.response?.data?.msg ||
+    e?.message ||
+    '未知错误'
+  )
+}
+
+/**
+ * 待审批：按后端给的作用域取。
+ *
+ * - `SYSTEM`（系统管理员）：`GET /approvals/pending`，全员的那一份。
+ * - `TEAM`（团队管理员）：`GET /approvals/team/{id}/pending`，一个团队一份。
+ *   以前这里无脑调系统管理员接口，团队管理员必然被 403 挡住，偏偏页面又是给团队管理员用的。
+ * - `NONE`（普通成员）：不发请求，直接把"为什么你没有"讲清楚。
+ */
+async function fetchPending() {
+  pendingLoading.value = true
+  pendingError.value = ''
+  pendingDenied.value = false
   try {
-    const [p, m] = await Promise.all([getAllPendingApprovals(), getMyApprovals()])
-    pendingList.value = p.data || []
-    myList.value = m.data || []
-  } catch { /* */ }
-  finally { loading.value = false }
+    if (userStore.adminScope === 'SYSTEM') {
+      const r = await getAllPendingApprovals()
+      pendingList.value = r.data || []
+      return
+    }
+    if (userStore.adminScope === 'NONE') {
+      pendingList.value = []
+      pendingDenied.value = true
+      return
+    }
+    // 团队管理员的团队可能有好几个：逐个问，后端对"我不是这个团队审批人"的会 403，跳过即可
+    const teams = (await getMyTeams()).data || []
+    const merged = new Map<number, any>()
+    let readable = 0
+    for (const t of teams) {
+      try {
+        const r = await getPendingApprovals(t.id)
+        readable += 1
+        ;(r.data || []).forEach((a: any) => merged.set(a.id, a))
+      } catch {
+        /* 这个团队我不是审批人 —— 不是错误，跳过去问下一个 */
+      }
+    }
+    pendingList.value = [...merged.values()]
+    pendingDenied.value = readable === 0
+  } catch (e: any) {
+    pendingError.value = describeError(e)
+    pendingList.value = []
+  } finally {
+    pendingLoading.value = false
+  }
+}
+
+/** 我的申请：独立请求、独立报错。它的成败不该被"待审批"连坐 */
+async function fetchMine() {
+  myLoading.value = true
+  myError.value = ''
+  try {
+    const r = await getMyApprovals()
+    myList.value = r.data || []
+  } catch (e: any) {
+    myError.value = describeError(e)
+    myList.value = []
+  } finally {
+    myLoading.value = false
+  }
+}
+
+function onTabChange(name: string | number) {
+  if (name === 'pending') fetchPending()
+  else fetchMine()
 }
 
 async function handleApprove(row: any) {
   await approveRequest(row.id)
   ElMessage.success('已通过')
-  fetchData()
+  fetchPending()
 }
 
 async function handleReject(row: any) {
@@ -137,15 +250,26 @@ async function handleReject(row: any) {
   if (reason === null) return
   await rejectRequest(row.id, reason || '管理员拒绝')
   ElMessage.info('已拒绝')
-  fetchData()
+  fetchPending()
 }
 
-onMounted(fetchData)
+onMounted(() => {
+  fetchPending()
+  fetchMine()
+})
 </script>
 
 <style scoped>
 .approval-page__from-notif {
   margin-bottom: 12px;
+}
+
+.approval-page__error {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 4px 0 12px;
 }
 
 /* 通知带来的那条请求：用左侧色条 + 淡背景标出来，不刺眼但能一眼找到 */

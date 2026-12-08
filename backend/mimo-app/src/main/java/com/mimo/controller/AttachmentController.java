@@ -36,6 +36,10 @@ public class AttachmentController {
             @RequestParam MultipartFile file,
             Authentication auth) throws IOException {
         Long userId = getLongPrincipal(auth);
+        // v2.22.30（BUG-209）：写路径漏了鉴权 —— 同文件的 listByIssue / download / delete
+        // 都 requireIssue，只有上传完全不看 issueId 的归属。外人只要猜到 issueId（自增，很容易遍历）
+        // 就能把文件挂到别人团队的任务上：污染对方附件列表、占对方磁盘。
+        projectAccessService.requireIssue(issueId, userId);
         return Result.success(attachmentService.upload(issueId, userId, file));
     }
 

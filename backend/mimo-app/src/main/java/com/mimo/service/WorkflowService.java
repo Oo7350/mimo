@@ -543,6 +543,13 @@ public class WorkflowService {
 
     /** 删除工作流 */
     @Transactional
+    /** 工作流属于哪个项目（删除前校验归属用）。v2.22.30 / BUG-209 */
+    public Long getProjectIdOf(Long workflowId) {
+        Workflow workflow = workflowMapper.selectById(workflowId);
+        if (workflow == null) throw new BusinessException(ResultCode.NOT_FOUND, "工作流不存在");
+        return workflow.getProjectId();
+    }
+
     public void deleteWorkflow(Long workflowId) {
         workflowMapper.deleteById(workflowId);
     }

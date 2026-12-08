@@ -213,6 +213,15 @@ public class BoardService {
         Long oldColumnId = issue.getColumnId();
         String oldStatus = issue.getStatus();
 
+        // v2.22.30（BUG-211）：先确认目标列是这个项目的列，再谈工作流。
+        // 顺序是有意的：列都不属于本项目时，validateTransition 会按"本项目没有这条转换"报一句
+        // 让人摸不着头脑的错，甚至直接放行（项目还没配工作流时），最后把卡写进别人项目的列。
+        BoardColumn targetColumn = boardColumnMapper.selectById(targetColumnId);
+        if (targetColumn == null) throw new BusinessException(ResultCode.NOT_FOUND, "看板列不存在");
+        if (!java.util.Objects.equals(targetColumn.getProjectId(), issue.getProjectId())) {
+            throw new BusinessException(ResultCode.BAD_REQUEST, "看板列不属于这个任务所在的项目");
+        }
+
         // 工作流校验：如果项目定义了该类型的工作流，检查转换是否合法
         workflowService.validateTransition(issue, oldColumnId, targetColumnId, operatorId);
 
@@ -237,7 +246,7 @@ public class BoardService {
         issue.setSortOrder(sortOrder);
 
         // 同步 status 字段（STORY/TASK）和 bugStatus 字段（BUG）
-        BoardColumn targetCol = boardColumnMapper.selectById(targetColumnId);
+        BoardColumn targetCol = targetColumn;
         if (targetCol != null) {
             if (isTerminalColumn(targetCol)) {
                 enforceReviewGate(issue);

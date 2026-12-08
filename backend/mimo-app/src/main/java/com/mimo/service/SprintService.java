@@ -217,6 +217,14 @@ public class SprintService {
     public void addIssueToSprint(Long issueId, Long sprintId) {
         Issue issue = issueMapper.selectById(issueId);
         if (issue == null) throw new BusinessException(ResultCode.NOT_FOUND);
+        // v2.22.30（BUG-211）：路径里 issueId 在前、sprintId 在后，而调用方只校验了
+        // "调用者对 sprint 的项目有权限"。于是管得住自己的迭代，就能改任意任务的 sprintId：
+        // 那张卡从原项目的排期里消失，却出现在别人的燃尽图/速度图上（跨团队数据破坏）。
+        Sprint sprint = sprintMapper.selectById(sprintId);
+        if (sprint == null) throw new BusinessException(ResultCode.SPRINT_NOT_FOUND);
+        if (!java.util.Objects.equals(issue.getProjectId(), sprint.getProjectId())) {
+            throw new BusinessException(ResultCode.FORBIDDEN, "任务和迭代不在同一个项目里");
+        }
         issue.setSprintId(sprintId);
         issueMapper.updateById(issue);
         RowCaches.invalidateAll(); // 行缓存：写完就清，别让同一请求里的读拿到旧行

@@ -57,6 +57,11 @@ public class WorkflowController {
     /** 删除工作流 */
     @DeleteMapping("/{workflowId}")
     public Result<Void> deleteWorkflow(@PathVariable Long workflowId, Authentication auth) {
+        // v2.22.30（BUG-209）：删除是同一 Controller 里唯一不看 auth 的端点（其余 5 个都
+        // assertTeamMember）。它比"少一条工作流"严重得多：WorkflowService#validateTransition
+        // 在"项目没有激活工作流"时直接放行一切转换 —— 删掉别人的工作流，等于顺手把对方的
+        // 状态机门锁拆了，之后任何状态跳变、跨列拖动都不再被拦。
+        assertTeamMember(workflowService.getProjectIdOf(workflowId), auth);
         workflowService.deleteWorkflow(workflowId);
         return Result.successMessage("删除成功");
     }

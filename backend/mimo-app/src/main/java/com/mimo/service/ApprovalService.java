@@ -51,6 +51,12 @@ public class ApprovalService {
             throw new BusinessException(ResultCode.FORBIDDEN, "您不是该团队成员");
         }
 
+        // v2.22.30（BUG-211）：审批单里的 teamId 和 dataJson.projectId 以前互不校验。
+        // 于是可以在**自己**的团队里提一条「删除项目 <别人团队项目的 id>」：审批人看到的是一条
+        // 本团队的普通申请，点"通过"就真把别人团队的项目删了（含它的看板列与全部任务）。
+        // 这是典型的混淆代理 —— 审批人没做错任何事，错在这张单子没人核对归属。
+        requireTargetBelongsToTeam(dto);
+
         ApprovalRequest request = new ApprovalRequest();
         request.setTeamId(dto.getTeamId());
         request.setProjectId(dto.getProjectId());
@@ -63,6 +69,30 @@ public class ApprovalService {
         approvalRequestMapper.insert(request);
 
         return toVO(request);
+    }
+
+    /**
+     * 审批单里的目标对象必须属于这张单子的团队（v2.22.30 / BUG-211）。
+     *
+     * <p>只认 dataJson 里的 {@code projectId}（会带它的是删项目/改项目/加成员这类）。
+     * 没有这个字段就放行 —— 认领任务、建项目这类本来就不带项目归属。
+     */
+    private void requireTargetBelongsToTeam(ApprovalRequestDTO dto) {
+        if (dto.getDataJson() == null || dto.getDataJson().isEmpty()) return;
+        Long projectId;
+        try {
+            com.fasterxml.jackson.databind.JsonNode node =
+                    new com.fasterxml.jackson.databind.ObjectMapper().readTree(dto.getDataJson());
+            if (node == null || !node.hasNonNull("projectId")) return;
+            projectId = node.get("projectId").asLong();
+        } catch (Exception e) {
+            throw new BusinessException(ResultCode.BAD_REQUEST, "审批数据格式不正确");
+        }
+        Project project = projectMapper.selectById(projectId);
+        if (project == null) throw new BusinessException(ResultCode.PROJECT_NOT_FOUND);
+        if (!java.util.Objects.equals(project.getTeamId(), dto.getTeamId())) {
+            throw new BusinessException(ResultCode.FORBIDDEN, "这个项目不属于该团队，无法发起审批");
+        }
     }
 
     /**

@@ -125,14 +125,22 @@ const routes: RouteRecordRaw[] = [
         component: () => import("@/views/IssueRedirect.vue"),
       },
       {
+        // v2.22.30（BUG-207）：这条路由以前**没有** requiresPermission，
+        // 而侧边栏按 level.manage 藏它 —— 于是普通成员手打 /admin/levels 能看到整页
+        // L1~L4 卡片（只有数据请求被后端 403 挡住），页面半开着。守卫要和菜单同口径。
         path: "admin/levels",
         name: "LevelManage",
         component: () => import("@/views/LevelManage.vue"),
+        meta: { requiresPermission: "level.manage" },
       },
       {
+        // 审批管理是"管理员 ∪ 团队管理员"的页面：团队管理员不在 RBAC 的 approval.manage 里，
+        // 但后端明确允许他们审批本团队的请求（GET /approvals/team/{id}/pending）。
+        // 只按 approval.manage 拦会把团队管理员弹回工作台，菜单和页面对不上。
         path: "admin/approvals",
         name: "ApprovalList",
         component: () => import("@/views/ApprovalList.vue"),
+        meta: { requiresManager: true },
       },
       {
         path: "admin/roles",
@@ -141,22 +149,26 @@ const routes: RouteRecordRaw[] = [
         meta: { requiresPermission: "role.manage" },
       },
       {
+        // v2.22.30（BUG-207）：这三条的守卫码以前一律写 role.manage，和侧边栏用的
+        // audit.log.view / settings.manage 不一致 —— 只有 settings.manage 的账号菜单里看得见
+        // 「Webhook 集成」，点进去却被弹回工作台并提示「无访问权限：role.manage」。
+        // 菜单按哪个码显示，守卫就按哪个码放行。
         path: "admin/audit-logs",
         name: "AuditLogs",
         component: () => import("@/views/AuditLogs.vue"),
-        meta: { requiresPermission: "role.manage" },
+        meta: { requiresPermission: "audit.log.view" },
       },
       {
         path: "admin/webhooks",
         name: "Webhooks",
         component: () => import("@/views/Webhooks.vue"),
-        meta: { requiresPermission: "role.manage" },
+        meta: { requiresPermission: "settings.manage" },
       },
       {
         path: "admin/email-send-logs",
         name: "EmailSendLogs",
         component: () => import("@/views/EmailSendLogs.vue"),
-        meta: { requiresPermission: "role.manage" },
+        meta: { requiresPermission: "settings.manage" },
       },
     ],
   },
@@ -183,6 +195,19 @@ router.beforeEach(async (to, _from, next) => {
   if (!requiresAuth && userStore.token) {
     next({ name: "Dashboard" });
     return;
+  }
+
+  // 管理者级入口（v2.22.30 / BUG-207）：只认后端给的 adminScope（SYSTEM / TEAM / NONE），
+  // 不自己拼权限码 —— 团队管理员的身份在后端才算得准，前端自己算会漏掉旧字段兜底的那种。
+  if (to.meta.requiresManager) {
+    // 刷新页面时 token 在 localStorage 里、userInfo 还是空的：不等一次 `GET /auth/profile`，
+    // adminScope 会退回 "NONE"，**管理员自己**也会被弹回工作台（第一版就是这么错的，量出来的）。
+    if (!userStore.userInfo) await userStore.fetchUserInfo();
+    if (userStore.adminScope === "NONE") {
+      ElMessage.error("无访问权限：审批管理只对管理员与团队管理员开放");
+      next({ name: "Dashboard" });
+      return;
+    }
   }
 
   // 权限码检查

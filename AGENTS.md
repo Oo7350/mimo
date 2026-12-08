@@ -391,6 +391,8 @@ node e2e/run-all.mjs --probes                                                   
 
 | 决定 | 具体做法 | 为什么 | 代价 / 边界 |
 |---|---|---|---|
+| **写接口必须校验"被写的那个对象"的归属** | 除了"你有没有这个项目的权限"，还要校验"这个列/迭代/任务/项目是不是这个项目/团队的"：`requireColumnOfProject`、`issue.projectId == sprint.projectId`、审批的 `teamId` 与 `dataJson.projectId` 一致性 | v2.22.30 一量就是 7 个洞。模式都一样：**校验的是路径里那个"我有权限的对象"，而不是真正被写的对象**。最重的一条是"在自己团队提一条审批就能删掉别人团队的项目"（混淆代理） | `e2e/cross-team-guard.mjs` 盯着：外人打写接口必须全被拒，管理员打同样接口必须全成功（别把门焊死） |
+| **守卫必须等用户信息到位再判权限** | `requiresManager` / `requiresPermission` 这类守卫先 `await userStore.fetchUserInfo()`（或等权限 store），再读 `adminScope` | v2.22.30 第一版直接读 `adminScope`，刷新页面时 `userInfo` 还是空的 → 退回 `"NONE"`，**管理员自己也被弹回工作台** | 多一次 `/auth/profile`（同一个请求内已缓存）；不要在前端自己拼权限码去"兜" |
 | **不建数据库外键** | 只有 `announcements/issues/projects/teams/users/user_email_accounts` 走逻辑删除（`deleted`），其余物理删除；引用关系由应用层保证 | MyBatis-Plus 逻辑删除与外键约束冲突：删项目会撞一串 FK 错误 | 可能出现孤儿行 → 用 `tools/integrity-check.sql` 体检（本轮 BUG-104 就是它扫出来的） |
 | **消息出口只有一个类** | 所有下行消息走 `WebSocketService` → `RealtimeBridge`（`LocalRealtimeBridge` / `RedisRealtimeBridge`），业务代码不直接碰 `SimpMessagingTemplate` | 改造 KNOWN-002 时只要换这一层，20 个调用点一个都不用改；也才可能"每个浏览器只收一次" | 新消息必须走这个出口，绕过它就等于只发本实例 |
 | **Redis 是可选能力，连不上不影响启动** | `mimo.realtime.store=auto` 时启动探一次 Redis（300ms）：通就用 Redis，不通就用进程内；`RedisAutoConfiguration` **仍然排除**，连接工厂自己建 | 多实例共享是可选增强，不该让"没装 Redis 的开发机"起不来；自己建工厂也顺手避免 Spring Data Redis 仓库自动配置去要一个 `redisTemplate` bean | 两套实现要各自维护；`RealtimeRedisConfig` / `RealtimeLocalConfig` 靠互斥条件装配（`RedisReachableCondition` + 取反版） |
@@ -832,6 +834,34 @@ All v2.15 AI roadmap items are implemented. Future work may replace the lexical 
   多实例部署需要共享 Redis，否则在线人数与实时消息各算各的（接口会如实下发 `presenceShared=false`，界面写「仅本实例」）。
 
 ## Version History
+
+### v2.22.30 — 双账号走查：写接口不查归属的七个洞（BUG-207~214）(2026-12-09)
+
+**任务**：用户点的「整理这几天 + 看有没有潜在 bug + 以管理员账号和普通账号分别跑一下流程」。
+
+1. **先补尺子**：`e2e/authz.mjs` 的 26 条**全是读接口**（换个 projectId 能不能看到别人的看板/Wiki/任务），
+   写路径一条都没有。新增 `e2e/cross-team-guard.mjs`（16 条）：注册一个不属于目标团队的外人，
+   逐条打写接口**要求全部被拒**，同时用管理员打同样的接口**要求全部成功**（防止把门焊死）。
+2. **一量就红 9 个检查点**（修之前 5/14）：上传附件 / 写评论 / 删工作流 / 生成别人项目的报告草稿
+   （正文里带着对方全部任务标题）/ 改别人的报告正文 / 跨项目列 / 跨项目迭代 /
+   审批单 `teamId` 与 `dataJson.projectId` 互不校验（**在自己团队提一条审批，就能删掉别人团队的项目**）。
+3. **修法**：三个 Controller 补 `requireIssue` / `assertTeamMember`；报告补 `requireProject` + `assertReportOwner`；
+   `IssueService` / `BoardService` 统一走新加的 `requireColumnOfProject`；`SprintService#addIssueToSprint`
+   校验 `issue.projectId == sprint.projectId`；审批创建 + 执行两道门校验目标项目归属团队。
+   修完 **14/14**（含 1b/2b/5b 三条"管理员照常能用 / 数据没被动过"的对照点）。
+4. **另外三条实测缺陷**：BUG-212 删项目后同 Key 重建返回 500（`exists()` 被逻辑删除绕过，
+   改用 `ProjectMapper#selectAllKeysIncludingDeleted()`，500 → 可读的 409）；BUG-213 两张故事互设父级后
+   任务列表**永久 500**（`StackOverflowError` 是 `Error`，全局处理器接不住；写入侧拒绝成环 +
+   读取侧 `visiting` 兜底）；BUG-214 新邀成员首页说"你还没有项目"（`inviteMember` 只插 `team_members`，
+   而首页仪表盘按 `project_members` 算，两套口径不同步；邀请/移除都补上了同步）。
+5. **前端（BUG-207 / BUG-208）**：`ApprovalList.vue` 按 `adminScope` 取数（团队管理员以前必然 403，
+   而 `Promise.all` 会把两个标签页一起丢空，页面说"你还没提过"而实际有 100 条）；
+   `/admin/levels` 补 `requiresPermission: level.manage`；三条管理路由的守卫码与菜单用的权限码对齐；
+   侧边栏「审批管理」对团队管理员可见（后端本来就允许，只是前端藏了入口）；
+   每个页面的 unload 权限策略违规用 `Permissions-Policy: unload=(self)`（**vite 与 nginx 两边都加**）消掉。
+6. **数字**：后端单测 323 → **324**（40 个类）；e2e 17 套 **197** + **6 探针**
+   （新增「跨团队写越权」16 条、「控制台噪声」2 条）；`buglog_stats --check` 一致（BUG **214** / KNOWN 0）；
+   `node e2e/run-all.mjs --probes` 全绿。
 
 ### v2.22.29 — 空列和空泳道那片「暂无」，根本不是投放区（BUG-204）(2026-12-10)
 

@@ -400,9 +400,29 @@ class BoardServiceTest {
     private BoardColumn column(Long id, String name) {
         BoardColumn column = new BoardColumn();
         column.setId(id);
+        // v2.22.30（BUG-211）：moveIssue 现在先校验"目标列属于这个任务的项目"，
+        // 用例里的列必须带上 projectId（issue() 用的是项目 3），否则会被这道守卫拦下。
+        column.setProjectId(3L);
         column.setName(name);
         column.setSortOrder(0);
         return column;
+    }
+
+    /** 拖到别的项目的列：以前照写，卡片从看板上消失；现在必须被拒（v2.22.30 / BUG-211） */
+    @Test
+    void shouldRejectMoveToColumnOfAnotherProject() {
+        Issue issue = issue("STORY");
+        when(issueMapper.selectById(10L)).thenReturn(issue);
+        BoardColumn foreign = column(7L, "别的项目的列");
+        foreign.setProjectId(3L + 100L);
+        when(boardColumnMapper.selectById(7L)).thenReturn(foreign);
+
+        assertThatThrownBy(() -> service().moveIssue(10L, 7L, 0, 9L))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("不属于这个任务所在的项目");
+
+        verify(issueMapper, never()).updateById(any());
+        verify(workflowService, never()).validateTransition(any(Issue.class), anyLong(), anyLong(), anyLong());
     }
 
     private User user(Long id, String username) {

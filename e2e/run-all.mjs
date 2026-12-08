@@ -79,6 +79,11 @@ const SUITES = [
   // 触屏能不能拖列（v2.22.21）：用真的触摸事件（CDP），不是鼠标事件伪装。
   // 它自己会关掉新手引导——遮罩会把触摸事件吃掉，第一版就是这么误判的。
   { file: "probe-touch-drag.mjs", name: "触屏拖列", arg: BASE, kind: "probe" },
+  // 跨团队的**写**接口（v2.22.30）：authz.mjs 一直只打读接口，写路径从没量过 ——
+  // 一量就发现上传附件/写评论/删工作流/改别人报告/跨项目列/审批混淆代理全都不校验归属。
+  { file: "cross-team-guard.mjs", name: "跨团队写越权", arg: BASE, kind: "probe" },
+  // 控制台噪声（v2.22.30）：以前**每个页面**都报 unload 权限策略违规，多到没人看。
+  { file: "console-clean.mjs", name: "控制台噪声", arg: BASE, kind: "probe" },
 ];
 
 const selected = SUITES.filter((s) => {

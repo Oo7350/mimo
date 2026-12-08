@@ -174,6 +174,41 @@ public class IssueService {
                 changeReason == null || changeReason.isBlank() ? "变更申请已通过" : changeReason);
     }
 
+    /**
+     * 列必须属于这个任务所在的项目（v2.22.30 / BUG-211）。
+     *
+     * <p>缺了这条校验会出现两种"看起来像丢数据"的故障：把卡写到别的项目的列里，看板按本项目
+     * 的列分组渲染，于是这张卡哪一列都不在（数据还在库里，用户以为丢了）；拖卡时
+     * shiftSortOrdersFrom 还会去 UPDATE 别人项目的 issues 行（跨项目写）。
+     */
+    /**
+     * 拒绝把任务挂到自己的子孙下面（v2.22.30 / BUG-213）。
+     *
+     * <p>顺着 parentId 往上走，撞到自己就说明这次写入会成环。深度上限 50 既防止脏数据里的
+     * 长链拖慢更新，也避免"库已经成环"时这里自己转不出来。
+     */
+    private void requireAcyclicParent(Long issueId, Long parentId) {
+        if (issueId == null || parentId == null) return;
+        Long cursor = parentId;
+        int hops = 0;
+        while (cursor != null && hops++ < 50) {
+            if (java.util.Objects.equals(cursor, issueId)) {
+                throw new BusinessException(ResultCode.BAD_REQUEST,
+                        "不能把任务挂到它自己的子任务下面（父子关系会成环）");
+            }
+            Issue parent = issueMapper.selectById(cursor);
+            cursor = parent == null ? null : parent.getParentId();
+        }
+    }
+
+    private void requireColumnOfProject(Long columnId, Long projectId) {
+        BoardColumn column = boardColumnMapper.selectById(columnId);
+        if (column == null) throw new BusinessException(ResultCode.NOT_FOUND, "看板列不存在");
+        if (!java.util.Objects.equals(column.getProjectId(), projectId)) {
+            throw new BusinessException(ResultCode.BAD_REQUEST, "看板列不属于这个任务所在的项目");
+        }
+    }
+
     private void updateInternal(UpdateRequest request, Long operatorId, boolean allowGovernedChanges,
                                 String versionSource, String changeSummary) {
         Issue issue = issueMapper.selectById(request.getId());
@@ -195,7 +230,13 @@ public class IssueService {
         if (request.getPriority() != null) issue.setPriority(request.getPriority());
         if (request.getAssigneeId() != null) issue.setAssigneeId(request.getAssigneeId());
         if (request.getSprintId() != null) issue.setSprintId(request.getSprintId());
-        if (request.getColumnId() != null) issue.setColumnId(request.getColumnId());
+        if (request.getColumnId() != null) {
+            // v2.22.30（BUG-211）：以前谁都不查"这一列是不是本项目的列"。写成别的项目的列之后，
+            // 看板按"本项目的列"分组渲染，这张卡在任何一列里都找不到 —— 数据还在库里，
+            // 用户看到的是"我的卡丢了"。更糟的是拖卡时 shiftSortOrdersFrom 会去 UPDATE 别人项目的行。
+            requireColumnOfProject(request.getColumnId(), issue.getProjectId());
+            issue.setColumnId(request.getColumnId());
+        }
         if (request.getDueDate() != null) issue.setDueDate(request.getDueDate());
         if (request.getStoryPoints() != null) issue.setStoryPoints(request.getStoryPoints());
         if (request.getSeverity() != null) issue.setSeverity(request.getSeverity());
@@ -217,6 +258,11 @@ public class IssueService {
             if (parent == null || !"STORY".equals(parent.getType())) {
                 throw new BusinessException(ResultCode.BAD_REQUEST, "父级必须是一个故事(STORY)");
             }
+            // v2.22.30（BUG-213）：以前只校验"父级是 STORY"，不校验会不会成环。
+            // 两张 STORY 互设 parentId 两次普通更新就能做到，之后一次列表查询就无限递归成
+            // StackOverflowError —— 那是 Error，全局异常处理器接不住，接口 500，而且只要数据
+            // 还在就一直是 500（任务列表、看板、工作台全废）。
+            requireAcyclicParent(issue.getId(), request.getParentId());
             issue.setParentId(request.getParentId());
         }
         // BUG fields
@@ -610,6 +656,8 @@ public class IssueService {
         Map<Long, List<IssueLabelVO>> labelMap;
         Map<Long, Issue> parentMap;
         Map<Long, List<Issue>> childrenMap;
+        /** 正在递归的 STORY 链（防父子成环爆栈，v2.22.30 / BUG-213） */
+        java.util.Set<Long> visiting = new HashSet<>();
     }
 
     private BatchContext buildBatchContext(List<Issue> issues) {
@@ -740,8 +788,15 @@ public class IssueService {
         // Sub-tasks (for STORY)
         if ("STORY".equals(issue.getType())) {
             List<Issue> children = ctx.childrenMap.get(issue.getId());
-            if (children != null && !children.isEmpty()) {
-                vo.setSubTasks(children.stream().map(c -> toVO(c, ctx)).collect(Collectors.toList()));
+            if (children != null && !children.isEmpty() && ctx.visiting.add(issue.getId())) {
+                // v2.22.30（BUG-213）：写入侧已经拒绝成环，这里是读取侧兜底 ——
+                // 库里可能已经有环（历史数据/直接改库），而递归爆栈会让整个接口 500。
+                // visiting 记录"这一支已经在栈上"，遇到重复节点就停，环不再放大。
+                try {
+                    vo.setSubTasks(children.stream().map(c -> toVO(c, ctx)).collect(Collectors.toList()));
+                } finally {
+                    ctx.visiting.remove(issue.getId());
+                }
             }
         }
 

@@ -7,6 +7,8 @@ import com.mimo.common.ResultCode;
 import com.mimo.dto.ProjectDTO;
 import com.mimo.dto.ProjectDTO.ProjectVO;
 import com.mimo.entity.ApprovalRequest;
+import com.mimo.entity.Project;
+import com.mimo.mapper.ProjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -32,6 +34,7 @@ import java.util.Map;
 public class ApprovalExecutionService {
 
     private final ProjectService projectService;
+    private final ProjectMapper projectMapper;
     private final IssueClaimService issueClaimService;
     private final ObjectMapper objectMapper;
 
@@ -106,6 +109,13 @@ public class ApprovalExecutionService {
         Number projectIdNum = (Number) data.get("projectId");
         if (projectIdNum == null) {
             throw new BusinessException(ResultCode.BAD_REQUEST, "审批数据缺少 projectId");
+        }
+        // v2.22.30（BUG-211）：创建时已经拦过归属，这里是第二道门 —— 因为"真动手"的地方是这里，
+        // 而 dataJson 是历史数据也可能被直接改库塞进来。口径：目标项目必须属于这张单子的团队。
+        Project target = projectMapper.selectById(projectIdNum.longValue());
+        if (target == null) throw new BusinessException(ResultCode.PROJECT_NOT_FOUND);
+        if (!java.util.Objects.equals(target.getTeamId(), request.getTeamId())) {
+            throw new BusinessException(ResultCode.FORBIDDEN, "审批目标项目不属于该团队，已拒绝执行");
         }
         projectService.deleteProject(projectIdNum.longValue(), request.getRequesterId());
     }

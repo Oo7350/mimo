@@ -7,7 +7,7 @@
 
 ```bash
 node e2e/run-all.mjs                    # 17 套套件，约 10 分钟
-node e2e/run-all.mjs --probes           # 连 4 个探针（版面 / 布局 / 配色 / 触屏拖列）一起（控件探针 probe-ui 单独跑，见文末）
+node e2e/run-all.mjs --probes           # 连 6 个探针（版面 / 布局 / 配色 / 触屏拖列 / 跨团队写越权 / 控制台噪声）一起（控件探针 probe-ui 单独跑，见文末）
 node e2e/run-all.mjs --only admin-flow,review-matrix   # 只跑挑中的（改哪儿跑哪儿）
 node e2e/run-all.mjs --base http://localhost:5173 --api http://localhost:8080/api
 ```
@@ -21,6 +21,10 @@ node e2e/run-all.mjs --base http://localhost:5173 --api http://localhost:8080/ap
     日志里是 `Pre-transform error: Failed to load url /src/main.ts … Does the file exist?`，
     浏览器拿到的是**未转译的原始 TS**（`Failed to resolve module specifier "vue"`），页面白屏——
     e2e 里看到的是十几套 `waiting for locator … Timeout 30000ms`，跟"产品坏了"长得一模一样。
+  - **`npm run build` 也要从真实路径跑**（v2.22.30 实测）：从 junction / 软链路径构建会红在
+    `[vite:build-html] The "fileName" or "name" properties of emitted chunks and assets must be strings
+    that are neither absolute nor relative paths, received "../../../Users/<中文用户名>/…/index.html"`。
+    同一份代码从真实路径 `npm run build` 22 秒成功——**这不是代码问题，是路径问题**。
   - 注意 `npm run dev -- --host 127.0.0.1` **不行**：npm 会把 `--host` 吃掉，vite 把 `127.0.0.1` 当成根目录，
     于是 `/login` 变成 404。要么 `npx vite --host=127.0.0.1`，要么 `npm run dev -- --host=127.0.0.1`（等号）。
 - **Redis 不是前提**：后端不带 Redis 也能跑（在线状态退回进程内实现），
@@ -1102,3 +1106,46 @@ node e2e/board-column-order.mjs http://localhost:5173
    先挪 8px（让它认定"开始拖了"）→ 分多步挪到目标 → `up`。
 5. **`data-test` 挂在 `el-input` 上会落到内层 `<input>`**：选择器要写 `input[data-test="…"]`，
    不要写 `[data-test="…"] input`（见 `board-column-settings.mjs` 的踩坑）。
+
+## 跨团队写越权（`cross-team-guard.mjs`，v2.22.30）
+
+```bash
+node e2e/cross-team-guard.mjs http://localhost:5173
+```
+
+**为什么另起一套**：`authz.mjs` 那 26 条**全是读接口**（换个 projectId 能不能看到别人的看板/Wiki/任务），
+写路径一条都没有。于是照后端代码逐个看 POST/PUT/DELETE，补了这把尺子。
+
+做法：管理员建一个临时团队 + 项目 + 工作项 + 迭代 + 报告 + 工作流，再注册一个**不属于该团队**的外人，
+逐条打写接口 —— **要求全部被拒**；同时用管理员打同样的接口 —— **要求全部成功**（免得把门焊死）。
+收尾把临时团队/项目/任务/迭代全删掉，外人建的东西也清掉。
+
+16 条检查点（v2.22.30 修之前是 5/14）：
+
+| 检查点 | 修之前 |
+|---|---|
+| 外人不能往别人团队的工作项上传附件 | 200「操作成功」|
+| 外人不能给别人的工作项写评论 | 200「操作成功」|
+| 外人不能删别人项目的工作流 | 200「删除成功」|
+| 外人不能生成别人项目的报告草稿（正文含对方全部任务标题） | 200 + 正文里真有对方标题 |
+| 外人不能改别人的报告正文 | 200，正文被覆盖 |
+| 外人不能用自己项目的迭代去拽别人的任务 | 200，`sprintId` 被改 |
+| 不能把任务挪到别的项目的列 | 200 接受，卡从自己看板上消失 |
+| 审批单里 `teamId` 与 `dataJson.projectId` 必须对得上 | 200，**别人团队的项目真被删了** |
+
+再加三条对照点（管理员照常做 / 数据没被动过）与一条前提（外人确实不属于临时团队）。
+
+## 控制台噪声（`console-clean.mjs`，v2.22.30）
+
+```bash
+node e2e/console-clean.mjs http://localhost:5173
+```
+
+量 5 个页面（登录页 / 工作台 / 看板 / 任务列表 / 审批管理）的控制台：**unload 权限策略违规必须是 0 条**、
+**未捕获异常（pageerror）必须是 0 条**。其它 error/warning 不判红，但要打印出来 —— 免得"看不见"当成"没有"。
+
+这条违规的来源不是业务代码：`sockjs-client/lib/utils/event.js` 的 `attachEvent("unload")`
+（WebSocket 掉线重连那套）+ `vue-router` 的 `useHistoryListeners` 注册 `pagehide`。
+修法是给前端显式 opt-in：dev 在 `frontend/vite.config.ts` 的 `server.headers`，
+生产在 `frontend/nginx.conf` 的 `add_header Permissions-Policy "unload=(self)"`（**两边都要**）。
+量到的数：加头之前 **5 条**，加头之后 **0 条**。

@@ -239,7 +239,9 @@ const adminNavGroup = {
   items: [
     { label: '等级管理', path: '/admin/levels', icon: Medal, perm: 'level.manage' },
     { label: '角色权限', path: '/admin/roles', icon: Lock, perm: 'role.manage' },
-    { label: '审批管理', path: '/admin/approvals', icon: Checked, perm: 'approval.manage' },
+    // anyManager：团队管理员（adminScope=TEAM）没有 approval.manage 权限码，但后端允许他
+    // 审批本团队的请求；只按权限码藏，他就"有功能、没入口"（v2.22.30 / BUG-207）。
+    { label: '审批管理', path: '/admin/approvals', icon: Checked, perm: 'approval.manage', anyManager: true },
     { label: '操作审计', path: '/admin/audit-logs', icon: Document, perm: 'audit.log.view' },
     { label: 'Webhook 集成', path: '/admin/webhooks', icon: Setting, perm: 'settings.manage' },
     { label: '邮件发送日志', path: '/admin/email-send-logs', icon: Message, perm: 'settings.manage' },
@@ -267,7 +269,11 @@ const adminLabel = computed(() => userStore.managerLabel)
 
 const adminNavItems = computed(() =>
   adminNavGroup.items.filter(
-    (item) => permissionStore.has(item.perm) || isLegacyAdmin.value
+    (item) =>
+      permissionStore.has(item.perm) ||
+      isLegacyAdmin.value ||
+      // 管理员 ∪ 团队管理员都能进的页面（后端已按团队授权），菜单别把它藏起来
+      ((item as { anyManager?: boolean }).anyManager === true && userStore.isManager)
   )
 )
 

@@ -8,6 +8,7 @@ import com.mimo.entity.TeamMember;
 import com.mimo.entity.User;
 import com.mimo.mapper.ActivityLogMapper;
 import com.mimo.mapper.ProjectMapper;
+import com.mimo.mapper.ProjectMemberMapper;
 import com.mimo.mapper.TeamMapper;
 import com.mimo.mapper.TeamMemberMapper;
 import com.mimo.mapper.UserLevelMapper;
@@ -43,6 +44,7 @@ class TeamServiceTest {
     @Mock private ActivityLogService activityLogService;
     @Mock private UserLevelMapper userLevelMapper;
     @Mock private ProjectMapper projectMapper;
+    @Mock private ProjectMemberMapper projectMemberMapper;
     @Mock private ProjectService projectService;
     @Mock private RoleService roleService;
 
@@ -50,7 +52,7 @@ class TeamServiceTest {
 
     private TeamService service() {
         return new TeamService(teamMapper, teamMemberMapper, userMapper, activityLogMapper,
-                activityLogService, userLevelMapper, projectMapper, projectService,
+                activityLogService, userLevelMapper, projectMapper, projectMemberMapper, projectService,
                 new AccessControlService(roleService, userMapper, teamMemberMapper),
                 presenceService);
     }

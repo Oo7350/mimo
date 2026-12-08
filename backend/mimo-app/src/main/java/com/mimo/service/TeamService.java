@@ -8,11 +8,13 @@ import com.mimo.common.ResultCode;
 import com.mimo.dto.TeamDTO.*;
 import com.mimo.dto.TeamPresenceVO;
 import com.mimo.entity.Project;
+import com.mimo.entity.ProjectMember;
 import com.mimo.entity.Team;
 import com.mimo.entity.TeamMember;
 import com.mimo.entity.User;
 import com.mimo.entity.UserLevel;
 import com.mimo.mapper.ProjectMapper;
+import com.mimo.mapper.ProjectMemberMapper;
 import com.mimo.mapper.TeamMapper;
 import com.mimo.mapper.TeamMemberMapper;
 import com.mimo.mapper.UserMapper;
@@ -42,6 +44,7 @@ public class TeamService {
     private final ActivityLogService activityLogService;
     private final UserLevelMapper userLevelMapper;
     private final ProjectMapper projectMapper;
+    private final ProjectMemberMapper projectMemberMapper;
     private final ProjectService projectService;
     private final AccessControlService accessControlService;
     private final PresenceService presenceService;
@@ -152,6 +155,23 @@ public class TeamService {
         member.setUserId(request.getUserId());
         member.setRole(role);
         teamMemberMapper.insert(member);
+        // v2.22.30（BUG-214）：只插 team_members 是不够的 —— 首页仪表盘（DashboardService）
+        // 用的是 project_members 算"我能看到哪些项目"，而 /projects/my 与看板走 team_members。
+        // 两套口径不同步的结果：新成员打开首页看到"全部为 0、加入或创建团队开始第一个项目"，
+        // 但项目列表和看板都进得去（实测：/projects/my 有 2 个项目，/dashboard 全 0）。
+        // 建项目时 ProjectService 会把团队成员回填进 project_members，邀请这条路以前漏了。
+        for (Project project : projectMapper.selectList(
+                new LambdaQueryWrapper<Project>().eq(Project::getTeamId, request.getTeamId()))) {
+            if (!projectMemberMapper.exists(new LambdaQueryWrapper<ProjectMember>()
+                    .eq(ProjectMember::getProjectId, project.getId())
+                    .eq(ProjectMember::getUserId, request.getUserId()))) {
+                ProjectMember pm = new ProjectMember();
+                pm.setProjectId(project.getId());
+                pm.setUserId(request.getUserId());
+                pm.setRole(role);
+                projectMemberMapper.insert(pm);
+            }
+        }
         RequestScopedCache.invalidate(RequestScopedCache.Namespace.PERMISSION);
     }
 
@@ -187,6 +207,14 @@ public class TeamService {
         }
         teamMemberMapper.delete(new LambdaQueryWrapper<TeamMember>()
                 .eq(TeamMember::getTeamId, teamId).eq(TeamMember::getUserId, userId));
+        // v2.22.30（BUG-214）：反向也要同步。以前被移除的人仍留在 project_members 里，
+        // 首页仪表盘继续把他的旧项目算进去，点进去却是 403 —— 界面在撒谎。
+        for (Project project : projectMapper.selectList(
+                new LambdaQueryWrapper<Project>().eq(Project::getTeamId, teamId))) {
+            projectMemberMapper.delete(new LambdaQueryWrapper<ProjectMember>()
+                    .eq(ProjectMember::getProjectId, project.getId())
+                    .eq(ProjectMember::getUserId, userId));
+        }
     }
 
     /**

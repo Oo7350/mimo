@@ -43,18 +43,35 @@ public class ProjectService {
 
     @Transactional
     public ProjectVO create(CreateRequest request, Long ownerId) {
-        // 检查key唯一性
-        if (projectMapper.exists(new LambdaQueryWrapper<Project>().eq(Project::getKey, request.getKey()))) {
-            throw new BusinessException(ResultCode.CONFLICT, "项目Key已存在");
+        // v2.22.30（BUG-212）：唯一性判断以前用 exists()，它带 `deleted = 0`；而
+        // `projects.uk_project_key` 是索引层面的唯一，**不看 deleted 标记**。于是"删掉项目、
+        // 再用同一个 Key 建一个"这条路：检查说没有，插入却撞唯一键 → DuplicateKeyException
+        // 不属于 ConcurrencyFailureException，落到 handleOther → 用户拿到 500「服务器内部错误」。
+        // 实测（本地）：建 RK3565 → 删掉 → 同 Key 再建 = http 500。
+        // 修法用 ProjectMapper#selectAllKeysIncludingDeleted（这个方法是当初为同一个坑写的），
+        // 顺便把"先小写检查、后大写入库"的顺序反过来 —— 否则大小写敏感的排序规则下仍会漏判。
+        String key = request.getKey() == null ? null : request.getKey().trim().toUpperCase();
+        if (key == null || key.isEmpty()) {
+            throw new BusinessException(ResultCode.BAD_REQUEST, "项目Key不能为空");
+        }
+        if (projectMapper.selectAllKeysIncludingDeleted().stream().anyMatch(key::equals)) {
+            throw new BusinessException(ResultCode.CONFLICT,
+                    "项目Key「" + key + "」已被占用（已删除的项目同样占着这个 Key）");
         }
         Project project = new Project();
         project.setName(request.getName());
-        project.setKey(request.getKey().toUpperCase());
+        project.setKey(key);
         project.setDescription(request.getDescription());
         project.setTemplate(request.getTemplate());
         project.setTeamId(request.getTeamId());
         project.setOwnerId(ownerId);
-        projectMapper.insert(project);
+        try {
+            projectMapper.insert(project);
+        } catch (org.springframework.dao.DuplicateKeyException e) {
+            // 上面那次检查到 insert 之间有人抢先了（同一 Key 并发建）—— 还是给可读的 409，
+            // 不要 500。唯一键冲突是"正常的并发结果"，不是服务器错误。
+            throw new BusinessException(ResultCode.CONFLICT, "项目Key「" + key + "」刚刚被别的请求占用了");
+        }
         RowCaches.invalidateAll(); // 行缓存：写完就清，别让同一请求里的读拿到旧行
 
         // 创建者加入项目(作为项目管理员)

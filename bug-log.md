@@ -332,6 +332,222 @@ PASS  第一列的「左移」和最后一列的「右移」是禁用的（不�
 
 ---
 
+## v2.22.30 — 用两个账号把主流程走了一遍：写接口不查归属的七个洞（BUG-207~214）(2026-12-09)
+
+> 这一轮的活是用户直接点的：「做完了的话你就好好整理一下这几天的任务，然后看看能不能优化一些代码，
+> 有没有潜在的 bug，以管理员账号和普通账号分别跑一下流程。总有问题的。」
+> 于是分三段做：**先补一把只打写接口的尺子 → 让红的地方说话 → 修完再量一遍**。
+
+### 一、为什么以前的越权用例一条都没红
+
+`e2e/authz.mjs` 存在很久了，26 条全绿。但它打的**全是读接口**（换个 projectId 能不能看到别人的看板/Wiki/
+任务），26 条里没有一条是 POST/PUT/DELETE。这轮照着后端代码逐个看写路径，才发现"读路径都有校验、
+写路径大面积没校验"——所以补了 `e2e/cross-team-guard.mjs`：注册一个不属于目标团队的外人，
+逐条打写接口，**要求全部被拒**，同时用管理员打同样的接口**要求全部成功**（免得把门焊死）。
+
+量出来的结果先摆在这里（同一份代码、同一台机器，修之前 / 修之后）：
+
+| 检查点 | 修之前 | 修之后 |
+|---|---|---|
+| 外人往别人团队的工作项上传附件 | **200 操作成功**（真的写进去了） | 403 无权访问该项目 |
+| 外人给别人的工作项写评论 | **200 操作成功** | 403 无权访问该项目 |
+| 外人删除别人项目的工作流 | **200 删除成功** | 403 无权操作此项目 |
+| 外人生成别人项目的报告草稿 | **200，正文里带着对方全部任务编号与标题** | 403 无权访问该项目 |
+| 外人改别人的报告正文 | **200，正文已被覆盖** | 403 无权操作此报告 |
+| 外人用自己项目的迭代去拽别人的任务 | **200**（那条任务的 sprintId 被改成外人的迭代） | 403 任务和迭代不在同一个项目里 |
+| 把任务挪到别的项目的列 | **200 接受**，挪完这张卡在自己的看板上**消失** | 400 看板列不属于这个任务所在的项目 |
+| 在自己团队提一条「删除项目 <别人团队项目 id>」的审批，管理员点通过 | **真把别人团队的项目删了**（含它的看板列与全部卡） | 建单就被拒：这个项目不属于该团队 |
+
+合计 **5/14 通过 → 14/14 通过**，其中 1b/2b/5b 这些"管理员照常能做 / 数据没被动过"的对照点两轮都绿。
+
+### BUG-209: 上传附件 / 写评论 / 删工作流这三个写接口完全不校验归属 [High]
+
+- **现象**：任何登录用户拿到别人的 `issueId`（自增，很容易遍历）就能往那张卡上挂文件、刷评论；
+  拿到 `workflowId` 就能删掉别人项目的工作流。
+- **为什么不只是"少一条数据"**：`WorkflowService#validateTransition` 在"项目没有激活工作流"时
+  **直接放行一切状态转换**。删掉别人的工作流，等于顺手把对方的状态机门锁一起拆了 ——
+  之后任何状态跳变、跨列拖动都不再被拦。评论那条还附带一个骚扰通道：`CommentService#create`
+  会按指派人偏好发站内信/邮件，于是外人可以对着别人团队的任务持续推通知。
+- **取证**：`e2e/cross-team-guard.mjs` 第 1/2/3 条，修之前三条都是 `http=200 code=200`（见上表）。
+- **修法**：三个 Controller 的写方法补上同文件读方法早就在用的那道门 ——
+  `projectAccessService.requireIssue(issueId, userId)`（附件、评论）、
+  `assertTeamMember(workflowService.getProjectIdOf(workflowId), auth)`（工作流删除，
+  新加 `WorkflowService#getProjectIdOf` 把 workflowId 映射回项目）。
+
+### BUG-210: 报告的两个写/读接口都不校验资源和属主 [High]
+
+- **现象①**：`POST /api/reports/generate` 按 `request.projectId` 把该项目**所有**任务的
+  `issueKey + title` 拼进一份 Markdown 返回。换个 projectId 就能读到别人团队的任务清单。
+- **现象②**：`PUT /api/reports` 只做 `selectById → setContent → updateById`，
+  `userId` 连一个 if 都没进过。任何登录用户知道报告 id 就能覆盖别人写好的报告。
+- **这个洞的迷惑性**：同一个 Controller 里 `submit` 与 `getById` **都**调了 `assertReportOwner`，
+  只有"改正文"没有 —— 看着像已经做了鉴权。
+- **取证**：探针第 4/5/5b 条，修之前 `code=200`，且响应正文里出现了对方任务标题（直接读出来的证据）；
+  5b 复查"正文已被外人覆盖"。
+- **修法**：`generateDraft` 补 `requireProject`；`updateContent` 补 `assertReportOwner`，
+  并让 service 的 `userId` 真正有归属校验（Controller 层已经拦在入口）。
+
+### BUG-211: 三个"对象归属"不校验的地方：列 / 迭代 / 审批目标 [High]
+
+这一条是三个同族缺陷，症状不同、根因相同：**校验的是路径里那个"我有权限的对象"，而不是"真正被写的对象"**。
+
+1. **看板列**：`PUT /api/issues` 的 `columnId` 谁都不查"这一列是不是本项目的列"。
+   写成别的项目的列之后，`BoardService.getBoard` 只按 `issue.project_id` 取任务、再按"本项目列"分组渲染，
+   于是这张卡**在任何一列里都找不到** —— 数据还在库里，用户看到的是"我的卡丢了"。
+   拖卡路径更糟：`shiftSortOrdersFrom` 会对**别人项目**的 `issues` 行做区间 UPDATE（跨项目写）。
+2. **迭代**：`PUT /api/sprints/{issueId}/add-to-sprint/{sprintId}` 只
+   `assertTeamMemberBySprint(sprintId)`。路径里 issueId 在前、sprintId 在后，于是
+   "管得住自己的迭代"就等于"能改任意任务的 sprintId"：那张卡从原项目的排期里消失，
+   却出现在别人的燃尽图/速度图上。
+3. **审批**：`ApprovalService#create` 只校验"你是这个团队的成员"，`dataJson` 原样存进库；
+   执行时 `ApprovalExecutionService#deleteProject` 从 `dataJson.projectId` 取目标直接删。
+   `teamId` 与 `dataJson.projectId` 从未比对 —— 在自己团队里提一条"删除项目 424"，
+   审批人看到的是本团队的一条普通申请，点通过就真删了别人团队的项目（混淆代理）。
+   审批人没做错任何事，错在单子没人核对归属。
+- **取证**：
+  - 列：探针第 7 条 —— 修之前"接口=接受"，`GET /board/{项目}` 里那张卡**没了**（`挪完还在自己看板上=false`）。
+  - 迭代：探针第 6c/6d 条 —— 外人用**自己项目**的迭代去拽别人的卡，修之前 200 且 `sprintId` 被改。
+  - 审批：探针第 8/8b 条 —— 修之前"建单=成功 审批=200 靶子项目还在=false"，**真删了**。
+- **修法**：
+  - `IssueService#updateInternal` 与 `BoardService#moveIssue` 统一走新加的
+    `requireColumnOfProject(columnId, projectId)`（列不存在 → 404；不属于本项目 → 400 可读文案）。
+    move 路径把这句放在工作流校验**之前**：列都不属于本项目时，先讲工作流只会让人更糊涂。
+  - `SprintService#addIssueToSprint` 校验 `issue.projectId == sprint.projectId`。
+  - `ApprovalService#create` 加 `requireTargetBelongsToTeam`（解析 dataJson 里可选的 `projectId`，
+    项目必须属于这张单子的团队）；`ApprovalExecutionService#deleteProject` 再校一次（两道门，
+    因为"真动手"在这里，历史 dataJson 也可能是直接改库塞进来的）。
+
+### BUG-212: 删掉项目后用同一个 Key 再建，返回 500「服务器内部错误」 [Medium]
+
+- **现象**：`DELETE /api/projects/{id}`（软删）→ `POST /api/projects` 用同一个 `key` → **http 500**。
+- **取证**（本地实测三次都重现）：
+  ```
+  建项目 key=RK3565 → code=200；删掉 → code=200；同 Key 再建 → http=500「服务器内部错误」
+  ```
+- **根因**：`ProjectService.create` 的唯一性检查用 `projectMapper.exists(...)`，MyBatis-Plus 的逻辑删除
+  会给它加上 `deleted = 0`；而 `projects.uk_project_key` 是**索引层面**的唯一，不看 `deleted` 标记。
+  于是"检查说没有、插入撞唯一键"，`DuplicateKeyException` 不属于 `ConcurrencyFailureException`，
+  落到 `handleOther` → 500。`ProjectMapper#selectAllKeysIncludingDeleted()` 这个方法是当初
+  为同一个坑写的（注释里写着 v2.19.5 的同类事故），但 `create` 一直没用它。
+  另一处同样成因：检查用的是**未大写**的原始值，写库才 `toUpperCase()`，顺序反了。
+- **修法**：先 `trim().toUpperCase()` 再查 `selectAllKeysIncludingDeleted()`，
+  冲突时给可读的 409「项目Key「RK3565」已被占用（已删除的项目同样占着这个 Key）」；
+  并对并发抢同一 Key 的 `DuplicateKeyException` 兜成 409（那是一次正常的并发结果，不是服务器错误）。
+- **验证**：同一条命令现在回 `code=409` + 上面那句文案（500 → 409）。
+
+### BUG-213: 两张故事互设父级之后，任务列表永久 500 [High]
+
+- **现象**：`A.parentId = B`、`B.parentId = A` —— 两次**普通更新**就能做到（写入侧只校验"父级是 STORY"，
+  没有环检测）。之后一次列表查询就会无限递归 → `StackOverflowError`。
+- **为什么这一次不是"偶发 500"**：`StackOverflowError` 是 `Error`，`GlobalExceptionHandler` 的
+  `@ExceptionHandler(Exception.class)` 接不住；只要这两行数据还在，**任务列表、看板、工作台全部 500**，
+  而且没有任何界面能把它改回来（只能改库）。
+- **取证**（本地实跑）：
+  ```
+  A.parentId=B → code=200 更新成功
+  B.parentId=A → code=200 更新成功      ← 成环被放行
+  查询列表     → http=500 服务器内部错误 ← 读侧爆栈
+  ```
+- **修法**：两道。
+  - 写入侧 `requireAcyclicParent(issueId, parentId)`：顺着 parentId 往上走（深度上限 50），
+    撞到自己就 400「不能把任务挂到它自己的子任务下面（父子关系会成环）」。
+  - 读取侧 `BatchContext.visiting`：递归组装子任务时标住"这一支已经在栈上"，环就停在重复节点上。
+    库里已有的历史环也不会再把整个接口打死（兜底，不是正道）。
+- **验证**：同上三步重跑 → 第二次写入 `code=400`（可读文案），列表查询 `code=200` 正常返回。
+
+### BUG-214: 团队邀了人，他的首页说"加入或创建团队，开始第一个项目" [Medium]
+
+- **现象**：团队管理员 `POST /api/teams/invite` 拉一个新人进来，新人打开首页看到的是
+  **全新用户**的空仪表盘（"全部为 0 / 进来先建个团队"），但项目列表和看板都进得去。
+- **取证**（本地，团队 1 有 2 个项目）：
+  ```
+  /projects/my → 1:Mimo 演示项目 / 24:示例项目：移动端改版
+  /dashboard   → totalIssues:0 myProjects:[] ...（全 0）
+  ```
+- **根因**：同一个问题有两套口径 —— 权限判定与 `/projects/my` 走 `team_members`；
+  首页仪表盘 `DashboardService` 走 `project_members`。`ProjectService.create` 会把团队成员回填进
+  `project_members`，但 `TeamService.inviteMember` **只插 team_members**。反向同理：`removeMember`
+  只删 team_members，被移除的人仍留在 project_members 里，首页继续把他的旧项目算进去、点进去却 403。
+- **修法**：邀请/移除成员时同步维护 `project_members`（邀请按团队现有项目插入、角色继承团队角色；
+  移除按团队项目删除）。
+- **验证**：同一条命令重跑 → `/dashboard` 变成 `totalIssues:20 inProgressIssues:6 doneIssues:7
+  myProjects:[1,24]`，与 `/projects/my` 一致。
+
+### BUG-207: 审批管理的三件事对不上：谁能进、进了看什么、空状态说什么 [High]
+
+这一条是"界面撒谎"的典型，三个层面叠在一起：
+
+1. **普通成员手打 `/admin/levels` 能看到整页 L1~L4 卡片**，只是数据请求被后端 403 挡住
+   —— 页面半开着，菜单里却没有这个入口。守卫与菜单不同口径。
+2. **审批管理页对团队管理员是坏的**：`fetchData()` 无脑调 `getAllPendingApprovals()`（仅系统管理员），
+   团队管理员必然 403；而它是 `Promise.all([...])`，一个失败两个都丢，`catch {}` 又把错误吞掉 ——
+   于是「待审批」和「我的申请」**同时**变成"现在没有需要你审批的请求"／"你还没提过审批请求"。
+   量到的实情：`lisi`（团队管理员）的 `/approvals/my` 有 **100 条**记录，页面却说"你还没提过"。
+3. **入口本身也藏了**：侧边栏「审批管理」按 `approval.manage` 权限码显示，团队管理员没有这个码
+   → 有功能、没入口。
+- **修法**：
+  - `ApprovalList.vue` 改成按 `adminScope` 取数：`SYSTEM` → 全员待审批；`TEAM` → 逐个团队问
+    `GET /approvals/team/{id}/pending`（后端对非审批人回 403，跳过即可）并按 id 去重合并；
+    `NONE` → 不发请求，直接说明"为什么你没有"。两个标签页**独立请求、独立报错**，
+    读失败时给「没读出来（不是没有请求）」+ 重试按钮，与"真的没有"分开显示。
+  - 路由守卫补一条 `requiresManager`（只认后端给的 `adminScope`），并把
+    `/admin/levels` 的 `requiresPermission` 补成 `level.manage`；`/admin/audit-logs`、
+    `/admin/webhooks`、`/admin/email-send-logs` 的守卫码从统一的 `role.manage` 改成各自菜单用的
+    `audit.log.view` / `settings.manage`（以前只有 `settings.manage` 的账号菜单里看得见、点进去被弹回）。
+  - 侧边栏「审批管理」加 `anyManager`：管理员**或**团队管理员都可见。
+- **自己踩过的坑（记下来免得下次重犯）**：`requiresManager` 第一版直接读 `userStore.adminScope`，
+  结果 **admin 自己也被弹回工作台**——刷新页面时 token 在 localStorage、`userInfo` 还是空的，
+  `adminScope` 退回 `"NONE"`。修法是守卫里先 `await userStore.fetchUserInfo()`。
+- **验证**（三个账号各走一遍，`/admin/approvals` + `/admin/levels`）：
+
+| 账号 | 侧边栏有「审批管理」 | `/admin/approvals` | `/admin/levels` | 「我的申请」 |
+|---|---|---|---|---|
+| admin（`SYSTEM`） | ✅ | 打开，待审批 2 行（含走查那条，团队列有值） | 打开，4 张卡片 | 空态（他自己没提过） |
+| lisi（`TEAM`） | ✅（修之前：没有） | 打开，能看到它团队那条 | 弹回 `/`，提示「无访问权限：level.manage」 | **100 条**（修之前：说"你还没提过"） |
+| 真·普通成员（`NONE`） | ✅ 没有（正确） | 弹回 `/`，提示「审批管理只对管理员与团队管理员开放」 | 弹回 `/`（修之前：整页能看） | — |
+
+### BUG-208: 每个页面的控制台都在报 unload 权限策略违规 [Low]
+
+- **现象**：所有页面的控制台都有一条
+  `[Violation] Permissions policy violation: unload is not allowed in this document.`
+- **溯源**（`addInitScript` 包一层 `window.addEventListener` 才定位到）：
+  `sockjs-client/lib/utils/event.js` 的 `attachEvent("unload")`（WebSocket 掉线重连那套），
+  加上 `vue-router` 的 `useHistoryListeners` 注册 `pagehide`。**跟业务代码一行关系都没有**。
+- **为什么值得修**：一条每页都出现的错误，用户不会读，但它把"新错误"淹掉了 —— 真出问题时也分不清。
+- **修法**：显式对 unload opt-in —— dev 在 `vite.config.ts` 的 `server.headers`，生产在
+  `frontend/nginx.conf` 的 `add_header Permissions-Policy "unload=(self)" always`（**两边都要**，
+  只改一边就是"本地看不见、线上天天报"）。代价写在配置文件的注释里：这一页可能进不了 bfcache；
+  哪天把 sockjs 换成原生 WebSocket，这行就该删掉。
+- **验证**：新探针 `e2e/console-clean.mjs`（5 个页面）—— 加头之前 **5 条**违规、加头之后 **0 条**；
+  未捕获异常两轮都是 0 条。
+
+### 二、量了但没修的（写进下一轮清单，不假装做完了）
+
+这轮按"能复现 → 能修 → 能验"的判据筛了一批，下面这些**读代码能看出问题、但没在这轮动手**，
+每条都把证据位置写下来，下一轮照着做，不重新找：
+
+| # | 问题 | 位置 | 为什么这轮不动 |
+|---|---|---|---|
+| 1 | 分页参数没有服务端上限（`size=100000` 会真拉十万行整行进内存） | `IssueDTO.QueryRequest` / `MyBatisPlusConfig`（`PaginationInnerInterceptor` 没设 `maxLimit`）/ `NotificationService#listByUser` | 要连 `maxLimit` + DTO 校验 + 前端所有列表页一起收，属于改口径，得单列一轮 |
+| 2 | 任务版本号"先查后 +1"没锁，并发撞 `uk_issue_version` 会 500 并把这次编辑一起回滚 | `IssueVersionService#recordCurrent` | 需要并发压测复现，且修法（`MAX+1` 单条 SQL 或重试）要同时改 `generateSnapshot` 同族问题 |
+| 3 | `SprintService` 的一组写方法没有 `@Transactional`（完成迭代+迁移任务半途失败会分裂） | `SprintService` 的 start/complete/quick/completeWithMigration/addIssueToSprint | 需要造"中途失败"才能证明，先记着 |
+| 4 | Wiki 浏览量 +1 用整行 `updateById` 回写，会把同事刚保存的正文覆盖回去 | `WikiService#getPage` | 同上，要并发才复现；修法很小（`setSql("view_count = view_count + 1")`） |
+| 5 | `IssueService#delete` 每步 `catch + log` 后继续，接口照回"删除成功"，子表可能一条没删 | `IssueService#delete`（6 个 catch 全部只 log） | 要制造子表锁超时才能证明 |
+| 6 | CSV 导出没处理公式前缀（任务标题以 `=`/`+`/`-`/`@` 开头时 Excel 会执行） | `DataPortController#q` | 小改动，但这轮已经改了 8 个后端文件，先收口 |
+| 7 | 业务异常的 HTTP 状态恒为 200（`code=403` 放在 body 里） | `GlobalExceptionHandler#handleBusinessException` | 这是全仓口径，改它要连带改前端 `blob` 下载判断与全部用例断言，必须单列一轮并有计划书 |
+| 8 | `issue.getReporterId().equals(userId)` 未判空 | `IssueChangeRequestService:129` | 要造 `reporter_id IS NULL` 的历史数据才能证明，先记着 |
+| 9 | `getSprintWorkload` 的 `issueCount` 数的是工时条数而不是任务数 | `WorkLogService:157` | 纯统计口径，等下一轮和工时报表一起改 |
+
+### 三、收口
+
+- 后端单测 **324** 条（40 个测试类，较上轮 +1：新增"拖到别的项目的列必须被拒"），全绿。
+- e2e：17 套 **197** 检查点 + **6 探针**（新增「跨团队写越权」16 条、「控制台噪声」2 条）。
+- 前端 `vue-tsc --noEmit`、`check-unstyled`、`theme_literals --check`、`buglog_stats --check` 全干净。
+- 每一条修改都带"修之前/修之后"两组实测数字（见各条目），没有一条是靠读代码宣布修好的。
+
+> **一句话总结这一轮**：读接口的越权早就有了尺子（26 条全绿），写接口一条都没有 ——
+> 一量就有 7 个洞，其中最重的那条是"在自己团队里提一条审批，就能删掉别人团队的项目"。
+
 ## v2.22.29 — 空列和空泳道那片「暂无」，根本不是投放区（BUG-204）(2026-12-10)
 
 ### 上一轮留下的尾巴
@@ -6225,15 +6441,16 @@ KNOWN-024 剩下的唯一风险是"Windows 上绿、Linux runner 上红"。既�
 | 严重程度 | 数量 |
 |---------|------|
 | Critical | 6 |
-| High | 58 |
-| Medium | 81 |
-| Low | 61 |
-| **已修复（BUG 条目）** | **206** |
+| High | 63 |
+| Medium | 83 |
+| Low | 62 |
+| **已修复（BUG 条目）** | **214** |
 | **已知未修复（KNOWN 条目）** | **0** |
-| **总计** | **206** |
+| **总计** | **214** |
 
 | 版本段 | BUG 条数 |
 |--------|---------|
+| v2.22.30 — 双账号走查：写接口不查归属的七个洞（上传/评论/删工作流/改报告/跨项目列/跨项目迭代/审批混淆代理）+ 项目 Key 复用 500 + 故事成环 500 + 邀请成员首页全 0 + 审批管理与权限页对不上 + 每页 unload 告警 (BUG-207~214) (2026-12-09) | 8 |
 | v2.22.29 — 空列/空泳道那片「暂无」不是投放区（拖过去静默弹回）+ 用例侧三笔账（靠别人留的卡 / 被 @ 的人正好是指派人）(BUG-204/205/206) (2026-12-10) | 3 |
 | v2.22.28 — 列没接入工作流，列头提前说（不用等拖一下被拒） (2026-12-10) | 1 |
 | v2.22.27 — 引导的就绪门槛从"猜"改成"看板自己说" (2026-12-10) | 1 |

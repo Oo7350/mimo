@@ -440,10 +440,19 @@ async function main() {
       }
     }
   } finally {
-    console.log(
-      `\n提示：本次数据（项目 ${projectId} / 团队 ${teamId}）可用 ` +
-        `mysql -umimo -pmimo123 mimo < e2e/cleanup-residue.sql 清理（按 e2e项目/e2e团队 前缀匹配）。`
-    );
+    // 收尾真删（v2.22.30）：这里以前只打印一句「可用 cleanup-residue.sql 清理」——
+    // 于是每跑一次就在库里留一个 `e2e团队验收…` + `e2e项目验收…`，本机攒到 **14 个团队**
+    // 才在清库时被发现（那 14 个团队把 zhangsan / lisi 也都拉进去了，普通账号的
+    // 「我的团队」列表里从此永远挂着十几条垃圾）。用例自己造的数据，用例自己删。
+    const cleanup = [];
+    const del = async (path, label) => {
+      const r = await api("DELETE", path, null, tAdmin);
+      cleanup.push(`${label}=${r?.code ?? "?"}`);
+    };
+    await del(`/issues/${issueA.id}`, "issue");
+    await del(`/projects/${projectId}`, "project");
+    await del(`/teams/${teamId}`, "team");
+    console.log(`\n清理：${cleanup.join(" / ")}（风险项请人工核对：issue=${issueA.id} project=${projectId} team=${teamId}）`);
   }
 
   const failed = results.filter((r) => !r.ok);
