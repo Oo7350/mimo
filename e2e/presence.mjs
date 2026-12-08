@@ -93,8 +93,14 @@ console.log(`基线：开页面前已有 ${baselineCount} 人在线（别人的�
 // 尾部输出只有基线那一行 —— 说明挂在**基线之后、第一条断言之前**（也就是起浏览器这段）。
 // 那台机器当时被前面十几套的 Chromium 挤着，launch 本身就可能卡很久。
 // 这里给个上限，卡住就明确报浏览器没起来，而不是让整轮 e2e 白等六分钟还不知道卡在哪。
+// v2.22.25：CI 上这套真被 360 秒超时杀过一次（run #99），而日志里只有"失败（360s）"，
+// 完全不知道卡在哪一段——所以下面每一步都打一条带时间戳的痕迹。
+const t0 = Date.now();
+const mark = (what) => console.log(`  ⏱ ${what}（+${((Date.now() - t0) / 1000).toFixed(1)}s）`);
+mark("开始");
 console.log('起浏览器…');
 const browser = await chromium.launch({ headless: true, timeout: 60000 });
+mark("浏览器已启动");
 console.log('浏览器起来了，开始登录探针账号…');
 const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
 await context.addInitScript(() => {
@@ -110,17 +116,27 @@ await page.getByPlaceholder("请输入用户名").fill(PROBE_USER);
 await page.getByPlaceholder("请输入密码").fill("123456");
 await page.getByRole("button", { name: /登\s*录/ }).click();
 await page.waitForURL((u) => !u.pathname.startsWith("/login"), { timeout: 20000 });
+mark("登录完成");
 
 // 等 WebSocket 真连上（前端 useWebSocket 在布局层建立连接）
 await page.waitForTimeout(3000);
 
 const token = await page.evaluate(() => localStorage.getItem("token") || localStorage.getItem("mimo_token"));
+// 页面里的 fetch 必须自带超时：后端一旦卡住（连接池打满/死锁），
+// 没有超时的 fetch 会一直挂着，整轮 e2e 只能等 360 秒被杀，还看不出是哪儿卡了。
 const apiPresence = async () => {
   const res = await page.evaluate(async (t) => {
-    const r = await fetch("/api/teams/1/presence", { headers: { Authorization: `Bearer ${t}` } });
-    return r.ok ? await r.json() : { error: r.status };
+    try {
+      const r = await fetch("/api/teams/1/presence", {
+        headers: { Authorization: `Bearer ${t}` },
+        signal: AbortSignal.timeout(15000),
+      });
+      return r.ok ? await r.json() : { error: r.status };
+    } catch (e) {
+      return { error: String(e && e.name === "TimeoutError" ? "presence 接口 15 秒没回（后端卡住？）" : e) };
+    }
   }, token);
-  return res.data;
+  return res.data ?? res;
 };
 
 // 等 WebSocket 真连上：不信固定 3 秒，直接等自己的 id 出现在在线名单里（最多 25 秒）。
@@ -134,6 +150,7 @@ for (let i = 0; i < 25; i++) {
 }
 const connectMs = Date.now() - connectStartedAt;
 const onlineIds = withSocket?.onlineUserIds || [];
+mark(`等 WebSocket 进在线名单结束（${connectMs}ms）`);
 check(
   "浏览器连着 WebSocket 时，这一页真的被算进在线名单",
   onlineIds.includes(probeId),
@@ -147,6 +164,7 @@ check(
 );
 
 // 页面上那句话必须两个数都在
+mark("打开团队页（等文案）");
 await page.goto(`${BASE}/teams/${TEAM_ID}`, { waitUntil: "domcontentloaded" });
 // 首屏可能先查到 0（WS 还没连上），等补刷那两次跑完再看
 await page.waitForTimeout(9000);
@@ -164,23 +182,32 @@ check(
 await page.close();
 await context.close();
 await browser.close();
+mark("第一个浏览器已关（等回落用第二个浏览器读库）");
 
 const probe = await chromium.launch({ headless: true });
 const ctx2 = await probe.newContext();
 const p2 = await ctx2.newPage();
+p2.setDefaultTimeout(25000);
 await p2.goto(`${BASE}/login`, { waitUntil: "domcontentloaded" });
+mark("第二个浏览器已就绪");
 const readAfter = async () => p2.evaluate(async () => {
-  const r = await fetch("/api/auth/login", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ username: "admin", password: "123456" }),
-  });
-  const login = await r.json();
-  const res = await fetch("/api/teams/1/presence", {
-    headers: { Authorization: `Bearer ${login.data.token}` },
-  });
-  const j = await res.json();
-  return j.data;
+  try {
+    const r = await fetch("/api/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username: "admin", password: "123456" }),
+      signal: AbortSignal.timeout(15000),
+    });
+    const login = await r.json();
+    const res = await fetch("/api/teams/1/presence", {
+      headers: { Authorization: `Bearer ${login.data.token}` },
+      signal: AbortSignal.timeout(15000),
+    });
+    const j = await res.json();
+    return j.data;
+  } catch (e) {
+    return { error: String(e && e.name === "TimeoutError" ? "presence 接口 15 秒没回（后端卡住？）" : e) };
+  }
 });
 
 
