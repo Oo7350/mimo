@@ -51,6 +51,7 @@ WHERE project_id IN (SELECT id FROM tmp_projects)
    OR title LIKE 'zz%'
    OR title LIKE '工作流用例%'
    OR title LIKE '全员流锚点%'   -- v2.22.30：admin-flow 在空库里自造的锚点卡（收尾会删，这里兜底）
+   OR title LIKE '探针锚点%'     -- v2.22.30：probe-ui 打开详情抽屉前自造的锚点卡（同上）
    OR title LIKE '代提交验证%';   -- v2.22.30：同上，管理员代提交那条路自造的候选卡
 
 DELETE FROM comments WHERE issue_id IN (SELECT id FROM tmp_issues);

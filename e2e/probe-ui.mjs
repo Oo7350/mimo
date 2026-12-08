@@ -338,6 +338,24 @@ const SURFACES = [
         await scopeOpts.nth(1).click();
         await page.waitForTimeout(1600);
       }
+      // v2.22.30（BUG-215 同源）：空库里"没有负责人"的基线卡不会出现在任何成员列，
+      // 全员流一张 .flow-task 都没有 → 抽屉打不开、探针把它记成 `浮层没量成`。
+      // CI #116 就红在这里（e2e 套件全绿，只剩探针）。规矩是"探针自己造、自己删"。
+      if ((await page.locator(".flow-task").count()) === 0 || process.env.PROBE_FORCE_ANCHOR === "1") {
+        const seeded = await ensureFlowTask(page);
+        if (seeded?.id) {
+          seededIssueIds.push(seeded.id);
+          console.log(`  全员流没卡，先造一张锚点卡：${seeded.key}（${seeded.owner} 负责，列 ${seeded.column}）—— 量完删掉`);
+          if ((await scopeOpts.count()) > 1) {
+            await scopeOpts.nth(0).click();
+            await page.waitForTimeout(700);
+            await scopeOpts.nth(1).click();
+            await page.waitForTimeout(1600);
+          }
+        } else {
+          console.log(`  ⚠ 锚点卡没造出来：${JSON.stringify(seeded)}`);
+        }
+      }
       await page.locator(".flow-task").first().click();
       await page.waitForSelector(".task-drawer__title", { timeout: 12000 });
       await page.waitForTimeout(700);
@@ -461,6 +479,44 @@ const openWithRetry = async (page, s) => {
   }
 };
 
+// 自己造的那张锚点卡记在这里，量完统一删（探针不留残渣是硬规矩）
+const seededIssueIds = [];
+
+/** 在「全员任务流」里造一张带负责人的卡：优先「进行中」列，指派给别人 */
+const ensureFlowTask = async (page) =>
+  page.evaluate(async () => {
+    const token = localStorage.getItem("token");
+    const j = async (p) => {
+      const r = await fetch(`/api${p}`, { headers: { Authorization: `Bearer ${token}` } });
+      return (await r.json().catch(() => ({})))?.data;
+    };
+    const projects = await j("/projects/my");
+    const project = Array.isArray(projects) ? projects[0] : null;
+    if (!project) return { error: "这个账号没有项目" };
+    const board = await j(`/board/${project.id}`);
+    const cols = board?.columns || [];
+    const col = cols.find((c) => !c.isTerminal && c.name.includes("进行中")) || cols.find((c) => !c.isTerminal) || cols[0];
+    const team = await j("/workbench/team");
+    const members = team?.members || [];
+    const owner = members.find((m) => m.username !== "admin") || members[0];
+    if (!col || !owner) return { error: `列=${cols.length} 成员=${members.length}` };
+    const res = await fetch("/api/issues", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        projectId: project.id,
+        title: `探针锚点 ${Date.now().toString().slice(-5)}`,
+        type: "TASK",
+        priority: "MEDIUM",
+        assigneeId: owner.userId,
+        columnId: col.id,
+        status: col.name.includes("进行中") ? "IN_PROGRESS" : "TODO",
+      }),
+    });
+    const created = (await res.json().catch(() => ({})))?.data;
+    return { id: created?.id, key: created?.issueKey, owner: owner.username, column: col.name };
+  });
+
 for (const s of SURFACES) {
   try {
     await openWithRetry(page, s);
@@ -480,6 +536,21 @@ for (const s of SURFACES) {
     console.log(`${s.label} 失败：${String(e).slice(0, 120)}`);
     report.push({ kind: "surface", label: s.label, error: String(e).slice(0, 200) });
   }
+}
+
+// 删掉自己造的锚点卡（量完就没用了）
+for (const id of seededIssueIds) {
+  const code = await page
+    .evaluate(async (issueId) => {
+      const token = localStorage.getItem("token");
+      const r = await fetch(`/api/issues/${issueId}`, {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      return (await r.json().catch(() => ({})))?.code;
+    }, id)
+    .catch(() => "evaluate 失败");
+  console.log(`  收尾删掉探针自造的锚点卡 ${id}（code=${code}）`);
 }
 
 const sumOf = (list, key) => list.reduce((n, r) => n + (Array.isArray(r[key]) ? r[key].length : r[key] || 0), 0);
@@ -524,7 +595,12 @@ if (GATE) {
     const total = sumOf(report, key);
     if (total > 0) fails.push(`${key}=${total}`);
   }
-  if (errs.length) fails.push(`浮层没量成=${errs.length}（${errs.map((e) => e.label).join("/")}）`);
+  // v2.22.30：只写浮层名字等于没说 —— run #116 的注解里就只剩 `浮层没量成=1（任务详情抽屉）`，
+  // 还得再翻一遍日志才知道是"没卡可点"还是"页面没渲染"。原因一起写进失败行。
+  if (errs.length)
+    fails.push(
+      `浮层没量成=${errs.length}（${errs.map((e) => `${e.label}: ${String(e.error).slice(0, 60)}`).join(" / ")}）`,
+    );
   if (fails.length) {
     console.log(`\n[GATE] 失败：${fails.join("，")}`);
     console.log("::error::控件探针未通过：" + fails.join("，"));
