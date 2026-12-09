@@ -259,14 +259,45 @@ try {
   await page.waitForTimeout(600);
   const file = path.join(HERE, `e2e-attachment-${stamp}.txt`);
   fs.writeFileSync(file, `Mimo E2E 附件 ${stamp}`);
-  await dialog.locator('input[type="file"]').setInputFiles(file);
-  await page.waitForTimeout(2200);
-  const st = lastStatus("POST", "/api/attachments");
-  const name = path.basename(file);
-  const shown = await page.locator(`text=${name}`).count();
-  const fails = newFails(from);
-  rec("4.上传附件", (st === 200 || st === 201) && shown > 0 && fails.length === 0,
-    `POST /attachments=${st} 文件名可见=${shown > 0} 4xx=${fails.length}`);
+  // 收尾要用：这条上传的附件 id（以前这一步只断言"名字可见"，附件本身从来不删 ——
+  // 开发库每跑一次多一行，uploads/ 下多一个文件。见 §10 清理脚本）
+  let uploadedId = null;
+  const onUpload = async (res) => {
+    if (!res.url().includes("/api/attachments/upload") || !res.ok()) return;
+    try {
+      uploadedId = (await res.json())?.data?.id ?? null;
+    } catch {
+      /* 响应体不是 JSON 就算了，下面的兜底清理会按名字找 */
+    }
+  };
+  page.on("response", onUpload);
+  try {
+    await dialog.locator('input[type="file"]').setInputFiles(file);
+    await page.waitForTimeout(2200);
+    const st = lastStatus("POST", "/api/attachments");
+    const name = path.basename(file);
+    const shown = await page.locator(`text=${name}`).count();
+    const fails = newFails(from);
+    rec("4.上传附件", (st === 200 || st === 201) && shown > 0 && fails.length === 0,
+      `POST /attachments=${st} 文件名可见=${shown > 0} 4xx=${fails.length}`);
+  } finally {
+    page.off("response", onUpload);
+    // 收尾（不占检查点，但把结果打出来，失败时不至于悄悄变脏）：删掉刚传的附件
+    const cleaned = await page.evaluate(async (id) => {
+      const token = localStorage.getItem("token");
+      const auth = { Authorization: `Bearer ${token}` };
+      const ids = [];
+      if (id) ids.push(id);
+      if (!ids.length) return "（没拿到附件 id，跳过）";
+      for (const one of ids) {
+        const r = await fetch(`/api/attachments/${one}`, { method: "DELETE", headers: auth });
+        if (!r.ok) return `DELETE /attachments/${one} → ${r.status}`;
+      }
+      return `DELETE /attachments/${ids.join(",")} → 200`;
+    }, uploadedId).catch((e) => "清理异常：" + String(e).slice(0, 80));
+    console.log(`      （收尾）${cleaned}`);
+    fs.rmSync(file, { force: true });
+  }
 } catch (e) {
   await page.screenshot({ path: path.join(SHOTS, "4-attach.png") });
   rec("4.上传附件", false, String(e).slice(0, 200));

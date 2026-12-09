@@ -174,7 +174,24 @@
 - `node e2e/run-all.mjs --probes` → **18/18 套、219/219 检查点、11/11 探针**（含新加 5 支探针共 52 条），exit 0。
 - `probe-ui.mjs --gate` 四项全 0；`vue-tsc --noEmit` 通过；`buglog_stats --check` 与文件内统计表一致。
 
-### 五、没修的（照旧挂着）
+### 五、顺手清的「测试残骸」（不算 bug，算卫生）
+
+量附件下载的时候顺手数了一下开发库：`uploads/` 52 个文件、`backend/uploads/` 113 个文件，
+全是 17~21 字节的探针附件 —— 而 `attachments` 表里**一行都没有**了。
+
+- **根因**：`e2e/core-flows.mjs` 第 4 步（上传附件）只断言"文件名出现在弹窗里"，
+  附件本身从来没删；累计 165 个孤儿文件、几十个孤儿行。
+- **修法**：① core-flows 上传后自己 `DELETE /api/attachments/{id}` 并删掉临时文件
+  （不占检查点，但把结果打出来：`（收尾）DELETE /attachments/201 → 200`）；
+  ② `cleanup-residue.sql` 补 §10：删 `e2e-attachment-%` / `需求文档-%` / `ascii-probe%` /
+  `知识库-%` 的附件行，结果查询多一列 `leftover_e2e_attach`（跑完 0）。
+  文件层面 SQL 删不掉，已在脚本里写明两条替代办法（用接口删，或清空 uploads/ 目录）。
+- **修后**：`uploads/` 与 `backend/uploads/` 均 0 个文件；`attachments` 0 行；
+  `cleanup-residue.sql` 结果是 `users 5 / teams 3 / projects 3 / issues_live 22 /
+  leftover_e2e 0 / leftover_walk 0 / leftover_e2e_projects 0 / leftover_e2e_sprints 0 /
+  orphan_notifications 0 / orphan_burndown 0 / leftover_e2e_attach 0`。
+
+### 六、没修的（照旧挂着）
 
 - `IssueVersionService#recordCurrent` / `SprintService#generateSnapshot` 的"先查再 +1"竞态；
 - `SprintService` 五个写方法缺 `@Transactional`；

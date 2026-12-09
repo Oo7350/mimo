@@ -8,6 +8,7 @@
 --   mysql -umimo -pmimo123 mimo < e2e/cleanup-residue.sql
 --
 -- 只删带上面这些前缀/名字的用例数据，不碰 admin/zhangsan/lisi 和真实项目。
+-- §10 会删 e2e/手工探针传的附件行（uploads/ 下的文件 SQL 删不掉，见那一节的说明）。
 -- 生产库不要执行。
 
 SET FOREIGN_KEY_CHECKS = 0;
@@ -170,7 +171,24 @@ WHERE sprint_id IN (SELECT id FROM (
 
 DELETE FROM sprints WHERE name LIKE 'E2E迭代%' OR name LIKE 'E2E-%';
 
--- ---------- 结果（放在最后，§8/§9 删完再数） ----------
+-- ═══════════════════════════════════════════════════════════════════
+-- §10 附件残骸清理（v2.22.34）
+-- 起因：`core-flows` 的第 4 步每跑一次就往演示项目里挂一个 `e2e-attachment-*.txt`，
+-- 而它只断言"名字出现在弹窗里"，附件本身从来没人删。手工形态探针（附件文件名那类）
+-- 上传的 `需求文档-中文名.txt` 中途崩掉时也会留下。
+--
+-- ⚠ 注意：SQL 删不掉 uploads/ 下的文件，只能删行。要连带清文件，二选一：
+--   ① 用接口删（会同时删文件和行）：DELETE /api/attachments/{id}
+--   ② 开发库直接把整个 uploads 目录清空（那里只放附件，没有别的东西）。
+--    上传目录由 MIMO_UPLOAD_DIR 决定，默认是后端进程 cwd 下的 uploads/。
+-- ═══════════════════════════════════════════════════════════════════
+DELETE FROM attachments
+WHERE file_name LIKE 'e2e-attachment-%'
+   OR file_name LIKE '需求文档-%'
+   OR file_name LIKE 'ascii-probe%'
+   OR file_name LIKE '知识库-%';
+
+-- ---------- 结果（放在最后，§8/§9/§10 删完再数） ----------
 SELECT (SELECT COUNT(*) FROM users)    AS users,
        (SELECT COUNT(*) FROM teams)    AS teams,
        (SELECT COUNT(*) FROM projects) AS projects,
@@ -186,5 +204,9 @@ SELECT (SELECT COUNT(*) FROM users)    AS users,
        (SELECT COUNT(*) FROM notifications WHERE related_type = 'ISSUE'
           AND related_id NOT IN (SELECT id FROM issues)) AS orphan_notifications,
        (SELECT COUNT(*) FROM burndown_snapshots
-          WHERE sprint_id NOT IN (SELECT id FROM sprints)) AS orphan_burndown;
+          WHERE sprint_id NOT IN (SELECT id FROM sprints)) AS orphan_burndown,
+       -- v2.22.34：附件也要有数（以前整张表没人看，跑久了攒一堆测试附件）
+       (SELECT COUNT(*) FROM attachments
+          WHERE file_name LIKE 'e2e-attachment-%' OR file_name LIKE '需求文档-%'
+             OR file_name LIKE 'ascii-probe%' OR file_name LIKE '知识库-%') AS leftover_e2e_attach;
 

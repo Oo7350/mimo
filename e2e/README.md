@@ -603,6 +603,12 @@ mysql -umimo -pmimo123 mimo < e2e/cleanup-residue.sql
 只删带这些前缀/名字的用例数据，不碰 `admin`/`zhangsan`/`lisi` 和真实项目；可重复执行。
 **生产库不要执行。**
 
+v2.22.34 补了 §10（附件残骸）：`core-flows` 第 4 步每跑一次会挂一个 `e2e-attachment-*.txt`，
+以前只断言"名字可见"、附件从不删，越跑越脏（实测开发库攒了 165 个孤儿文件 / 几十行）。
+现在用例自己删（`DELETE /api/attachments/{id}`），脚本也按名字兜底清行，结果多一列
+`leftover_e2e_attach`。**SQL 删不掉 `uploads/` 下的文件**：要么走接口删，要么清空整个上传目录
+（那里只放附件）。
+
 v2.19.5 补了两件事：
 
 - 删 `sprints` **之前**先删 `burndown_snapshots`（sprint 是物理删除，快照回头就成了孤儿）；
