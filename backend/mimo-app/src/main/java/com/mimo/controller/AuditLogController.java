@@ -19,12 +19,16 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
+import org.springframework.validation.annotation.Validated;
+import javax.validation.constraints.Max;
+import javax.validation.constraints.Min;
 
 /**
  * 操作审计日志查看端点（v2.13.4）
  * <p>
  * 提供分页查询、按用户/对象类型/动作/时间范围筛选能力。
  */
+@Validated
 @RestController
 @RequestMapping("/api/audit-logs")
 @RequiredArgsConstructor
@@ -39,8 +43,9 @@ public class AuditLogController {
      */
     @GetMapping
     public Result<IPage<ActivityLog>> list(
-            @RequestParam(defaultValue = "1") int page,
-            @RequestParam(defaultValue = "20") int size,
+            @RequestParam(defaultValue = "1") @Min(value = 1, message = "page 从 1 开始") int page,
+            @RequestParam(defaultValue = "20") @Min(value = 1, message = "size 至少 1")
+            @Max(value = 100, message = "审计日志一次最多 100 条") int size,
             @RequestParam(required = false) Long userId,
             @RequestParam(required = false) String targetType,
             @RequestParam(required = false) String action,
@@ -51,7 +56,10 @@ public class AuditLogController {
             Authentication auth
     ) {
         assertAdmin(auth);
-        size = Math.min(size, 100);
+        // v2.22.33（BUG-218）：这里原来是 `size = Math.min(size, 100)` ——
+        // 上限挡住了 100000，却挡不住 -1：MP 对负数"不分页"，
+        // 实测 `?size=-1` 一次返回 9784 行 / 2 234 813 字节 / 785ms。上限挪到上面的 @Max 后，
+        // 负数与超界都在进库前就变成 400。
         QueryWrapper<ActivityLog> qw = new QueryWrapper<ActivityLog>().orderByDesc("created_at");
         if (userId != null) qw.eq("user_id", userId);
         if (StringUtils.hasText(targetType)) qw.eq("target_type", targetType);

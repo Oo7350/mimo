@@ -237,12 +237,24 @@ try {
     await page.locator(".ai-chat-panel__trigger").click({ force: true });
     await page.waitForSelector(".ai-chat-panel__body", { timeout: 8000 });
     const notice = page.locator(".ai-chat-panel__notice");
-    const count = await notice.count();
+    // v2.22.33（尺子修一次）：这条原来是"面板一出现就读 count()"，而提示条是 getAiUsage()
+    // 回来之后才渲染的（AiChatPanel.vue：aiConfigured 初值 true，请求回来才置 false）。
+    // 单跑 3 次全过；25 套连跑时机器一忙，读到的就是 count=0 —— 红的是尺子的时序，不是功能。
+    // 改成"等它出现（≤8 秒）"，并把实际等了多久写进详情，下次再红能一眼看出是晚到还是真没有。
+    const t0 = Date.now();
+    let count = 0;
+    try {
+      await notice.first().waitFor({ state: "visible", timeout: 8000 });
+      count = await notice.count();
+    } catch {
+      count = 0;
+    }
+    const waited = Date.now() - t0;
     const text = count ? (await notice.first().innerText()).trim() : "";
     rec(
       "1.AI 未配置提示条",
       count === 1 && text.includes("未配置"),
-      `count=${count} text=${text.slice(0, 40)}`
+      `count=${count} 等待=${waited}ms text=${text.slice(0, 40)}`
     );
   } catch (e) {
     await page.screenshot({ path: path.join(SHOTS, "ai-1-notice.png") });

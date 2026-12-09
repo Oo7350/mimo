@@ -9,6 +9,7 @@ import com.mimo.entity.Issue;
 import com.mimo.mapper.IssueMapper;
 import com.mimo.service.IssueService;
 import com.mimo.service.ProjectAccessService;
+import com.mimo.util.CsvSafe;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.poi.ss.usermodel.Cell;
@@ -330,7 +331,12 @@ public class DataPortController {
 
     private String s(String v) { return v == null ? "" : v; }
     private String n(Object v) { return v == null ? "" : String.valueOf(v); }
-    private String q(String v) { return v == null ? "" : "\"" + v.replace("\"", "\"\"") + "\""; }
+    /**
+     * CSV 单元格转义（v2.22.33 / BUG-219）：以前只加引号、双写内部引号，不管"以公式开头"的值 ——
+     * 标题叫 `=1+1` 的卡导出后就是 `"=1+1"`，用 Excel/WPS 打开会被当公式执行。
+     * 现在统一走 {@link CsvSafe}（引号规则 + 公式前缀中和），有单测定着。
+     */
+    private String q(String v) { return CsvSafe.quote(v); }
     private String col(String[] row, Map<String, Integer> colMap, String name) {
         Integer idx = colMap.get(name.toLowerCase());
         if (idx == null || idx >= row.length) return null;

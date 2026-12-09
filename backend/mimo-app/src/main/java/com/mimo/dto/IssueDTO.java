@@ -12,6 +12,8 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import javax.validation.constraints.Max;
+import javax.validation.constraints.Min;
 
 public class IssueDTO {
 
@@ -181,7 +183,16 @@ public class IssueDTO {
         private String bugStatus;
         private String epic;
         private Long parentId;
+        // 边界（v2.22.33 / BUG-218）：以前这两个字段只有默认值、没有任何约束 ——
+        //   size=100000 → 整表拉回内存；size=-1 → MP 当成"不分页"；size=null → 拆箱 NPE → 500。
+        // 现在超界/为空都是 400 + 一句人能看懂的话。
+        @NotNull(message = "page 不能为空")
+        @Min(value = 1, message = "page 从 1 开始")
         private Integer page = 1;
+
+        @NotNull(message = "size 不能为空")
+        @Min(value = 1, message = "size 至少 1")
+        @Max(value = 200, message = "size 最大 200（要更多请分页拉，别一次拉全表）")
         private Integer size = 20;
     }
 

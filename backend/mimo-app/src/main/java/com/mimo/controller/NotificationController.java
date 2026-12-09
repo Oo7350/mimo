@@ -12,7 +12,11 @@ import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
+import org.springframework.validation.annotation.Validated;
+import javax.validation.constraints.Max;
+import javax.validation.constraints.Min;
 
+@Validated
 @RestController
 @RequestMapping("/api/notifications")
 @RequiredArgsConstructor
@@ -33,7 +37,11 @@ public class NotificationController {
     }
 
     @GetMapping
-    public Result<List<NotificationVO>> list(@RequestParam(defaultValue = "20") int limit, Authentication auth) {
+    public Result<List<NotificationVO>> list(
+            @RequestParam(defaultValue = "20")
+            @Min(value = 1, message = "limit 至少 1")
+            @Max(value = 200, message = "通知一次最多 200 条") int limit,
+            Authentication auth) {
         Long userId = getLongPrincipal(auth);
         return Result.success(notificationService.listByUser(userId, limit));
     }

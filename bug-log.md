@@ -4,6 +4,122 @@
 
 ---
 
+## v2.22.33 — 「一次能要多少」和「导出去的文件」：两个对外边界一直没设防（BUG-218、BUG-219）(2026-12-09)
+
+> 用户这一轮的话：「继续做其他的吧，ui 以后慢慢补」。
+> 于是从计划书〈下一轮优先级建议〉第 0 条（那批"读代码看得见、但没动手"的同族问题）里，
+> 挑了两条**能先用尺子量出来**的：分页上限（一整族接口都没设防）与 CSV 导出（发给别人的文件）。
+
+### 一、先量后改
+
+动手之前没有一条是猜的。开发库当时是 522 张工作项、9784 条审计日志（用 `tools/seed-load.sql` 造的量级数据，
+量完用 `tools/cleanup-load.sql` 删干净），直接打接口：
+
+| 请求 | 修前 | 修后 |
+|---|---|---|
+| `POST /issues/query {"page":1,"size":20}` | 200，20 行 / 8 762 字节 / 199ms | 200，20 行 / 9 202 字节（**没变**） |
+| `POST /issues/query {"size":100000}` | 200，**522 行 / 231 620 字节 / 363ms** | **400**「size 最大 200…」/ 52 字节 / 48ms |
+| `POST /issues/query {"size":2147483647}` | 200，522 行 / 231 620 字节 | **400** 同上 |
+| `POST /issues/query {"size":-1}` | 200，522 行（MP 把负数当"不分页"） | **400**「size 至少 1」 |
+| `POST /issues/query {"size":0}` | 200，0 行（静默空） | **400**「size 至少 1」 |
+| `POST /issues/query {"size":null}` | **500「服务器内部错误」**（拆箱 NPE） | **400**「size 不能为空」 |
+| `POST /issues/query {"page":null}` | **500「服务器内部错误」** | **400**「page 不能为空」 |
+| `POST /issues/query {"page":0}` / `{"page":-5}` | 200，静默当第 1 页 | **400**「page 从 1 开始」 |
+| `GET /audit-logs?size=100000` | 200，**静默夹到 100 行**（手写 `Math.min(size,100)`） | **400**「审计日志一次最多 100 条」 |
+| `GET /audit-logs?size=-1` | 200，**9784 行 / 2 234 813 字节 / 785ms**（夹紧挡不住负数） | **400**「size 至少 1」 |
+| `GET /audit-logs?size=100` | 200，100 行（前端最大档） | 200，100 行（**没变**） |
+| `GET /notifications?limit=100000` | 200，该用户全部通知一次返回 | **400**「通知一次最多 200 条」 |
+| `GET /announcements?size=100000` | 200 | **400**「公告一次最多 200 条」 |
+
+### BUG-218: 分页没有上限，而 `size=-1` / `size:null` 各有各的坏法 [Medium]
+
+- **洞在三处，形状不一样**：
+  1. `MyBatisPlusConfig` 只 `new PaginationInnerInterceptor(...)`、**没设 `maxLimit`** —— 全库所有走
+     `selectPage` 的接口都没有上限；
+  2. `IssueDTO.QueryRequest` 的 `page` / `size` **只有默认值、一条约束都没有**，Controller 也没 `@Valid` ——
+     所以 `{"size":null}` 会在 `new Page<>(page, size)` 拆箱时报 NPE，最后落到兜底分支变成 500；
+  3. `AuditLogController` / `EmailSendLogController` 手写 `size = Math.min(size, 100)` —— 挡得住 100000，
+     **挡不住 -1**：MyBatis-Plus 对负数直接跳过 LIMIT，于是"有上限"的那个接口反而最容易被拉全表。
+- **修法**（三处守卫，缺一不可）：
+
+  | 位置 | 改动 |
+  |---|---|
+  | `MyBatisPlusConfig` | `pagination.setMaxLimit(200L)` —— 将来谁新加接口忘了校验，也不会一次拉超过 200 行 |
+  | `IssueDTO.QueryRequest` | `@NotNull @Min(1) @Max(200)`（size）/ `@NotNull @Min(1)`（page）+ `IssueController#query` 加 `@Valid` |
+  | 五个分页 Controller | 类上 `@Validated`，参数上 `@Min(1)` + `@Max`（审计/邮件日志仍是 **100**，其余 **200**）；删掉手写 `Math.min` |
+  | `GlobalExceptionHandler` | 新增 `ConstraintViolationException` → 400 + 提示原文（以前这类参数错误落到兜底分支变 500） |
+  | `NotificationService#listByUser` | 服务层再夹一次 1..200（它也被内部调用，不只走 Controller） |
+
+- **上限为什么是 200，而不是"夹到 100"**：前端真的会传的最大值就是 `StoryMap` 的 `size: 200`
+  （故事地图要一次画完所有故事）、`IssueDetailDialog` 的 100、Command Palette 的 15；审计页
+  `page-sizes` 最大 100。所以 200 覆盖现有全部用法还有余量，而 100 会把故事地图打断。
+- **为什么不"静默夹紧"**：夹紧是另一种撒谎 —— 调用方要 100000、你给 200 行还不说，他会以为
+  "这个项目只有 200 条"。现在越界直接 400 并把上限写进话里，调用方知道该改请求。
+- **定级 Medium**：需要登录、数据本身有权限隔离（不越权），危害是**资源放大**（内存与响应体积）
+  和"参数写错被说成服务端崩溃"。如果配合并发重复打，可以把内存打爆 —— 所以不算 Low。
+
+### BUG-219: 导出的 CSV 会执行标题里的公式 [Medium]
+
+- **现象（修前实测）**：在演示项目里建四张卡，标题分别叫 `=1+1`、`@SUM(1+1)`、`+86`、`-2+3`，
+  调 `GET /api/data-port/issues/export?projectId=1&format=csv`，四个单元格**原样落进文件**：
+
+  ```
+  12693,"DEMO-939","=1+1注入自检","TASK","MEDIUM","TODO",,,,,,2026-12-09T15:22:05
+  12694,"DEMO-940","@SUM(1+1)注入自检","TASK",...
+  ```
+
+  用 Excel / WPS 打开这份 CSV，`=1+1` 会算成 **2**；换成 `=cmd|'/c calc'!A1` 就是 DDE 命令执行。
+  标题是**任何团队成员**都能填的，导出的人是管理员 —— 这是一条"别人一打开导出文件就中招"的路径。
+- **根因**：`q()` 只做了 RFC 4180 的"加引号 + 内部引号双写"，没管**以公式前缀开头**的值。
+  xlsx / json 两种格式不受影响（POI 写的是字符串单元格，JSON 没有解释器）。
+- **修法**：抽 `com.mimo.util.CsvSafe`（`quote` / `neutralize`），首字符是 `= + - @`、制表符或回车时
+  前置一个半角单引号，其余字节一字不改；`DataPortController#q` 改成调它。单测 `CsvSafeTest` 5 项钉住
+  （含"不该动的都不动"：` 前后有空格 `、`DEMO-939`、`1+1`、`a=b` 原样）。
+- **为什么不用 `="..."` 包裹**：Excel 里看着一样，但 pandas / 数据库导入 / 纯文本查看会看到一个字面量 `=`
+  —— 等于换个地方继续撒谎。
+- **修之后（同一把尺子）**：4/4 全部转义，`"'=1+1注入自检"`；Excel 打开看不到那个单引号。
+- **定级 Medium**：影响的是"导出者打开文件的瞬间"，现代 Excel 默认已关 DDE，但**公式求值仍在**
+  （`=1+1` 变 2 会直接改掉报表里的数字），且入口对全体成员开放。
+
+### 顺手修掉的两处"文档在撒谎"
+
+1. `接口文档.md` 第 10 节写的是 `GET /api/data-port/export/issues` + `format=excel`，还写了
+   `GET /api/data-port/template` —— 实际代码是 `@RequestMapping("/api/data-port")` +
+   `@GetMapping("/issues/export")`，`format` 只认 `xlsx / csv / json`（传 `excel` 落到 default 分支
+   按 xlsx 处理，所以**"看起来能用"**），而且**根本没有 template 端点**。已按代码改，没有的那条删掉。
+2. 接口文档补了〈分页约定〉一节（每个接口的参数范围 + 越界返回哪句话），操作手册 §E.12 补了
+   CSV 单引号这件事（用户会在导出的文件里看到它，得先知道为什么）。
+
+### 尺子
+
+- **新增 `e2e/bounds-guard.mjs`（20 条）**：`authz.mjs` 管"能不能看"、`cross-team-guard.mjs` 管
+  "能不能写"，但没有一把尺子管**"一次能要多少、发出去的文件是什么"**。20 条 = 8 条坏参数（每种都要求
+  **有话说**，不接受 5xx）+ 4 条"边界内的值照旧能用"（20 / 200 / 审计 100 / 通知 20）+ 6 条其它分页接口
+  + 2 条 CSV（导出转义 + 自己建的 4 张卡删干净）。已挂进 `e2e/run-all.mjs`。
+- **单测 +10**：`QueryRequestBoundsTest`（5 项：合法边界、超上界、非正数、page 起点、显式 null）、
+  `CsvSafeTest`（5 项）。后端单测 **328 → 338**（40 → 42 个测试类）全绿。
+- **顺手修掉一条尺子竞态**：`ai-degrade.mjs` 的「AI 未配置提示条」原来是"面板一出现就读 `count()`"，
+  而提示条要等 `getAiUsage()` 回来才渲染（`AiChatPanel.vue` 里 `aiConfigured` 初值是 `true`）。
+  单跑 3/3 通过，25 套连跑偶发 `count=0` —— 红的是尺子的时序。改成"等它出现（≤8 秒）"，
+  并把实际等待毫秒写进详情，下次再红能一眼分辨"晚到"还是"真没有"。
+
+### 环境噪音（不影响结论，但必须写下来）
+
+这台开发机同时开着剪映（1.4 GB）、几个 Electron 应用，**可用内存只剩 0.6 GB / 15.9 GB**。
+同一份 jar 上，`main-chain` 三次分别是 **101s 通过 / 130s 失败 9/11 / 360s 被超时杀掉（卡住）**，
+`workflow-guard` 在内存最紧的那次 20s 登录超时；单独重跑都能过。
+此外那次"失败 9/11"有个更该修的地方：**它一条 `FAIL` 行都没打**（只有摘要），
+和 BUG-170/177 同一类问题（失败必须落在能被 CI 注解捞到的行上），已记进〈下一轮优先级建议〉。
+
+### 没修的（清楚地留着）
+
+- `GlobalExceptionHandler#handleBusinessException` 仍让业务异常恒 200（要连带改前端 blob 判断与全部断言）。
+- `IssueVersionService#recordCurrent` / `SprintService#generateSnapshot` 的"先查再 +1"并发撞唯一键（会 500）。
+- `SprintService` 的 start / complete / quick / completeWithMigration / addIssueToSprint 五个写方法没有 `@Transactional`。
+- `WikiService#getPage` 的浏览量整行回写会覆盖同事刚保存的正文。
+- `IssueService#delete` 每步 `catch + log` 后继续，接口照回"删除成功"。
+- 普通成员没有「我的申请」菜单入口（导航结构，属于设计选择）。
+
 ## v2.22.31 — 普通成员这条路从来没人走过：他删得掉别人的卡（BUG-217）(2026-12-09)
 
 ### 为什么这轮要单独造一把尺子
@@ -6639,11 +6755,11 @@ KNOWN-024 剩下的唯一风险是"Windows 上绿、Linux runner 上红"。既�
 |---------|------|
 | Critical | 6 |
 | High | 66 |
-| Medium | 83 |
+| Medium | 85 |
 | Low | 62 |
-| **已修复（BUG 条目）** | **217** |
+| **已修复（BUG 条目）** | **219** |
 | **已知未修复（KNOWN 条目）** | **0** |
-| **总计** | **217** |
+| **总计** | **219** |
 
 | 版本段 | BUG 条数 |
 |--------|---------|

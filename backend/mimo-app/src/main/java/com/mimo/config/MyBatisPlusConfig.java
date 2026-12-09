@@ -16,7 +16,14 @@ public class MyBatisPlusConfig {
     @Bean
     public MybatisPlusInterceptor mybatisPlusInterceptor() {
         MybatisPlusInterceptor interceptor = new MybatisPlusInterceptor();
-        interceptor.addInnerInterceptor(new PaginationInnerInterceptor(DbType.MYSQL));
+        // v2.22.33（BUG-218）：以前只 new 了插件、**没设上限**，size 想给多大给多大。
+        // 实测 `POST /api/issues/query {"size":100000}` 一次把整表 522 行 / 231 620 字节拉回内存。
+        // 这里设全局兜底（200 条），任何走 MP selectPage 的接口都受这条保护。
+        // 注意：`size < 0` 在 MP 里表示"不分页"，兜底救不了它 —— 那种输入必须在校验层拒掉，
+        // 见 `IssueDTO.QueryRequest` 与各 Controller 上的 @Min/@Max。
+        PaginationInnerInterceptor pagination = new PaginationInnerInterceptor(DbType.MYSQL);
+        pagination.setMaxLimit(200L);
+        interceptor.addInnerInterceptor(pagination);
         return interceptor;
     }
 

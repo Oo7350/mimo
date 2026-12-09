@@ -106,6 +106,22 @@ public class GlobalExceptionHandler {
         return Result.error(ResultCode.CONFLICT, "并发冲突：同一时刻有别人在改这条数据，请重试");
     }
 
+    /**
+     * `@Validated` 校验 @RequestParam / @PathVariable 失败。
+     *
+     * <p>v2.22.33（BUG-218）之前没有这条：`?size=-1` 这类参数既没被校验、也进不了
+     * `MethodArgumentNotValidException`，最后落到兜底的 Exception 分支，
+     * 用户看到的是「服务器内部错误」——把"你参数写错了"说成"我们崩了"。
+     */
+    @ExceptionHandler(javax.validation.ConstraintViolationException.class)
+    @ResponseStatus(HttpStatus.BAD_REQUEST)
+    public Result<Void> handleConstraintViolation(javax.validation.ConstraintViolationException e) {
+        String msg = e.getConstraintViolations().stream()
+                .map(v -> v.getMessage())
+                .collect(Collectors.joining(", "));
+        return Result.error(ResultCode.BAD_REQUEST, msg.isEmpty() ? "请求参数不合法" : msg);
+    }
+
     @ExceptionHandler(Exception.class)
     @ResponseStatus(HttpStatus.INTERNAL_SERVER_ERROR)
     public Result<Void> handleOther(Exception e, javax.servlet.http.HttpServletRequest request) {

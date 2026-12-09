@@ -88,6 +88,9 @@ const SUITES = [
   { file: "cross-team-guard.mjs", name: "跨团队写越权", arg: BASE, kind: "probe" },
   // 控制台噪声（v2.22.30）：以前**每个页面**都报 unload 权限策略违规，多到没人看。
   { file: "console-clean.mjs", name: "控制台噪声", arg: BASE, kind: "probe" },
+  // 分页边界（v2.22.33 / BUG-218）：`authz` 管"能不能看"、`cross-team-guard` 管"能不能写"，
+  // 但没人管"一次能要多少"——`size=-1` 一次拉回 9784 条审计日志 / 2.2 MB，`size=null` 直接 500。
+  { file: "bounds-guard.mjs", name: "分页边界", arg: BASE, kind: "probe" },
 ];
 
 const selected = SUITES.filter((s) => {

@@ -21,12 +21,16 @@ import org.springframework.web.bind.annotation.*;
 import java.time.LocalDateTime;
 import java.util.HashMap;
 import java.util.Map;
+import org.springframework.validation.annotation.Validated;
+import javax.validation.constraints.Max;
+import javax.validation.constraints.Min;
 
 /**
  * Webhook 配置管理端点（v2.13.5）
  * <p>
  * 增删改查 Webhook 配置，查询投递日志，提供测试触发端点。
  */
+@Validated
 @RestController
 @RequestMapping("/api/webhooks")
 @RequiredArgsConstructor
@@ -40,8 +44,9 @@ public class WebhookConfigController {
 
     @GetMapping
     public Result<IPage<WebhookConfig>> list(
-            @RequestParam(defaultValue = "1") int page,
-            @RequestParam(defaultValue = "20") int size,
+            @RequestParam(defaultValue = "1") @Min(value = 1, message = "page 从 1 开始") int page,
+            @RequestParam(defaultValue = "20") @Min(value = 1, message = "size 至少 1")
+            @Max(value = 200, message = "Webhook 配置一次最多 200 条") int size,
             @RequestParam(required = false) Long projectId,
             @RequestParam(required = false) Long teamId,
             @RequestParam(required = false, defaultValue = "false") Boolean includeDisabled,
@@ -138,8 +143,9 @@ public class WebhookConfigController {
     @GetMapping("/{id}/deliveries")
     public Result<IPage<WebhookDeliveryLog>> deliveries(
             @PathVariable Long id,
-            @RequestParam(defaultValue = "1") int page,
-            @RequestParam(defaultValue = "20") int size,
+            @RequestParam(defaultValue = "1") @Min(value = 1, message = "page 从 1 开始") int page,
+            @RequestParam(defaultValue = "20") @Min(value = 1, message = "size 至少 1")
+            @Max(value = 200, message = "Webhook 投放日志一次最多 200 条") int size,
             Authentication auth) {
         assertAdmin(auth);
         QueryWrapper<WebhookDeliveryLog> qw = new QueryWrapper<WebhookDeliveryLog>()

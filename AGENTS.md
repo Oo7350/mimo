@@ -1,10 +1,15 @@
 # AGENTS.md
 
-> **当前状态（v2.22.32 · 图标集 v1 草案）**
+> **当前状态（v2.22.33 · 分页与导出的边界）**
 >
-> - 后端单测 **328 项（40 个测试类）**全绿；e2e **18 套 219 检查点 + 6 探针**全绿（探针：版面 / 布局 / 配色审计 / 触屏拖列 25 条（真触摸事件）/ **跨团队写越权 17 条** / 控制台噪声），另有 `two-instance` 单独 job（也验写路径）。**普通成员主流程**这条路由 `e2e/member-flow.mjs` 钉着（22 条）。
-> - Bug 账 **217 条全修**（Critical 6 / High 66 / Medium 83 / Low 62），**KNOWN 0**。
-> - **本轮（v2.22.31）**：普通成员这条路以前一直用管理者账号代跑 —— 造出固定用例之后量到**团队里任何人都能删别人的工作项**（`DELETE /api/issues/{id}` 只验「能进这个项目」），而审批页还写着「删任务会先走审批」（后端根本没有 `ISSUE_DELETE`）。现在：负责人 / 创建人 / 管理员能删，其他人 403 且界面不给按钮；文案改成只说真的。
+> - 后端单测 **338 项（42 个测试类）**全绿；e2e **18 套 219 检查点 + 7 探针**全绿（探针：版面 / 布局 / 配色审计 / 触屏拖列 25 条（真触摸事件）/ **跨团队写越权 17 条** / 控制台噪声），另有 `two-instance` 单独 job（也验写路径）。**普通成员主流程**这条路由 `e2e/member-flow.mjs` 钉着（22 条）。
+> - Bug 账 **219 条全修**（Critical 6 / High 66 / Medium 85 / Low 62），**KNOWN 0**。
+> - **本轮（v2.22.33）**：给"对外边界"补尺子。`POST /issues/query {"size":100000}` 原来一次拉回**整表 522 行 / 231 KB**，
+>   `{"size":-1}` 被 MyBatis-Plus 当"不分页"、`{"size":null}` 直接**拆箱 NPE → 500**；
+>   `GET /audit-logs?size=-1` 更狠：**9784 行 / 2.2 MB / 785ms**（手写的 `Math.min(size,100)` 挡不住负数）。
+>   现在全部在进库前变成 **400 + 一句人话**，边界内的值（20 / 200 / 审计 100）照旧。导出的 CSV 也会把
+>   **以 `= + - @` 开头的标题**前置一个单引号（以前 `=1+1` 原样落进文件，Excel 打开会算成 2）。见 BUG-218 / BUG-219。
+> - **前一轮（v2.22.31）**：普通成员这条路以前一直用管理者账号代跑 —— 造出固定用例之后量到**团队里任何人都能删别人的工作项**（`DELETE /api/issues/{id}` 只验「能进这个项目」），而审批页还写着「删任务会先走审批」（后端根本没有 `ISSUE_DELETE`）。现在：负责人 / 创建人 / 管理员能删，其他人 403 且界面不给按钮；文案改成只说真的。
 > - **前提条件 5 条，而且"配了不生效"的配置存不进去了**（v2.22.18）：新增 `DUE_DATE_REACHED`（已到截止日期）与 `HAS_ATTACHMENT`（至少一个附件），保存工作流时按白名单校验前提与条件——以前配了不认识的字符串会 200 存下来、判定时静默跳过，界面却挂着锁图标（BUG-186）。
 > - **看板的列，看板上就能管**（v2.22.16）：列头齿轮改**列名 / 终态**、列尾「+ 新建列」、弹窗里删列（列里还有卡时按钮点不动）。后端三个端点早就写好了（`POST/PUT/DELETE /api/board/column`），缺的一直是前端入口——"后端有能力、前端没入口"同样是功能缺失。
 > - **跨实例写：两个进程、一个库**（v2.22.15）。新探针 `e2e/perf-multi-instance.mjs` 一半请求打 A、一半打 B，五个场景 13 条断言，已挂进 CI 的 `two-instance` job。逐场景结论见下表。
@@ -840,7 +845,51 @@ All v2.15 AI roadmap items are implemented. Future work may replace the lexical 
 
 ## Version History
 
-### v2.22.32 — 自有一套图标（20 张 SVG）+ 两条图标自检 (2026-12-09)
+### v2.22.33 — 分页与导出的对外边界 + 一把新尺子 (2026-12-09)
+
+**做了什么**
+
+1. **分页统一设上限**（BUG-218）：`MyBatisPlusConfig` 里 `PaginationInnerInterceptor.setMaxLimit(200L)`
+   （兜底）；`IssueDTO.QueryRequest` 的 `page`/`size` 加 `@NotNull @Min(1) @Max(200)` 并给
+   `IssueController#query` 加 `@Valid`；审计（100）/ 邮件日志（100）/ Webhook（200）/ 公告（200）/
+   通知（200）五个 Controller 类上 `@Validated`、参数上 `@Min/@Max`，删掉手写 `Math.min`；
+   `GlobalExceptionHandler` 新增 `ConstraintViolationException → 400`（以前这类参数错误落兜底分支变 500）；
+   `NotificationService#listByUser` 服务层再夹一次 1..200。
+2. **CSV 导出的公式注入**（BUG-219）：抽 `com.mimo.util.CsvSafe`，首字符是 `= + - @`、制表符或回车时
+   前置半角单引号；`DataPortController#q` 改调它。xlsx / json 不受影响。
+3. **两处文档谎**：`接口文档.md` 的导出路径 `/api/data-port/export/issues` 应为
+   `/api/data-port/issues/export`，`format` 只认 `xlsx/csv/json`（`excel` 落到 default 才"看起来能用"），
+   且**不存在** `GET /api/data-port/template`；接口文档新增〈分页约定〉一节，操作手册 §E.12 补 CSV 单引号说明。
+4. **尺子**：新增 `e2e/bounds-guard.mjs`（20 条，已挂进 `run-all --probes`）；后端单测 +10
+   （`QueryRequestBoundsTest` 5 / `CsvSafeTest` 5）→ **338**。顺手修掉 `ai-degrade.mjs` 的一条时序竞态
+   （「AI 未配置提示条」原来"面板一出现就读 count"，而提示条要等 `getAiUsage()` 回来才渲染 —— 单跑 3/3 过、
+   连跑偶发 `count=0`；改成等它出现并报等待毫秒）。
+
+**量到的（开发库 522 张工作项 / 9784 条审计日志，先造后清）**
+
+| 请求 | 修前 | 修后 |
+|---|---|---|
+| `/issues/query {"size":100000}` | 200，522 行 / 231 620 B / 363ms | **400**「size 最大 200…」/ 52 B / 48ms |
+| `/issues/query {"size":-1}` | 200，522 行（MP 当"不分页"） | **400**「size 至少 1」 |
+| `/issues/query {"size":null}` | **500**（拆箱 NPE） | **400**「size 不能为空」 |
+| `/audit-logs?size=-1` | 200，**9784 行 / 2 234 813 B / 785ms** | **400** / 34 B / 11ms |
+| CSV 导出四个公式标题 | 4/4 裸露（`"=1+1…"`） | 4/4 转义（`"'=1+1…"`） |
+
+**判据与教训**
+
+- **上限选 200 而不是"夹到 100"**：前端真的会传的最大值就是 `StoryMap` 的 `size: 200`（故事地图要一次画完），
+  审计页 `page-sizes` 最大 100。夹到 100 会把故事地图打断 —— **收紧边界不能顺手砍掉现有能力**。
+- **越界一律 400，不"静默夹紧"**：要 100000 却只给 200 行还不说，等于告诉调用方"只有 200 条"。这和不许界面撒谎同一个口径。
+- **负数靠校验，不靠兜底**：MyBatis-Plus 在比较 `maxLimit` **之前**就因 `size < 0` 跳过 LIMIT，所以兜底救不了它。
+- **文档也是一种"对外承诺"**：路径、参数取值、以及一个根本不存在的端点，都会被别人照抄进脚本。这轮顺手改成与代码一致。
+
+**回归**：后端单测 338 全绿；`run-all --probes` **18/18 套、219/219 检查点、7/7 探针**；
+`probe-ui --gate` 四项全 0；`buglog_stats --check` 一致。
+
+> 环境注记：本机同时开着剪映与几个 Electron 应用，**可用内存只剩 0.6 GB / 15.9 GB**，全量 e2e 会出现随机超时
+> （同一份 jar 上 `main-chain` 三次分别 101s 通过 / 130s 失败 / 360s 卡死，单独重跑都过）。真实门槛是 CI。
+
+### v2.22.32 — 自有一套图标（26 张 SVG，已接进侧边栏）+ 两条图标自检 (2026-12-09)
 
 **任务**：用户问「能不能设计 UI 图标，不能的话我画好了要什么格式、怎么用」。先给格式与接入方案，
 然后直接把第一版设计出来（用户：「你先设计一下」）。
@@ -860,9 +909,9 @@ All v2.15 AI roadmap items are implemented. Future work may replace the lexical 
    （本项目当前做法 → `?url` 当图片 → `vite-svg-loader` 当组件；**不要图标字体**）。
 3. **两条自检**，都能非 0 退出、可以挂 CI：
    - `python tools/check-icons.py`：XML/viewBox/`currentColor`/描边/禁用物（`<style>`、`<text>`、`id=`、
-     写死颜色）/命名，20 张全过。
+     写死颜色）/命名，26 张全过。
    - `node tools/icon-bbox.mjs`：把每张 SVG 丢进真浏览器用 `getBBox()` 量墨迹，判「出界」和「视觉尺寸 <13」。
-     实测 20 张墨迹都在 `2.2..22.1`，视觉尺寸 14.0–17.9。
+     实测 26 张墨迹都在 `2.2..22.1`，视觉尺寸 14.0–17.9。
 
 **换上去之后量到的（运行中的 dev server，1280×900）**
 

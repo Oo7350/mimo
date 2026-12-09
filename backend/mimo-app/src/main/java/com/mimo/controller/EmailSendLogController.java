@@ -20,12 +20,16 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.util.HashMap;
 import java.util.Map;
+import org.springframework.validation.annotation.Validated;
+import javax.validation.constraints.Max;
+import javax.validation.constraints.Min;
 
 /**
  * 邮件发送日志查询端点（v2.13.6）
  * <p>
  * 用于排查邮件通知失败，按用户 / 类型 / 结果 / 时间范围筛选。
  */
+@Validated
 @RestController
 @RequestMapping("/api/email-send-logs")
 @RequiredArgsConstructor
@@ -37,8 +41,9 @@ public class EmailSendLogController {
 
     @GetMapping
     public Result<IPage<EmailSendLog>> list(
-            @RequestParam(defaultValue = "1") int page,
-            @RequestParam(defaultValue = "20") int size,
+            @RequestParam(defaultValue = "1") @Min(value = 1, message = "page 从 1 开始") int page,
+            @RequestParam(defaultValue = "20") @Min(value = 1, message = "size 至少 1")
+            @Max(value = 100, message = "邮件发送日志一次最多 100 条") int size,
             @RequestParam(required = false) Long userId,
             @RequestParam(required = false) String notifyType,
             @RequestParam(required = false) Integer success,
@@ -47,7 +52,7 @@ public class EmailSendLogController {
             Authentication auth
     ) {
         assertAdmin(auth);
-        size = Math.min(size, 100);
+        // 上限挪到上面的 @Max（v2.22.33 / BUG-218）：手写 min 挡不住 size=-1（MP 对负数不分页）
         QueryWrapper<EmailSendLog> qw = new QueryWrapper<EmailSendLog>().orderByDesc("created_at");
         if (userId != null) qw.eq("user_id", userId);
         if (StringUtils.hasText(notifyType)) qw.eq("notify_type", notifyType);

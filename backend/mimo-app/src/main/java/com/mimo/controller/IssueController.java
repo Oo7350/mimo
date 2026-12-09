@@ -91,7 +91,7 @@ public class IssueController {
     }
 
     @PostMapping("/query")
-    public Result<List<IssueVO>> query(@RequestBody QueryRequest request, Authentication auth) {
+    public Result<List<IssueVO>> query(@Valid @RequestBody QueryRequest request, Authentication auth) {
         Long userId = getLongPrincipal(auth);
         if (request.getProjectId() != null) {
             projectAccessService.requireProject(request.getProjectId(), userId);

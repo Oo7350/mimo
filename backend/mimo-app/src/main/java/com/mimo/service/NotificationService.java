@@ -60,8 +60,11 @@ public class NotificationService {
     }
 
     public List<NotificationVO> listByUser(Long userId, int limit) {
+        // 兜底夹紧（v2.22.33 / BUG-218）：控制器上有 @Min/@Max，但服务层也被内部调用，
+        // 这里再夹一次，保证"任何调用方"都不会把 limit=100000 传到 SQL。
+        int bounded = Math.min(Math.max(limit, 1), 200);
         IPage<Notification> page = notificationMapper.selectPage(
-            new Page<>(1, Math.max(limit, 1)),
+            new Page<>(1, bounded),
             new LambdaQueryWrapper<Notification>()
                 .eq(Notification::getUserId, userId)
                 .orderByDesc(Notification::getCreatedAt)

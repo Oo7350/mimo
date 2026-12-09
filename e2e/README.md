@@ -7,7 +7,7 @@
 
 ```bash
 node e2e/run-all.mjs                    # 18 套套件，约 12 分钟
-node e2e/run-all.mjs --probes           # 连 6 个探针（版面 / 布局 / 配色 / 触屏拖列 / 跨团队写越权 / 控制台噪声）一起（控件探针 probe-ui 单独跑，见文末）
+node e2e/run-all.mjs --probes           # 连 7 个探针（版面 / 布局 / 配色 / 触屏拖列 / 跨团队写越权 / 控制台噪声 / 分页边界）一起（控件探针 probe-ui 单独跑，见文末）
 node e2e/run-all.mjs --only admin-flow,review-matrix   # 只跑挑中的（改哪儿跑哪儿）
 node e2e/run-all.mjs --base http://localhost:5173 --api http://localhost:8080/api
 ```
@@ -48,7 +48,7 @@ node e2e/warm-frontend.mjs http://localhost:5173 1   # 第二个参数是项目 
   预热失败不该让整轮变红，该红的事由用例去红。
 - 它顺手会打印每个路由的首帧毫秒；看板忽然从 1.8s 变成 18s，说明该查前端依赖或磁盘了。
 
-当前清单（**18 套 219 条 + 6 探针**，另有 probe-ui.mjs / perf-probe.mjs / perf-write.mjs / query-probe.mjs / perf-multi-instance.mjs / perf-concurrent.mjs 六支单独跑的探针）：
+当前清单（**18 套 219 条 + 7 探针**，另有 probe-ui.mjs / perf-probe.mjs / perf-write.mjs / query-probe.mjs / perf-multi-instance.mjs / perf-concurrent.mjs 六支单独跑的探针）：
 
 | 套件 | 条数 | 覆盖 |
 |---|---|---|
@@ -71,7 +71,7 @@ node e2e/warm-frontend.mjs http://localhost:5173 1   # 第二个参数是项目 
 | `xss-markdown.mjs` | 10 | Markdown 渲染 XSS（跑仓库真实源码） |
 | `authz.mjs` | 26 | 接口级越权（外人打各读接口必须 4xx） |
 
-**跟着 `run-all --probes` 一起跑的六支探针**（只出结论/数字；`--gate` 的控件探针单独跑，见文末）：
+**跟着 `run-all --probes` 一起跑的七支探针**（只出结论/数字；`--gate` 的控件探针单独跑，见文末）：
 
 | 探针 | 断言 | 覆盖 |
 |---|---|---|
@@ -79,6 +79,7 @@ node e2e/warm-frontend.mjs http://localhost:5173 1   # 第二个参数是项目 
 | `probe-layout.mjs` | 15 页 0 溢出 0 裁切 | 版面越界 |
 | `theme-audit.mjs` | 配色对比度 | 浅色/深色两套主题的文本对比 |
 | `cross-team-guard.mjs` | 17 | **跨团队的写接口**（v2.22.30）：注册一个不属于目标团队的外人，逐条打写接口要求全部被拒；同时用管理员打同样的接口要求全部成功（防止把门焊死）。`authz.mjs` 只打读接口，写路径以前一条用例都没有 |
+| `bounds-guard.mjs` | 20 | **分页边界与导出**（v2.22.33 / BUG-218、219）：`authz` 管"能不能看"、`cross-team-guard` 管"能不能写"，没人管**"一次能要多少、发出去的文件是什么"**。8 条坏参数（`size=100000/2147483647/-1/0/null`、`page=null/0/-5`）要求**被拒且有话说**（不接受 5xx）；4 条"边界内的值照旧能用"（20 / 200 上限本身 / 审计 100 / 通知 20）；6 条其它分页接口（审计 `-1`、`101`、`100`；通知 `100000`、`20`；公告、Webhook）；2 条 CSV（4 个公式标题导出后必须全部转义 + 自己建的 4 张卡删干净） |
 | `console-clean.mjs` | 2 | 控制台噪声（v2.22.30）：5 个页面 0 条违规。以前**每个页面**都在报 unload 权限策略违规，多到没人看 |
 | `probe-touch-drag.mjs` | 25 | **触屏手势四件事**（v2.22.21/22/24/29）：CDP 真触摸事件 touchStart/Move/End。① 桌面视口：长按拖列 → 顺序变、库里 `sort_order` 跟着变、收尾写回；② 移动视口（820×1000 + hasTouch）：横划列头 = 滚动而不是换列、长按 300ms 仍能换列（BUG-195）；③ 卡片段：轻扫卡片**不许**被拖走（BUG-197）、长按 300ms 拖卡能换列（以库为准），自建的卡收尾必删；④ **缺陷泳道段（v2.22.29）**：先关掉引导遮罩（否则点击/触摸都被吃掉）→ 切到「缺陷」Tab → 6 条泳道都渲染出来 → 轻扫缺陷卡 180px **不许**改状态 → 长按 300ms 拖到相邻泳道，库里 `bugStatus` 跟着变（相邻才合法：缺陷状态是单向门禁）；同时断言**投放区覆盖整条泳道**（列表 ≥100px，防 BUG-204 回退）。落点一律取**列表本体**（`.board__column-body` / `.bug-column-body`），不是整列的 box——拿整列算会落到列表外面，量出来就是「拖不动」的假缺陷 |
 
