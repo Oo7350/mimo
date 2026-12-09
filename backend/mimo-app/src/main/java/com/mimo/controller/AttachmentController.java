@@ -60,10 +60,12 @@ public class AttachmentController {
         projectAccessService.requireIssue(attachment.getIssueId(), userId);
         Path path = Paths.get(attachment.getFilePath());
         Resource resource = new FileSystemResource(path);
+        // v2.22.34 / BUG-224：文件名里有中文时，原写法（只塞 filename="..."）会让整个头被容器丢掉，
+        // 前端只能退回 "file"（没有扩展名）。改成 RFC 5987 的 filename* + ASCII 兜底。
         return ResponseEntity.ok()
                 .contentType(MediaType.APPLICATION_OCTET_STREAM)
                 .header(HttpHeaders.CONTENT_DISPOSITION,
-                        "attachment; filename=\"" + attachment.getFileName() + "\"")
+                        com.mimo.util.ContentDisposition.attachment(attachment.getFileName()))
                 .body(resource);
     }
 

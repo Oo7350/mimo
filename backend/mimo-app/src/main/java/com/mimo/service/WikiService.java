@@ -377,6 +377,22 @@ public class WikiService {
         return f;
     }
 
+    /**
+     * 附件下载该用的文件名（v2.22.34 / BUG-224）。
+     *
+     * <p>磁盘上的名字是 {@code {uuid}-{原始名}}，以前下载头直接用了磁盘名 ——
+     * 用户下到的文件带着一串 UUID 前缀。这里回数据库里存的原始名。
+     */
+    public String getAttachmentFileName(Long attachmentId, Long userId) {
+        WikiAttachment a = wikiAttachmentMapper.selectById(attachmentId);
+        if (a == null) {
+            throw new BusinessException(ResultCode.NOT_FOUND, "附件不存在");
+        }
+        WikiPage p = mustGet(a.getPageId());
+        requireMember(p.getProjectId(), userId);
+        return (a.getFileName() == null || a.getFileName().isBlank()) ? "file" : a.getFileName();
+    }
+
     @Transactional
     public void deleteAttachment(Long attachmentId, Long userId) {
         WikiAttachment a = wikiAttachmentMapper.selectById(attachmentId);

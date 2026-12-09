@@ -104,13 +104,16 @@ public class WikiController {
     public org.springframework.http.ResponseEntity<byte[]> download(@PathVariable Long attachmentId,
                                                                     Authentication auth,
                                                                     @RequestParam(required = false) String token) {
-        java.nio.file.Path f = wikiService.getAttachmentFile(attachmentId, resolveUserId(auth, token));
+        Long userId = resolveUserId(auth, token);
+        java.nio.file.Path f = wikiService.getAttachmentFile(attachmentId, userId);
+        // v2.22.34 / BUG-224：以前用的是**磁盘文件名**（{uuid}-原名），而且没加引号、
+        // 中文会让整个头被丢掉。现在按数据库里的原始名 + RFC 5987 编码。
+        String fileName = wikiService.getAttachmentFileName(attachmentId, userId);
         try {
             byte[] data = java.nio.file.Files.readAllBytes(f);
-            String fileName = f.getFileName().toString();
             return org.springframework.http.ResponseEntity.ok()
                     .header(org.springframework.http.HttpHeaders.CONTENT_DISPOSITION,
-                            "attachment; filename=" + fileName)
+                            com.mimo.util.ContentDisposition.attachment(fileName))
                     .contentType(org.springframework.http.MediaType.APPLICATION_OCTET_STREAM)
                     .body(data);
         } catch (java.io.IOException e) {

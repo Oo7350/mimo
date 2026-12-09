@@ -698,17 +698,44 @@ async function onFileChange(event: Event) {
   } finally { input.value = "" }
 }
 
+/**
+ * 从 Content-Disposition 里取文件名（v2.22.34 / BUG-224）。
+ *
+ * 后端现在按 RFC 5987 同时给 `filename="ascii 兜底"` 和 `filename*=UTF-8''<百分号编码的真名>`。
+ * 老代码只认第一种：文件名是中文时它会退到 `|| "file"`，用户下到一个**没有扩展名**的 `file`。
+ * 所以先认 `filename*`（要 decodeURIComponent），再回落 `filename=`。
+ */
+function filenameFromDisposition(disposition?: string): string {
+  if (!disposition) return ""
+  const star = /filename\*\s*=\s*UTF-8''([^;]+)/i.exec(disposition)
+  if (star) {
+    try {
+      return decodeURIComponent(star[1].trim())
+    } catch {
+      /* 编码坏了就回落下面那条 */
+    }
+  }
+  const plain = /filename\s*=\s*"?([^";]+)"?/i.exec(disposition)
+  return plain ? plain[1].trim() : ""
+}
+
 async function handleDownload(attId: number) {
-  const res = await downloadAttachment(attId)
-  const blob = res.data as Blob
-  const url = window.URL.createObjectURL(blob)
-  const link = document.createElement("a")
-  link.href = url
-  const disposition = (res as any).headers?.["content-disposition"]
-  const match = disposition?.match(/filename="(.+)"/)
-  link.download = match?.[1] || "file"
-  link.click()
-  window.URL.revokeObjectURL(url)
+  try {
+    const res = await downloadAttachment(attId)
+    const blob = res.data as Blob
+    const url = window.URL.createObjectURL(blob)
+    const link = document.createElement("a")
+    link.href = url
+    const disposition = (res as any).headers?.["content-disposition"]
+    link.download = filenameFromDisposition(disposition) || "file"
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+    setTimeout(() => window.URL.revokeObjectURL(url), 1000)
+  } catch (e: any) {
+    // 拦截器已经弹过带服务端原话的提示（e.mimoHandled），这里只兜住未处理的异常
+    if (!e?.mimoHandled) ElMessage.error("附件下载失败：" + (e?.message || "未知原因"))
+  }
 }
 
 async function handleDeleteAttachment(attId: number) {

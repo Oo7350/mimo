@@ -4,7 +4,7 @@
 
 ---
 
-## v2.22.34 — 「导出」从来没下载成功过 + 业务失败一律回 HTTP 200（BUG-220~223）(2026-12-09)
+## v2.22.34 — 「导出」从来没下载成功过 + 业务失败一律回 HTTP 200 + 中文名附件下载成 file（BUG-220~224）(2026-12-09)
 
 > 用户这一轮的话：「自己找个大任务做吧」。
 > 于是挑了计划书里挂着**最久、牵扯最广**的那条：`GlobalExceptionHandler` 让业务异常的 HTTP 状态恒为 200。
@@ -115,6 +115,35 @@
   4. 提示只弹一次：拦截器弹过之后在 error 上打 `mimoHandled`，调用方不再弹第二句。
 - **尺子**: `e2e/session-401.mjs`（7 条）。
 
+### BUG-224 中文名附件下载成 `file`：整个 `Content-Disposition` 被容器丢掉了 [Medium]
+
+- **文件**: `backend/mimo-app/src/main/java/com/mimo/util/ContentDisposition.java`（新增）、
+  `AttachmentController.java`、`WikiController.java`、`WikiService.java`、
+  `frontend/src/components/issue/IssueDetailDialog.vue`
+- **怎么发现的**: 修完 BUG-220 之后顺手量了一下**同族的另一条下载路径** —— 工作项附件。
+  同一个接口传不同文件名，看响应头：
+  | 上传的名字 | 修前 | 修后 |
+  |---|---|---|
+  | `ascii-probe.txt` | `attachment; filename="ascii-probe.txt"` | 同 + `filename*=UTF-8''ascii-probe.txt` |
+  | `需求文档-中文名.txt` | **响应里根本没有 `content-disposition`** | `filename="____-___.txt"; filename*=UTF-8''%E9%9C%80…` |
+- **根因**: 代码写的是 `"attachment; filename=\"" + 文件名 + "\""`。HTTP 头只能放 ISO-8859-1，
+  中文塞进去是非法值，**Tomcat 把整个头抹掉**。前端 `IssueDetailDialog` 只认 `filename="..."`，
+  拿不到就退到 `|| "file"` —— 用户下到一个**名叫 `file`、没有扩展名**的文件，双击打不开。
+  文件明明有名字，只是响应里没说。
+- **第二个毛病（Wiki 附件）**: 下载头用的是**磁盘文件名**（`{uuid}-{原名}`），
+  用户下到的文件带着一串 UUID 前缀。
+- **修法**:
+  1. 新增 `util/ContentDisposition.attachment(name)`：按 RFC 6266 / 5987 同时给
+     `filename="<纯 ASCII 兜底>"` 和 `filename*=UTF-8''<百分号编码的真名>`（空格用 `%20` 不用 `+`，
+     双引号/反斜杠替换掉，否则 `filename=` 字段会被提前截断）；
+  2. `WikiService#getAttachmentFileName`：回数据库里的原始名，不再用磁盘名；
+  3. 前端解析顺序改成"先 `filename*`（`decodeURIComponent`）再 `filename=`"，并给下载加了 try/catch。
+- **单测**: `ContentDispositionTest`（5 条）：ASCII / 中文（逐字符断言头里没有非 ASCII）/ 引号反斜杠 /
+  空格编码 / 空名兜底。
+- **尺子**: `e2e/attachment-name.mjs`（5 条）：两种名字的响应头、中文名能否从 `filename*` 还原、
+  **浏览器最后存成什么名字**（让浏览器自己去下那个 URL —— 头丢了它会退回用 URL 末段的 id）、
+  以及探针自己传的附件自己删干净。
+
 ### 二、顺手纠掉的「文档谎」和「数字谎」
 
 - **`接口文档.md` 的〈全局错误码〉表有 5 行是错的**（和 `ResultCode.java` 对不上）：
@@ -127,21 +156,22 @@
 - `接口文档.md` 新增〈错误契约（v2.22.34 起）〉一節：状态码语义 + body 不变 + 哪些地方受影响
   （脚本、网关、浏览器下载）；`操作手册.md` 补〈导出〉与〈登录过期〉两段用户能看见的行为。
 
-### 三、尺子（这轮新增 3 支，探针 7 → 10）
+### 三、尺子（这轮新增 4 支，探针 7 → 11）
 
 | 探针 | 条数 | 管什么 |
 |---|---|---|
 | `e2e/error-contract.mjs` | 14 | 失败的**状态码**对不对、body 合不合契约、成功路径有没有被焊死 |
 | `e2e/export-flow.mjs` | 6 | 真点按钮 → 真下载 → 真读文件头；服务端报错时不落文件 |
 | `e2e/session-401.mjs` | 7 | 密码错 vs 会话过期说的是不是人话、只弹一条、真的回到登录页 |
+| `e2e/attachment-name.mjs` | 5 | 附件下载的文件名：响应头在不在、`filename*` 能否还原中文、浏览器最后存成什么名字 |
 
 `authz.mjs`（26 条）和 `cross-team-guard.mjs`（17 条）在状态码改动后**一条都没红** ——
 它们判的是"被拦住"，200 变 403 只让结论更干净。
 
 ### 四、回归
 
-- 后端单测 **342 项 / 42 个测试类**全绿（原 338 + `HttpStatusMapperTest` 4）。
-- `node e2e/run-all.mjs --probes` → **18/18 套、219/219 检查点、10/10 探针**，exit 0。
+- 后端单测 **347 项 / 43 个测试类**全绿（原 338 + `HttpStatusMapperTest` 4 + `ContentDispositionTest` 5）。
+- `node e2e/run-all.mjs --probes` → **18/18 套、219/219 检查点、11/11 探针**（含新加 5 支探针共 52 条），exit 0。
 - `probe-ui.mjs --gate` 四项全 0；`vue-tsc --noEmit` 通过；`buglog_stats --check` 与文件内统计表一致。
 
 ### 五、没修的（照旧挂着）
@@ -6906,15 +6936,15 @@ KNOWN-024 剩下的唯一风险是"Windows 上绿、Linux runner 上红"。既�
 |---------|------|
 | Critical | 6 |
 | High | 68 |
-| Medium | 87 |
+| Medium | 88 |
 | Low | 62 |
-| **已修复（BUG 条目）** | **223** |
+| **已修复（BUG 条目）** | **224** |
 | **已知未修复（KNOWN 条目）** | **0** |
-| **总计** | **223** |
+| **总计** | **224** |
 
 | 版本段 | BUG 条数 |
 |--------|---------|
-| v2.22.34 — 「导出」从来没下载成功过 + 业务失败一律回 HTTP 200 + JSON 导出是半截文件 + 401 把密码错说成登录过期（BUG-220~223） (2026-12-09) | 4 |
+| v2.22.34 — 「导出」从来没下载成功过 + 业务失败一律回 HTTP 200 + JSON 导出是半截文件 + 401 把密码错说成登录过期 + 中文名附件下载成 file（BUG-220~224） (2026-12-09) | 5 |
 | v2.22.31 — 普通成员主流程走查：他删得掉别人的工作项 + 审批页承诺了不存在的「删任务走审批」 (BUG-217) (2026-12-09) | 1 |
 | v2.22.30 — 双账号走查：写接口不查归属的七个洞（上传/评论/删工作流/改报告/跨项目列/跨项目迭代/审批混淆代理）+ 项目 Key 复用 500 + 故事成环 500 + 邀请成员首页全 0 + 审批管理与权限页对不上 + 每页 unload 告警 + 空库全员流没卡把整套用例打死 + 实色状态标签文字与底色同色（1:1）(BUG-207~216) (2026-12-09) | 9 |
 | v2.22.29 — 空列/空泳道那片「暂无」不是投放区（拖过去静默弹回）+ 用例侧三笔账（靠别人留的卡 / 被 @ 的人正好是指派人）(BUG-204/205/206) (2026-12-10) | 3 |

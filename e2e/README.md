@@ -48,7 +48,7 @@ node e2e/warm-frontend.mjs http://localhost:5173 1   # 第二个参数是项目 
   预热失败不该让整轮变红，该红的事由用例去红。
 - 它顺手会打印每个路由的首帧毫秒；看板忽然从 1.8s 变成 18s，说明该查前端依赖或磁盘了。
 
-当前清单（**18 套 246 条 + 10 探针**，另有 probe-ui.mjs / perf-probe.mjs / perf-write.mjs / query-probe.mjs / perf-multi-instance.mjs / perf-concurrent.mjs 六支单独跑的探针）：
+当前清单（**18 套 251 条 + 11 探针**，另有 probe-ui.mjs / perf-probe.mjs / perf-write.mjs / query-probe.mjs / perf-multi-instance.mjs / perf-concurrent.mjs 六支单独跑的探针）：
 
 | 套件 | 条数 | 覆盖 |
 |---|---|---|
@@ -83,6 +83,7 @@ node e2e/warm-frontend.mjs http://localhost:5173 1   # 第二个参数是项目 
 | `error-contract.mjs` | 14 | 业务失败的状态码对不对（401/403/404/409/400）、body 是否仍是 `{code,message,data}`、成功路径有没有被焊死 |
 | `export-flow.mjs` | 6 | 真点「导出」三个格式 → 真收到 `download` → 真读文件头（xlsx 的 PK、csv 的 BOM+`ID,Key`、json 能 parse）；服务端报错时不落文件 |
 | `session-401.mjs` | 7 | 密码错 vs 会话过期说的是不是人话、提示只弹一条、真的回到 `/login` 且说明原因 |
+| `attachment-name.mjs` | 5 | 附件下载的文件名：两种名字的响应头、`filename*` 能否还原中文、浏览器最后存成什么名字、探针附件自己删干净 |
 | `console-clean.mjs` | 2 | 控制台噪声（v2.22.30）：5 个页面 0 条违规。以前**每个页面**都在报 unload 权限策略违规，多到没人看 |
 | `probe-touch-drag.mjs` | 25 | **触屏手势四件事**（v2.22.21/22/24/29）：CDP 真触摸事件 touchStart/Move/End。① 桌面视口：长按拖列 → 顺序变、库里 `sort_order` 跟着变、收尾写回；② 移动视口（820×1000 + hasTouch）：横划列头 = 滚动而不是换列、长按 300ms 仍能换列（BUG-195）；③ 卡片段：轻扫卡片**不许**被拖走（BUG-197）、长按 300ms 拖卡能换列（以库为准），自建的卡收尾必删；④ **缺陷泳道段（v2.22.29）**：先关掉引导遮罩（否则点击/触摸都被吃掉）→ 切到「缺陷」Tab → 6 条泳道都渲染出来 → 轻扫缺陷卡 180px **不许**改状态 → 长按 300ms 拖到相邻泳道，库里 `bugStatus` 跟着变（相邻才合法：缺陷状态是单向门禁）；同时断言**投放区覆盖整条泳道**（列表 ≥100px，防 BUG-204 回退）。落点一律取**列表本体**（`.board__column-body` / `.bug-column-body`），不是整列的 box——拿整列算会落到列表外面，量出来就是「拖不动」的假缺陷 |
 

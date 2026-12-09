@@ -100,6 +100,9 @@ const SUITES = [
   // 401 这条路（v2.22.34 / BUG-223）：密码错 vs 会话过期，以前是同一句「登录已过期」，
   // 而真过期时人被守卫弹回首页、什么都没说，还一次弹 7 条提示。
   { file: "session-401.mjs", name: "会话过期", arg: BASE, kind: "probe" },
+  // 下载文件名（v2.22.34 / BUG-224）：中文名附件以前会让整个 Content-Disposition 被容器丢掉，
+  // 前端退回 "file"（没扩展名）—— 这里同时验响应头和浏览器最后存成什么名字。
+  { file: "attachment-name.mjs", name: "附件文件名", arg: BASE, kind: "probe" },
 ];
 
 const selected = SUITES.filter((s) => {
