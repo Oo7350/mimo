@@ -89,6 +89,7 @@ declare module 'vue' {
     IssueVersionPanel: typeof import('./components/issue/governance/IssueVersionPanel.vue')['default']
     MagnetLines: typeof import('./components/common/MagnetLines.vue')['default']
     MainLayout: typeof import('./components/layout/MainLayout.vue')['default']
+    MimoIcon: typeof import('./components/common/MimoIcon.vue')['default']
     PageHeader: typeof import('./components/common/PageHeader.vue')['default']
     PageHint: typeof import('./components/common/PageHint.vue')['default']
     RippleButton: typeof import('./components/common/RippleButton.vue')['default']

@@ -119,7 +119,7 @@
               </div>
               <div v-show="!isCollapsed" class="mimo-nav-project">{{ currentProjectName }}</div>
               <el-menu-item v-for="item in projectNavItems" :key="item.path" :index="item.path">
-                <el-icon><component :is="item.icon" /></el-icon>
+                <MimoIcon :name="item.icon" :size="18" />
                 <span>{{ item.label }}</span>
               </el-menu-item>
             </template>
@@ -129,7 +129,7 @@
               <template v-for="group in visibleNavGroups" :key="group.key">
                 <div v-show="!isCollapsed" class="mimo-nav-label">{{ group.label }}</div>
                 <el-menu-item v-for="item in group.items" :key="item.path" :index="item.path">
-                  <el-icon><component :is="item.icon" /></el-icon>
+                  <MimoIcon :name="item.icon" :size="18" />
                   <span>{{ item.label }}</span>
                 </el-menu-item>
               </template>
@@ -176,24 +176,11 @@ import { useTour, abortTourOnNavigate, type TourTopic } from '@/composables/useT
 import { useNotifications } from '@/composables/useNotifications'
 import { useWebSocket } from '@/composables/useWebSocket'
 import { useCommandPalette } from '@/composables/useCommandPalette'
-import { Moon, Sunny, Medal, Checked, Document, Connection, Message, Postcard } from '@element-plus/icons-vue'
-// 三层导航用到的图标（menu 里通过 <component :is="item.icon"> 渲染，需是组件引用）
-import {
-  HomeFilled,
-  Calendar,
-  BellFilled,
-  Folder,
-  UserFilled,
-  Setting,
-  Lock,
-  Grid,
-  Tickets,
-  TrendCharts,
-  Notebook,
-  DataAnalysis,
-  Share,
-  Collection,
-} from '@element-plus/icons-vue'
+// 侧边栏图标改用自有 SVG（frontend/src/assets/icons/）：导航配置里存的是**文件名**，
+// 模板里用 <MimoIcon :name="item.icon" /> 渲染。
+// 上面 Sun/Moon、下面的 ArrowLeft/Fold/Expand/Search/Bell 这些零散图标仍来自
+// @element-plus/icons-vue —— 它们在 main.ts 里已全局注册，不需要逐个 import。
+import MimoIcon from '@/components/common/MimoIcon.vue'
 import { formatRelativeTime } from '@/utils/constants'
 
 const route = useRoute()
@@ -214,22 +201,22 @@ const navGroups = [
     key: 'work',
     label: '我的工作',
     items: [
-      { label: '工作台', path: '/', icon: HomeFilled },
-      { label: '日历', path: '/calendar', icon: Calendar },
-      { label: '公告', path: '/announcements', icon: BellFilled },
-      { label: '收件箱', path: '/email/inbox', icon: Postcard },
-      { label: '邮箱绑定', path: '/email/accounts', icon: Connection },
+      { label: '工作台', path: '/', icon: 'nav-home' },
+      { label: '日历', path: '/calendar', icon: 'nav-calendar' },
+      { label: '公告', path: '/announcements', icon: 'nav-megaphone' },
+      { label: '收件箱', path: '/email/inbox', icon: 'nav-inbox' },
+      { label: '邮箱绑定', path: '/email/accounts', icon: 'nav-mail-account' },
     ],
   },
   {
     key: 'project',
     label: '项目',
-    items: [{ label: '项目列表', path: '/projects', icon: Folder }],
+    items: [{ label: '项目列表', path: '/projects', icon: 'nav-folder' }],
   },
   {
     key: 'team',
     label: '团队',
-    items: [{ label: '团队管理', path: '/teams', icon: UserFilled }],
+    items: [{ label: '团队管理', path: '/teams', icon: 'nav-team' }],
   },
 ]
 
@@ -237,14 +224,14 @@ const adminNavGroup = {
   key: 'settings',
   label: '设置',
   items: [
-    { label: '等级管理', path: '/admin/levels', icon: Medal, perm: 'level.manage' },
-    { label: '角色权限', path: '/admin/roles', icon: Lock, perm: 'role.manage' },
+    { label: '等级管理', path: '/admin/levels', icon: 'nav-level', perm: 'level.manage' },
+    { label: '角色权限', path: '/admin/roles', icon: 'nav-role', perm: 'role.manage' },
     // anyManager：团队管理员（adminScope=TEAM）没有 approval.manage 权限码，但后端允许他
     // 审批本团队的请求；只按权限码藏，他就"有功能、没入口"（v2.22.30 / BUG-207）。
-    { label: '审批管理', path: '/admin/approvals', icon: Checked, perm: 'approval.manage', anyManager: true },
-    { label: '操作审计', path: '/admin/audit-logs', icon: Document, perm: 'audit.log.view' },
-    { label: 'Webhook 集成', path: '/admin/webhooks', icon: Setting, perm: 'settings.manage' },
-    { label: '邮件发送日志', path: '/admin/email-send-logs', icon: Message, perm: 'settings.manage' },
+    { label: '审批管理', path: '/admin/approvals', icon: 'nav-approval', perm: 'approval.manage', anyManager: true },
+    { label: '操作审计', path: '/admin/audit-logs', icon: 'nav-audit', perm: 'audit.log.view' },
+    { label: 'Webhook 集成', path: '/admin/webhooks', icon: 'nav-webhook', perm: 'settings.manage' },
+    { label: '邮件发送日志', path: '/admin/email-send-logs', icon: 'nav-mail-log', perm: 'settings.manage' },
   ],
 }
 
@@ -291,15 +278,15 @@ const projectNavItems = computed(() => {
   if (!id) return []
   const base = `/projects/${id}`
   return [
-    { label: '概览', path: base, icon: Grid },
-    { label: '看板', path: `${base}/board`, icon: Tickets },
-    { label: '迭代', path: `${base}/sprints`, icon: TrendCharts },
-    { label: '时间线', path: `${base}/gantt`, icon: Calendar },
-    { label: '报表', path: `${base}/reports`, icon: Document },
-    { label: '知识库', path: `${base}/wiki`, icon: Notebook },
-    { label: '交付分析', path: `${base}/analytics`, icon: DataAnalysis },
-    { label: '工作流', path: `${base}/workflow`, icon: Share },
-    { label: '故事地图', path: `${base}/storymap`, icon: Collection },
+    { label: '概览', path: base, icon: 'nav-overview' },
+    { label: '看板', path: `${base}/board`, icon: 'nav-board' },
+    { label: '迭代', path: `${base}/sprints`, icon: 'nav-sprint' },
+    { label: '时间线', path: `${base}/gantt`, icon: 'nav-timeline' },
+    { label: '报表', path: `${base}/reports`, icon: 'nav-report' },
+    { label: '知识库', path: `${base}/wiki`, icon: 'nav-wiki' },
+    { label: '交付分析', path: `${base}/analytics`, icon: 'nav-analysis' },
+    { label: '工作流', path: `${base}/workflow`, icon: 'nav-workflow' },
+    { label: '故事地图', path: `${base}/storymap`, icon: 'nav-storymap' },
   ]
 })
 
@@ -627,11 +614,17 @@ watch(() => route.path, () => {
         transition: transform 0.2s ease;
       }
 
+      /* 自有 SVG 图标：颜色靠 currentColor 继承菜单项，只需接管缩放与间距 */
+      .mimo-icon {
+        transition: transform 0.2s ease;
+      }
+
       &:hover {
         background: rgba(255, 255, 255, 0.06);
         color: rgba(255, 255, 255, 0.85);
 
         .el-icon { transform: scale(1.1); }
+        .mimo-icon { transform: scale(1.1); }
       }
     }
 
@@ -641,6 +634,22 @@ watch(() => route.path, () => {
       font-weight: 700;
 
       .el-icon { color: #fff; }
+    }
+
+    /* 展开态：图标与文字之间留 10px（原来是 el-icon 的 24px 盒 + 5px 外边距）；
+       折叠态必须归零，否则图标会被挤得偏离正中 */
+    &:not(.el-menu--collapse) :deep(.el-menu-item) .mimo-icon {
+      margin-right: 10px;
+    }
+
+    /* 折叠态：Element 只把 `.el-icon` 设成 24px 居中（`.el-menu--collapse > .el-menu-item
+       [class^=el-icon]`），我们的 .mimo-icon 不在那条选择器里，于是左边 20px 内边距
+       把 18px 图标顶到右侧 —— 实测左右留白 20/2，图标几乎贴着右边线。
+       折叠时去掉左右内边距并 flex 居中。 */
+    &.el-menu--collapse :deep(.el-menu-item) {
+      justify-content: center;
+      padding-left: 0 !important;
+      padding-right: 0 !important;
     }
 
     :deep(.el-sub-menu .el-menu-item) {

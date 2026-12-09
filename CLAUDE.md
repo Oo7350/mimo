@@ -387,7 +387,7 @@ Single backend + RBAC with two roles: `ROLE_ADMIN` (team/project admin) and `ROL
 | `types/` | TypeScript interfaces for all domain objects |
 | `utils/` | `constants.ts`, `markdown.ts`, **`color.ts`** (avatar gradient hash) |
 | `styles/` | `variables.css` (light/dark CSS tokens), `global.css` |
-| `assets/icons/` | **自有 SVG 图标集**（20 张，24×24 / 2px / 只用 `currentColor`）+ `README.md` 规格与接入方式；自检 `python tools/check-icons.py`、`node tools/icon-bbox.mjs`。**尚未接进页面**（菜单仍用 `@element-plus/icons-vue`） |
+| `assets/icons/` | **自有 SVG 图标集**（26 张，24×24 / 2px / 只用 `currentColor`）+ `README.md` 规格与接入方式；自检 `python tools/check-icons.py`、`node tools/icon-bbox.mjs`。**已接进侧边栏**（全局 13 项 + 项目内 9 项，经 `components/common/MimoIcon.vue`），顶栏与页面内按钮仍是 Element 图标 |
 
 ### API Pattern
 
@@ -486,8 +486,11 @@ All v2.15 AI roadmap items are implemented; see `项目功能完善计划.md` §
 
 ## Version History（前端图标集 v1，2026-12-09）
 
-- 新增 `frontend/src/assets/icons/`：20 张自有 SVG（`nav-*` 15 / `state-*` 2 / `action-*` 2），
+- 新增 `frontend/src/assets/icons/`：26 张自有 SVG（`nav-*` 21 / `state-*` 2 / `action-*` 2），
   统一 24×24 网格、`stroke-width: 2`、圆端点、**只用 `currentColor`**（亮暗主题不用两套图）。
+- 已接进侧边栏（`components/common/MimoIcon.vue` + `import.meta.glob(?raw)`，零新增依赖）：
+  全局导航 13/13、项目内 9/9 都是自有 SVG，渲染 18×18，描边色 == 文字色，控制台 0 error；
+  折叠态图标从「左右留白 20/2」修到「7/7」居中。
 - 两条自检脚本，均可非 0 退出：`tools/check-icons.py`（结构/颜色/命名）、
   `tools/icon-bbox.mjs`（真浏览器 `getBBox()` 量墨迹，判出界与视觉尺寸）。
 - **没接进任何页面、没做人眼复核**；规格与三条接入路线写在 `frontend/src/assets/icons/README.md`。

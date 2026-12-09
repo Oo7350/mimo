@@ -847,16 +847,34 @@ All v2.15 AI roadmap items are implemented. Future work may replace the lexical 
 
 **做了什么**
 
-1. **20 张自有 SVG**（`frontend/src/assets/icons/`）：统一 24×24 网格、`stroke-width: 2`、圆端点圆转角、
-   **只用 `currentColor`**（换主题自动跟随，不需要两套图）。命名分三类：`nav-*` 15 张（对着侧边栏与项目内
-   导航的真实菜单）、`state-*` 2 张（验收通过 / 风险逾期）、`action-*` 2 张（AI、新建）。
-2. **规格写死在 `README.md` 里**：画布/描边/安全区/视觉尺寸/禁止物/命名，以及三条接入路线
-   （现成 `@element-plus/icons-vue` → `?url` 当图片 → `vite-svg-loader` 当组件；**不要图标字体**）。
+1. **26 张自有 SVG**（`frontend/src/assets/icons/`）：统一 24×24 网格、`stroke-width: 2`、圆端点圆转角、
+   **只用 `currentColor`**（换主题自动跟随，不需要两套图）。命名分三类：`nav-*` 21 张（对着侧边栏与项目内
+   导航的**真实菜单逐项**画，含「设置」组六级管理入口）、`state-*` 2 张（验收通过 / 风险逾期）、
+   `action-*` 2 张（AI、新建）。
+2. **接进侧边栏**（用户第一版的反馈就是「感觉 UI 图标没有任何改变」——没接进去等于没做）：
+   `MainLayout.vue` 的导航配置从**组件引用**改成**文件名**（`icon: 'nav-board'`），模板里
+   `<el-icon><component :is="item.icon" /></el-icon>` → `<MimoIcon :name="item.icon" :size="18" />`。
+   `MimoIcon.vue` 用 Vite 自带 `import.meta.glob(..., { query: "?raw", eager: true })` 把 SVG 源码打进组件，
+   渲染成**真的 `<svg>`**：颜色走 `currentColor`、hover/激活/暗色主题全部自动跟随，**不新增依赖**。
+3. **规格写死在 `README.md` 里**：画布/描边/安全区/视觉尺寸/禁止物/命名，以及三条接入路线
+   （本项目当前做法 → `?url` 当图片 → `vite-svg-loader` 当组件；**不要图标字体**）。
 3. **两条自检**，都能非 0 退出、可以挂 CI：
    - `python tools/check-icons.py`：XML/viewBox/`currentColor`/描边/禁用物（`<style>`、`<text>`、`id=`、
      写死颜色）/命名，20 张全过。
    - `node tools/icon-bbox.mjs`：把每张 SVG 丢进真浏览器用 `getBBox()` 量墨迹，判「出界」和「视觉尺寸 <13」。
      实测 20 张墨迹都在 `2.2..22.1`，视觉尺寸 14.0–17.9。
+
+**换上去之后量到的（运行中的 dev server，1280×900）**
+
+| 量的东西 | 结果 |
+|---|---|
+| 全局导航菜单项 / 自有 SVG | **13 / 13**，`el-icon` 残留 0，空图标 0 |
+| 项目内导航菜单项 / 自有 SVG | **9 / 9**（另 1 个 `el-icon` 是「← 全部项目」，故意保留） |
+| 渲染尺寸 | 统一 **18×18** |
+| 描边色 vs 菜单文字色 | **相等**（`currentColor` 真的生效，暗色侧边栏不会瞎） |
+| 折叠态图标 | 修前左右留白 **20/2**（贴右边线）→ 修后 **7/7** |
+| 控制台 | **0 条 error** |
+| 控件探针 / 对比度审计 | `probe-ui --gate` 四项全 0；`theme-audit` 暗色 0/0/0，浅色 2 处低对比在「看板」「团队详情」的**内容区**（图标没有文字，且若侧边栏有问题 14 个浅色页面会一起红——所以不是这次引入的） |
 
 **自己写出来的两个坑（记下来免得下一轮重犯）**
 
@@ -869,10 +887,12 @@ All v2.15 AI roadmap items are implemented. Future work may replace the lexical 
 
 **没做的（明确留白）**
 
-- **还没接进任何页面**：`MainLayout.vue` 用的仍是 `@element-plus/icons-vue`。换图标会把 20 个菜单项
-  一起改观感，等这版形状被确认后再接。
-- **没有人眼复核过形状**：我只量了边界与尺寸。README 第一段就写着这句，别当成"已验收"。
+- **只接了侧边栏**：顶栏（搜索 / 铃铛 / 主题切换）与页面内按钮仍是 `@element-plus/icons-vue`。
+  换它们要再补 `action-search` / `action-bell` / `state-sun` / `state-moon` 四张，这轮没做。
+- **形状仍没有人眼复核过**：我只量了边界、尺寸与颜色继承。README 第一段就写着这句，别当成"已验收"。
 - 没有动 `bug-log.md`：这版没有产品 bug（不是修 bug 的轮次），硬塞进去会让 BUG 账变虚。
+  折叠态那个居中问题是**这轮自己引入的**（自有图标不在 Element 的 `.el-icon` 规则里），
+  已在同轮修掉并量了前后，所以按规矩记在这里而不是补一条 BUG。
 
 ### v2.22.31 — 普通成员这条路从来没人走过：他删得掉别人的卡（BUG-217）(2026-12-09)
 

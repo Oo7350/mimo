@@ -3,9 +3,13 @@
 这套图标是本仓库自己画的 **24×24 线性图标**，用来替换／补充 `@element-plus/icons-vue` 里那些
 语义对不上菜单的地方（比如「迭代」原来借 `TrendCharts`、「公告」借 `BellFilled`）。
 
-> **状态（v2.22.32 草案 v1）**：20 张已经落库，**还没接进任何页面**。
-> 几何尺寸用手量过（见下面「自检」），**但没有人眼复核过形状**——第一版形状是按坐标推的，
-> 谁接手都请先在预览页上过一遍再上线。
+> **状态（v2.22.32）**：**26 张已接进侧边栏**（`MainLayout.vue` 的全局导航 + 项目内导航共 22 个菜单项）。
+> 几何尺寸是量出来的（见「自检」）；**形状仍没有人眼复核过**——第一版图形是按坐标推的，
+> 谁接手都请先在预览页上过一遍再改。
+>
+> 换掉 Element 图标之后在运行中的界面上量到的（`/` 与 `/projects/1/board`，view 1280×900）：
+> 菜单项 **13/13 与 9/9** 全部渲染成自有 SVG，`el-icon` 残留 0（项目页那 1 个是「← 全部项目」返回链接，故意保留），
+> 空图标 0，渲染尺寸统一 **18×18**，**描边色 == 菜单文字色**（`currentColor` 真的生效），控制台 0 条 error。
 
 ## 一、规格（改任何一个都要跟着改）
 
@@ -39,16 +43,38 @@
 | `nav-approval.svg` | 审批 | 「审批管理」（原 `Checked`） |
 | `nav-analysis.svg` | 交付分析 | 项目内「交付分析」（原 `DataAnalysis`） |
 | `nav-overview.svg` | 概览 | 项目内「概览」（原 `Grid`） |
+| `nav-timeline.svg` | 时间线（甘特） | 项目内「时间线」（原也用 `Calendar`，与「日历」撞图形） |
+| `nav-level.svg` | 等级管理 | 「等级管理」（原 `Medal`） |
+| `nav-role.svg` | 角色权限 | 「角色权限」（原 `Lock`） |
+| `nav-audit.svg` | 操作审计 | 「操作审计」（原 `Document`，与「报表」撞图形） |
+| `nav-webhook.svg` | Webhook 集成 | 「Webhook 集成」（原 `Setting`） |
+| `nav-mail-log.svg` | 邮件发送日志 | 「邮件发送日志」（原 `Message`） |
 | `state-check.svg` | 验收通过 / 完成 | 验收面板、状态标签 |
 | `state-alert.svg` | 风险 / 逾期 | 逾期标记、告警条 |
 | `action-spark.svg` | AI / 智能建议 | AI 面板、润色按钮 |
 | `action-plus.svg` | 新建 / 添加 | 各处「+ 新建」 |
 
-## 三、怎么用（三种，按侵入性从小到大）
+## 三、怎么用（本仓库当前的做法，以及备选）
 
-1. **先别急着换**：`@element-plus/icons-vue` 已经装了，`<el-icon><component :is="item.icon" /></el-icon>`
-   这套写法颜色走 `currentColor`，主题跟随是免费的。只有语义不对的地方才值得换。
-2. **当普通图片用**（零依赖，但**不跟随主题变色**）：
+**当前做法（零新增依赖）**：`frontend/src/components/common/MimoIcon.vue` 用 Vite 自带的
+`import.meta.glob("../../assets/icons/*.svg", { query: "?raw", eager: true })` 把所有 SVG 源码打进
+组件，渲染成**真的 `<svg>` 元素**：
+
+```vue
+<MimoIcon name="nav-board" :size="18" />          <!-- 名字 = 文件名去掉 .svg -->
+```
+
+导航配置里因此存的是**字符串文件名**（`{ label: '看板', path: '…', icon: 'nav-board' }`）。
+好处：颜色走 `currentColor`（侧边栏 hover / 激活 / 暗色主题自动跟随）、对比度与普通 DOM 一样可量、
+不需要第二套深色图、不引 `vite-svg-loader`。名字写错时渲染为空且**不打日志**（控制台噪声会被
+`e2e/console-clean.mjs` 判红）。
+
+> 折叠态有个 Element 的坑：它只把 `.el-icon` 设成 24px 居中
+> （`.el-menu--collapse > .el-menu-item [class^=el-icon]`），`.mimo-icon` 不在那条选择器里，
+> 左边 20px 内边距会把 18px 图标顶到右侧 —— 实测左右留白 **20/2**（几乎贴右边线）。
+> 折叠时去掉左右内边距 + `justify-content: center` 后实测 **7/7** 居中。
+
+**备选一：当普通图片用**（不跟随主题变色）：
    ```vue
    <script setup lang="ts">
    import boardUrl from "@/assets/icons/nav-board.svg?url";
