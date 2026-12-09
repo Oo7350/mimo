@@ -63,6 +63,7 @@ class DemoDataServiceTest {
     @Mock private BoardColumnMapper boardColumnMapper;
     @Mock private SprintMapper sprintMapper;
     @Mock private IssueMapper issueMapper;
+    @Mock private AttachmentService attachmentService;
     @Mock private IssueKeyAllocator issueKeyAllocator;
     @Mock private CommentMapper commentMapper;
     @Mock private WorkLogMapper workLogMapper;
@@ -289,8 +290,8 @@ class DemoDataServiceTest {
         return new DemoDataService(userMapper, teamMapper, teamMemberMapper, projectMapper,
                 projectMemberMapper, boardColumnMapper, sprintMapper, issueMapper, issueKeyAllocator,
                 commentMapper, workLogMapper, issueReviewMapper, reportMapper, activityLogMapper,
-                notificationMapper, workflowMapper, issueVersionMapper, issueChangeRequestMapper, attachmentMapper,
-                issueLabelMapper, burndownSnapshotMapper, deliveryDailySnapshotMapper, wikiPageMapper,
-                wikiVersionMapper, wikiAttachmentMapper, accessControlService);
+                notificationMapper, workflowMapper, issueVersionMapper, attachmentService, issueChangeRequestMapper,
+                attachmentMapper, issueLabelMapper, burndownSnapshotMapper, deliveryDailySnapshotMapper,
+                wikiPageMapper, wikiVersionMapper, wikiAttachmentMapper, accessControlService);
     }
 }

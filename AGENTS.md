@@ -2,8 +2,8 @@
 
 > **当前状态（v2.22.34 · 错误契约与「导出」这条路）**
 >
-> - 后端单测 **347 项（43 个测试类）**全绿；e2e **18 套 251 检查点 + 11 探针**全绿（探针：版面 / 布局 / 配色审计 / 触屏拖列 25 条（真触摸事件）/ **跨团队写越权 17 条** / 控制台噪声 / 分页边界 20 条 / **错误契约 14 条** / **导出下载 6 条** / **会话过期 7 条** / **附件文件名 5 条**），另有 `two-instance` 单独 job（也验写路径）。**普通成员主流程**这条路由 `e2e/member-flow.mjs` 钉着（22 条）。
-> - Bug 账 **224 条全修**（Critical 6 / High 68 / Medium 88 / Low 62），**KNOWN 0**。
+> - 后端单测 **350 项（44 个测试类）**全绿；e2e **18 套 251 检查点 + 11 探针**全绿（探针：版面 / 布局 / 配色审计 / 触屏拖列 25 条（真触摸事件）/ **跨团队写越权 17 条** / 控制台噪声 / 分页边界 20 条 / **错误契约 14 条** / **导出下载 6 条** / **会话过期 7 条** / **附件文件名 5 条**），另有 `two-instance` 单独 job（也验写路径）。**普通成员主流程**这条路由 `e2e/member-flow.mjs` 钉着（22 条）。
+> - Bug 账 **225 条全修**（Critical 6 / High 68 / Medium 89 / Low 62），**KNOWN 0**。
 > - **本轮（v2.22.34）**：挑了挂着最久的那条 —— 业务异常的 HTTP 状态恒为 200。顺着它往下量，撞出更大的事：
 >   **「导出」从有 UI 起就没成功过一次**。点「导出 → Excel/CSV/JSON」，请求发了、服务端回了 200，
 >   但 `download` 事件从来不触发，用户只看到 `导出失败：Failed to execute 'createObjectURL' …`——
@@ -16,6 +16,8 @@
 >   容器把整个 `Content-Disposition` 抹掉了，前端只好退回 `|| "file"`（现在按 RFC 5987 给
 >   `filename*=UTF-8''…`）。见 BUG-220~224，尺子 `error-contract.mjs`(14) / `export-flow.mjs`(6) /
 >   `session-401.mjs`(7) / `attachment-name.mjs`(5)。
+>   还量出第五条（BUG-225）：**删掉任务，附件文件留在服务器上** —— 只删行不删文件，
+>   开发库攒了 165 个孤儿文件而表里一行都没有。
 > - **前一轮（v2.22.33）**：给"对外边界"补尺子。`POST /issues/query {"size":100000}` 原来一次拉回**整表 522 行 / 231 KB**，
 >   `{"size":-1}` 被 MyBatis-Plus 当"不分页"、`{"size":null}` 直接**拆箱 NPE → 500**；
 >   `GET /audit-logs?size=-1` 更狠：**9784 行 / 2.2 MB / 785ms**（手写的 `Math.min(size,100)` 挡不住负数）。
@@ -875,7 +877,7 @@ All v2.15 AI roadmap items are implemented. Future work may replace the lexical 
 
 **尺子**：新增 `e2e/error-contract.mjs`(14)、`e2e/export-flow.mjs`(6)、`e2e/session-401.mjs`(7)、
 `e2e/attachment-name.mjs`(5)，探针 7 → 11；后端新增 `HttpStatusMapperTest`(4，含"新业务码必须归类"的覆盖检查)
-与 `ContentDispositionTest`(5)，338 → 347。
+与 `ContentDispositionTest`(5)、`AttachmentServiceFileCleanupTest`(3)，338 → 350。
 
 5. **下载文件名**（BUG-224）：新增 `util/ContentDisposition`（RFC 5987 的 `filename*` + ASCII 兜底），
    附件/知识库两个下载端点都改用它，Wiki 侧改用数据库里的原始名（不再是磁盘上的 `{uuid}-原名`）；

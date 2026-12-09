@@ -71,6 +71,32 @@ public class AttachmentService {
         return attachment;
     }
 
+    /**
+     * 删掉这些工作项的附件**文件**（只动磁盘，不动行）—— v2.22.34 / BUG-225。
+     *
+     * <p>来历：`IssueService#delete` 一直只删 `attachments` 的行。行没了、文件全留在
+     * `uploads/` 里，越删越多（实测：建卡→传附件→删卡之后，文件数没有回到上传前；
+     * 开发库一路攒了 165 个 17~21 字节的孤儿文件，而表里一行都没有）。
+     *
+     * <p>返回删掉的个数。单个文件删不掉只记 warn、不抛 —— 删任务不该因为一个文件而失败。
+     */
+    public int deleteFilesByIssues(java.util.Collection<Long> issueIds) {
+        if (issueIds == null || issueIds.isEmpty()) return 0;
+        List<Attachment> list = attachmentMapper.selectList(
+                new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<Attachment>()
+                        .in(Attachment::getIssueId, issueIds));
+        int deleted = 0;
+        for (Attachment a : list) {
+            if (a.getFilePath() == null || a.getFilePath().isBlank()) continue;
+            try {
+                if (Files.deleteIfExists(Paths.get(a.getFilePath()))) deleted++;
+            } catch (IOException e) {
+                log.warn("删附件文件失败 issueId={} path={}", a.getIssueId(), a.getFilePath(), e);
+            }
+        }
+        return deleted;
+    }
+
     public void delete(Long id) {
         Attachment attachment = attachmentMapper.selectById(id);
         if (attachment == null) throw new BusinessException(ResultCode.NOT_FOUND);

@@ -30,6 +30,7 @@ public class IssueService {
     private final IssueLabelMapper issueLabelMapper;
     private final CommentMapper commentMapper;
     private final AttachmentMapper attachmentMapper;
+    private final AttachmentService attachmentService;
     private final BoardColumnMapper boardColumnMapper;
     private final ProjectMapper projectMapper;
     private final UserMapper userMapper;
@@ -471,6 +472,9 @@ public class IssueService {
         } catch (Exception e) { log.error("删除任务{}关联评论失败", issueId, e); }
 
         try {
+            // v2.22.34 / BUG-225：先删磁盘文件再删行。以前只删行 —— 文件永远留在 uploads/ 里，
+            // 用户以为"任务删了附件也没了"，服务器上其实还躺着一份。
+            attachmentService.deleteFilesByIssues(java.util.Collections.singletonList(issueId));
             attachmentMapper.delete(new LambdaQueryWrapper<com.mimo.entity.Attachment>()
                 .eq(com.mimo.entity.Attachment::getIssueId, issueId));
         } catch (Exception e) { log.error("删除任务{}关联附件失败", issueId, e); }

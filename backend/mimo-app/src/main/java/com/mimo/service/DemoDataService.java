@@ -104,6 +104,7 @@ public class DemoDataService {
     private final NotificationMapper notificationMapper;
     private final WorkflowMapper workflowMapper;
     private final IssueVersionMapper issueVersionMapper;
+    private final com.mimo.service.AttachmentService attachmentService;
     private final IssueChangeRequestMapper issueChangeRequestMapper;
     private final AttachmentMapper attachmentMapper;
     private final IssueLabelMapper issueLabelMapper;
@@ -178,6 +179,8 @@ public class DemoDataService {
                     .in(IssueVersion::getIssueId, issueIds));
             issueChangeRequestMapper.delete(new LambdaQueryWrapper<IssueChangeRequest>()
                     .in(IssueChangeRequest::getIssueId, issueIds));
+            // v2.22.34 / BUG-225：行删了文件也得删（这里一次清很多工作项，走同一套逻辑）
+            attachmentService.deleteFilesByIssues(issueIds);
             attachmentMapper.delete(new LambdaQueryWrapper<Attachment>()
                     .in(Attachment::getIssueId, issueIds));
             issueLabelMapper.delete(new LambdaQueryWrapper<IssueLabel>()
