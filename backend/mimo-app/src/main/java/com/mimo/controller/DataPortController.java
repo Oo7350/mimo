@@ -56,6 +56,8 @@ public class DataPortController {
     private final IssueMapper issueMapper;
     private final IssueService issueService;
     private final ProjectAccessService projectAccessService;
+    /** 用 Spring 容器里那份（带 JavaTimeModule），不要自己 new —— 见 exportJson 的注释 */
+    private final com.fasterxml.jackson.databind.ObjectMapper objectMapper;
 
     private static final DateTimeFormatter DATE_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd");
 
@@ -143,15 +145,34 @@ public class DataPortController {
         }
     }
 
+    /**
+     * JSON 导出。
+     *
+     * <p>v2.22.34 / BUG-222：这里原来 {@code new ObjectMapper()} 自己造了一个 —— 没有 JavaTimeModule，
+     * 编到第一个 {@code createdAt}（LocalDateTime）就抛
+     * {@code InvalidDefinitionException: Java 8 date/time type java.time.LocalDateTime not supported by default}。
+     * 更糟的是**它当时正在往响应流里写**：响应头已经 200 提交了，异常只能把流掐断，
+     * 于是用户拿到一个 200、Content-Length 正确、内容是**半截 JSON** 的文件
+     * （实测 1001 字节，停在 {@code "createdAt"} 后面）。
+     *
+     * <p>两处都改了：
+     * <ol>
+     *   <li>用容器里那份带 JavaTimeModule 的 ObjectMapper；</li>
+     *   <li>**先把字节序列化完，再写响应**：序列化失败时一个字节都还没发出去，
+     *       异常处理器还能回一个诚实的 4xx/5xx，而不是半截文件配 200。</li>
+     * </ol>
+     */
     private void exportJson(List<Issue> issues, HttpServletResponse response) throws Exception {
-        response.setContentType("application/json;charset=utf-8");
-        com.fasterxml.jackson.databind.ObjectMapper mapper = new com.fasterxml.jackson.databind.ObjectMapper();
         Map<String, Object> body = new HashMap<>();
         body.put("total", issues.size());
         body.put("exportedAt", java.time.LocalDateTime.now().toString());
         body.put("issues", issues);
+        byte[] bytes = objectMapper.writerWithDefaultPrettyPrinter().writeValueAsBytes(body);
+        response.setContentType("application/json;charset=utf-8");
+        response.setContentLength(bytes.length);
         try (OutputStream out = response.getOutputStream()) {
-            mapper.writerWithDefaultPrettyPrinter().writeValue(out, body);
+            out.write(bytes);
+            out.flush();
         }
     }
 

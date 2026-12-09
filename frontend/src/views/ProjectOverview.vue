@@ -525,10 +525,12 @@ const importFile = ref<File | null>(null)
 
 async function onExport(format: 'xlsx' | 'csv' | 'json') {
   try {
-    await exportIssues(Number(projectId), format)
-    ElMessage.success(`已导出 ${format.toUpperCase()} 文件`)
+    // v2.22.34：exportIssues 现在返回真实落地的文件名（以前什么都不返回，文件也没真的下下来）
+    const name = await exportIssues(Number(projectId), format)
+    ElMessage.success(`已导出 ${name}`)
   } catch (e: any) {
-    ElMessage.error('导出失败：' + (e?.message || ''))
+    // 拦截器已经弹过一句带服务端原话的提示（e.mimoHandled），这里不再重复第二句
+    if (!e?.mimoHandled) ElMessage.error('导出失败：' + (e?.message || '未知原因'))
   }
 }
 

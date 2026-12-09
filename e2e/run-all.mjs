@@ -91,6 +91,15 @@ const SUITES = [
   // 分页边界（v2.22.33 / BUG-218）：`authz` 管"能不能看"、`cross-team-guard` 管"能不能写"，
   // 但没人管"一次能要多少"——`size=-1` 一次拉回 9784 条审计日志 / 2.2 MB，`size=null` 直接 500。
   { file: "bounds-guard.mjs", name: "分页边界", arg: BASE, kind: "probe" },
+  // 错误契约（v2.22.34 / BUG-221）：业务失败以前一律 HTTP 200 + body code，只认状态码的地方
+  // （脚本、网关、浏览器下载）全被骗；现在 401/403/404/409/400 按语义，body 契约一个字没改。
+  { file: "error-contract.mjs", name: "错误契约", arg: API, kind: "probe" },
+  // 导出这条路（v2.22.34 / BUG-220）：从有 UI 起就没真正下载成功过（把 AxiosResponse 当 Blob），
+  // 而且没人量过 —— 这里真点按钮、真收 download 事件、真去读文件头。
+  { file: "export-flow.mjs", name: "导出下载", arg: BASE, kind: "probe" },
+  // 401 这条路（v2.22.34 / BUG-223）：密码错 vs 会话过期，以前是同一句「登录已过期」，
+  // 而真过期时人被守卫弹回首页、什么都没说，还一次弹 7 条提示。
+  { file: "session-401.mjs", name: "会话过期", arg: BASE, kind: "probe" },
 ];
 
 const selected = SUITES.filter((s) => {

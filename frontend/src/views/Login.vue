@@ -59,7 +59,9 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive } from "vue"
+import { ref, reactive, onMounted } from "vue"
+import { useRoute, useRouter } from "vue-router"
+import { ElMessage } from "element-plus"
 import { useUserStore } from "@/store/user"
 import type { FormInstance, FormRules } from "element-plus"
 import AuthLayout from "@/components/layout/AuthLayout.vue"
@@ -68,6 +70,17 @@ import ShinyText from "@/components/common/ShinyText.vue"
 const userStore = useUserStore()
 const formRef = ref<FormInstance>()
 const loading = ref(false)
+
+// 会话过期被踢回来时（request.ts 带 expired=1 整页跳过来），这里补一句原因：
+// 不补的话，用户只看到自己突然回到了登录页，不知道为什么。
+const route = useRoute()
+const router = useRouter()
+onMounted(() => {
+  if (route.query.expired) {
+    ElMessage.warning("登录已过期，请重新登录")
+    router.replace({ path: "/login" })
+  }
+})
 
 const form = reactive({
   username: "",

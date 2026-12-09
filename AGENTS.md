@@ -1,10 +1,19 @@
 # AGENTS.md
 
-> **当前状态（v2.22.33 · 分页与导出的边界）**
+> **当前状态（v2.22.34 · 错误契约与「导出」这条路）**
 >
-> - 后端单测 **338 项（42 个测试类）**全绿；e2e **18 套 219 检查点 + 7 探针**全绿（探针：版面 / 布局 / 配色审计 / 触屏拖列 25 条（真触摸事件）/ **跨团队写越权 17 条** / 控制台噪声），另有 `two-instance` 单独 job（也验写路径）。**普通成员主流程**这条路由 `e2e/member-flow.mjs` 钉着（22 条）。
-> - Bug 账 **219 条全修**（Critical 6 / High 66 / Medium 85 / Low 62），**KNOWN 0**。
-> - **本轮（v2.22.33）**：给"对外边界"补尺子。`POST /issues/query {"size":100000}` 原来一次拉回**整表 522 行 / 231 KB**，
+> - 后端单测 **342 项（42 个测试类）**全绿；e2e **18 套 246 检查点 + 10 探针**全绿（探针：版面 / 布局 / 配色审计 / 触屏拖列 25 条（真触摸事件）/ **跨团队写越权 17 条** / 控制台噪声 / 分页边界 20 条 / **错误契约 14 条** / **导出下载 6 条** / **会话过期 7 条**），另有 `two-instance` 单独 job（也验写路径）。**普通成员主流程**这条路由 `e2e/member-flow.mjs` 钉着（22 条）。
+> - Bug 账 **223 条全修**（Critical 6 / High 68 / Medium 87 / Low 62），**KNOWN 0**。
+> - **本轮（v2.22.34）**：挑了挂着最久的那条 —— 业务异常的 HTTP 状态恒为 200。顺着它往下量，撞出更大的事：
+>   **「导出」从有 UI 起就没成功过一次**。点「导出 → Excel/CSV/JSON」，请求发了、服务端回了 200，
+>   但 `download` 事件从来不触发，用户只看到 `导出失败：Failed to execute 'createObjectURL' …`——
+>   因为 `dataPort.ts` 把整个 `AxiosResponse` 当 `Blob` 交给了 `URL.createObjectURL`
+>   （`as unknown as Blob` 把编译器的嘴堵上了）。修好之后立刻又撞出第二个：**JSON 导出是半截文件**
+>   （自己 `new ObjectMapper()` 没有 `JavaTimeModule`，编到 `createdAt` 就抛，而响应头已经 200 提交了，
+>   用户拿到 1 001 字节、`Content-Length` 还写着 1001 的"成功文件"）。错误契约也一并收口：
+>   401 认证没过 / 403 没权限 / 404 不存在 / 409 冲突 / 400 参数不成立，**body 一个字没改**。
+>   见 BUG-220~223，尺子 `error-contract.mjs`(14) / `export-flow.mjs`(6) / `session-401.mjs`(7)。
+> - **前一轮（v2.22.33）**：给"对外边界"补尺子。`POST /issues/query {"size":100000}` 原来一次拉回**整表 522 行 / 231 KB**，
 >   `{"size":-1}` 被 MyBatis-Plus 当"不分页"、`{"size":null}` 直接**拆箱 NPE → 500**；
 >   `GET /audit-logs?size=-1` 更狠：**9784 行 / 2.2 MB / 785ms**（手写的 `Math.min(size,100)` 挡不住负数）。
 >   现在全部在进库前变成 **400 + 一句人话**，边界内的值（20 / 200 / 审计 100）照旧。导出的 CSV 也会把
@@ -844,6 +853,30 @@ All v2.15 AI roadmap items are implemented. Future work may replace the lexical 
   多实例部署需要共享 Redis，否则在线人数与实时消息各算各的（接口会如实下发 `presenceShared=false`，界面写「仅本实例」）。
 
 ## Version History
+
+### v2.22.34 — 错误契约 + 「导出」这条路（BUG-220~223） (2026-12-09)
+
+**做了什么**
+
+1. **导出真的能下载了**（BUG-220）：`dataPort.ts` 用 `res.data`、以 `Content-Disposition: attachment`
+   认"这是文件"、不是文件就当错误读出来抛（不落盘）、`revokeObjectURL` 延后、成功提示带真实文件名。
+2. **JSON 导出不再半截**（BUG-222）：`exportJson` 用容器里的 `ObjectMapper`（带 `JavaTimeModule`），
+   并**先序列化完再写响应** —— 序列化失败时一个字节都还没发出去，异常处理器还能回诚实的 4xx/5xx。
+3. **错误契约按语义**（BUG-221）：新增 `common/HttpStatusMapper`（业务码 → HTTP 状态）与
+   `config/ResultStatusAdvice`（`ResponseBodyAdvice` 对**所有** `Result` 生效，含控制器里直接
+   `return Result.error(...)` 的 8 处 AI 接口）；`SecurityConfig` 补 `authenticationEntryPoint`(401 + JSON)
+   与 `accessDeniedHandler`(403 + JSON)。**body 契约不变**：还是 `{code, message, data}`。
+4. **401 这条路说人话**（BUG-223）：`request.ts` 区分 `/auth/login|/auth/register`（只提示、不清 token、不跳）、
+   会话过期 2 秒内只处理一次、整页跳 `/login?expired=1`；`Login.vue` 读到标记补一句原因。
+   顺带：拦截器弹过提示后在 error 上打 `mimoHandled`，调用方不再弹第二句。
+
+**尺子**：新增 `e2e/error-contract.mjs`(14)、`e2e/export-flow.mjs`(6)、`e2e/session-401.mjs`(7)，
+探针 7 → 10；后端新增 `HttpStatusMapperTest`(4，含"新业务码必须归类"的覆盖检查)，338 → 342。
+
+**顺手纠的谎**：`接口文档.md` 的〈全局错误码〉有 5 行和 `ResultCode.java` 对不上（1103/1104 写反、
+1202 说成"项目名已存在"实际是"非项目成员"、1301 说成"列下仍有任务"实际是"任务不存在"、
+1402 说成"已有活跃 Sprint"实际是"Sprint 日期冲突"）；`AGENTS.md`/`CLAUDE.md` 写着"338 项（42 个测试类）"
+其实当时是 41 个类 —— 这轮真的变成 42 个了。
 
 ### v2.22.33 — 分页与导出的对外边界 + 一把新尺子 (2026-12-09)
 

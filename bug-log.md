@@ -4,6 +4,157 @@
 
 ---
 
+## v2.22.34 — 「导出」从来没下载成功过 + 业务失败一律回 HTTP 200（BUG-220~223）(2026-12-09)
+
+> 用户这一轮的话：「自己找个大任务做吧」。
+> 于是挑了计划书里挂着**最久、牵扯最广**的那条：`GlobalExceptionHandler` 让业务异常的 HTTP 状态恒为 200。
+> 顺着它往下量，撞出来的却是一个更大的事实 —— **「导出」这个功能，从有 UI 起就没真正成功过一次**：
+> 用户点完按钮，请求发出去了、服务端也回了 200，但文件从来没落到硬盘上。
+> 而这件事一直没被发现，恰恰是因为错误契约在撒谎：前端把"错误 JSON"当文件存下去的那条路，
+> 谁都没走到过，因为连正常的文件都存不下来。
+
+### 一、先量后改（UI 级，不是打接口）
+
+用 headless Chromium 真的点「导出 → Excel / CSV / JSON」，监听 `download` 事件（修前，开发库）：
+
+| 观察点 | 修前 | 修后 |
+|---|---|---|
+| 请求发出 | 是：`GET /api/data-port/issues/export?projectId=1&format=csv` → 200 | 同 |
+| **`download` 事件** | **从不触发** | 触发，`issues-1-2026-12-09.csv` |
+| 用户看到 | `导出失败：Failed to execute 'createObjectURL' on 'URL': Overload resolution failed.` | `已导出 issues-1-2026-12-09.csv` |
+| 落地文件 | 没有 | Excel 4 412 B / CSV 811 B / JSON 3 830 B |
+
+三种格式**全一样**：一个都下不下来。这就是"界面在撒谎"最典型的样子 —— 按钮在、请求通了、
+服务端 200，用户手里什么都没有，屏幕上只有一句浏览器内部报错。
+
+### BUG-220 导出按钮永远失败：把 `AxiosResponse` 当成 `Blob` 交给了 `URL.createObjectURL` [High]
+
+- **文件**: `frontend/src/api/dataPort.ts`、`frontend/src/views/ProjectOverview.vue`
+- **现象**: 点「导出」→ 三种格式全是 `导出失败：Failed to execute 'createObjectURL' on 'URL':
+  Overload resolution failed.`，**一个文件都下不下来**。
+- **根因**: 拦截器对 `responseType: 'blob'` 的响应是**原样返回整个 response**（文件在 `response.data` 里），
+  而这里写的是 `const blob: Blob = res as unknown as Blob` —— 把一个普通对象交给了
+  `URL.createObjectURL`，浏览器直接抛 TypeError。类型断言 `as unknown as Blob` 把编译器的嘴堵上了，
+  于是 `vue-tsc` 一路绿灯。
+- **修法**:
+  1. 用 `res.data`（真的 Blob）；
+  2. 用 `Content-Disposition: attachment` 判断"这真的是个文件"（**不能只看 content-type**：
+     `format=json` 本来就是 `application/json`，一律当错误会把正常功能打死 —— 这条写进了代码注释）；
+  3. 不是文件就把响应体当错误读出来抛给调用方，**绝不把错误 JSON 存成 `.csv`**；
+  4. `a` 挂到 DOM 再点、`URL.revokeObjectURL` 延后 1 秒（部分浏览器立刻 revoke 会截断）；
+  5. 成功提示从「已导出 CSV 文件」改成**带真实文件名**，并返回文件名。
+- **尺子**: `e2e/export-flow.mjs`（6 条）：真点按钮、真收 `download`、真去读文件头
+  （xlsx 的 `PK\x03\x04`、csv 的 BOM+`ID,Key`、json 能 parse 且 `total` 是数字），
+  外加一条"服务端说不行时**不能落文件**、提示只弹一次且带服务端原话"。
+
+### BUG-221 业务失败一律回 HTTP 200：只认状态码的地方全被骗 [Medium]
+
+- **文件**: `backend/mimo-common/src/main/java/com/mimo/common/HttpStatusMapper.java`（新增）、
+  `backend/mimo-app/src/main/java/com/mimo/config/ResultStatusAdvice.java`（新增）、
+  `SecurityConfig.java`、`frontend/src/api/request.ts`
+- **修前实测**（同一个后端，只换 jar）：
+
+| 请求 | 修前 | 修后 |
+|---|---|---|
+| 登录：密码错 | **200** + code 1004 | **401** + code 1004 |
+| 注册：用户名已存在 | **200** + code 1001 | **409** + code 1001 |
+| 取不存在的工作项 / 项目 / 团队 | **200** + code 1301 / 1201 / 1101 | **404** + 同一个 code |
+| 不带 token 访问 | **403 且响应体是空的** | **401** + `{"code":401,"message":"未授权，请先登录"}` |
+| 普通用户看审计日志 | **200** + code 403 | **403** + code 403 |
+| 参数越界（`size=999999`） | 400（v2.22.33 刚修的） | 400（没回退） |
+| 导出 CSV 到不存在的项目 | **200 + `application/json`** | **404 + `application/json`** |
+
+  最后一行就是最脏的那种：浏览器拿到 200 就当文件存下来，用户手里出现一个叫 `issues-….csv`、
+  内容是 `{"code":1201,"message":"项目不存在"}` 的文件。
+
+- **修法**: 一套映射、一个口径来源：
+  1. `HttpStatusMapper.statusOf(code)`：401 认证没过、403 没权限、404 不存在、409 冲突、400 请求不成立，
+     未知码只有落在 500..599 才当 500，**其余永远不是 200**；
+  2. `ResultStatusAdvice`（`ResponseBodyAdvice`）对**所有** `Result` 响应体按 `code` 设状态 ——
+     连"控制器直接 `return Result.error(...)`"的 8 处 AI 接口也一起收进来（只改异常处理器会漏掉它们）；
+  3. `body` 契约**一个字没改**：还是 `{code, message, data}`，`code` 一个都没动（只认 body 的老前端不用动）；
+  4. 顺手把 Security 的默认行为接住：配 `authenticationEntryPoint` → 401 + JSON、
+     `accessDeniedHandler` → 403 + JSON（以前"没登录"回 403 且没有 body，"token 无效"回 401，
+     同一个语义两种说法）。
+- **尺子**: `e2e/error-contract.mjs`（14 条）：每条失败都断言**状态码 + body 里的 code + body 符合契约**，
+  外加"成功路径照旧 200"和"7 条失败样例全部非 200"的汇总。
+- **单测**: `HttpStatusMapperTest`（4 条）。其中一条是**枚举覆盖检查**：以后有人往 `ResultCode`
+  里加新业务码却忘了归类，它会红，而不是悄悄落进 default 变成 400。
+
+### BUG-222 JSON 导出是半截文件（而且 Content-Length 还说它是对的）[High]
+
+- **文件**: `backend/mimo-app/src/main/java/com/mimo/controller/DataPortController.java`
+- **现象**: 导出 JSON 得到的文件 `JSON.parse` 失败：`Expected ':' after property name in JSON at position 991`。
+  实测 7 张工作项只导出 **1 001 字节**，`content-length` 也诚实地写着 1001 —— 服务端"认为"自己发完了。
+- **根因**: `exportJson` 里 `new ObjectMapper()` **自己造了一个** —— 没有 `JavaTimeModule`，
+  编到第一个 `createdAt`（`LocalDateTime`）就抛
+  `InvalidDefinitionException: Java 8 date/time type java.time.LocalDateTime not supported by default`。
+  更糟的是它**当时正在往响应流里写**：响应头已经 200 提交了，异常只能把流掐断，
+  于是用户拿到一个"200 + 长度正确 + 内容是半截"的文件。
+- **修法**: 用容器里那份带 `JavaTimeModule` 的 `ObjectMapper`；**先把字节序列化完再写响应**
+  （失败时一个字节都没发出去，异常处理器还能回一个诚实的 4xx/5xx）。修后 3 830 → 4 090 字节、
+  `total=7`、能 parse。
+- **它为什么一直没暴露**: 因为 BUG-220 —— 这份 JSON 从来没被任何人下载下来过。两个 bug 叠在一起，
+  互相掩盖了两年。
+- 尺子同上（`export-flow.mjs` 第 3 条会真的 `JSON.parse` 下载到的文件）。
+
+### BUG-223 401 这条路：把"密码打错"说成"登录已过期"，真过期时一句话都不说 [Medium]
+
+- **文件**: `frontend/src/api/request.ts`、`frontend/src/views/Login.vue`
+- **修前实测**（headless Chromium）:
+  - 在**登录页**把密码打错 → 提示「登录已过期，请重新登录」（人家还没登录过）；
+  - 把 token 换成垃圾再进项目页 → **一次弹 7 条**提示（1 条 401 + 6 条并发请求各自的「未授权」），
+    最后**停在首页 `/`**、token 已清、没有任何一句话告诉他为什么。
+- **根因**: 拦截器把 401 一律当"会话过期"；而 `router.push("/login")` 会被路由守卫挡回去 ——
+  守卫看的是 Pinia 里的 token（`localStorage` 清了、store 没清），见"有 token 访问 /login"就把人送去工作台。
+- **修法**:
+  1. 按接口区分：`/auth/login`、`/auth/register` 的 401 是**操作结果**，只提示服务端原话，不清 token、不跳转；
+  2. 会话过期**只处理一次**（2 秒时间窗），其余 401 静默失败，不再刷屏；
+  3. 真正过期时**整页跳** `/login?expired=1`（顺带把 store 一起重置），登录页读到 `expired=1`
+     自己补一句「登录已过期，请重新登录」—— 不补就是"莫名其妙被踢回来、没人说为什么"；
+  4. 提示只弹一次：拦截器弹过之后在 error 上打 `mimoHandled`，调用方不再弹第二句。
+- **尺子**: `e2e/session-401.mjs`（7 条）。
+
+### 二、顺手纠掉的「文档谎」和「数字谎」
+
+- **`接口文档.md` 的〈全局错误码〉表有 5 行是错的**（和 `ResultCode.java` 对不上）：
+  `1103` 写成「已在团队中」（实际是**非团队管理员**）、`1104` 写成「无权操作团队」（实际是**已是团队成员**，
+  两者写反了）、`1202` 写成「项目名已存在」（实际是**非项目成员**）、
+  `1301` 写成「列下仍有任务」（实际是**任务不存在**）、`1402` 写成「已有活跃 Sprint」
+  （实际是**Sprint 日期冲突**）。已按枚举逐条重写，并加了 `HTTP` 一列。
+- **`AGENTS.md` / `CLAUDE.md` 一直写着「338 项（42 个测试类）」** —— 其实当时是 **41** 个类。
+  这轮真的变成 42 个类了（新增 `HttpStatusMapperTest`），所以数字碰巧对上了：**342 项 / 42 类**。
+- `接口文档.md` 新增〈错误契约（v2.22.34 起）〉一節：状态码语义 + body 不变 + 哪些地方受影响
+  （脚本、网关、浏览器下载）；`操作手册.md` 补〈导出〉与〈登录过期〉两段用户能看见的行为。
+
+### 三、尺子（这轮新增 3 支，探针 7 → 10）
+
+| 探针 | 条数 | 管什么 |
+|---|---|---|
+| `e2e/error-contract.mjs` | 14 | 失败的**状态码**对不对、body 合不合契约、成功路径有没有被焊死 |
+| `e2e/export-flow.mjs` | 6 | 真点按钮 → 真下载 → 真读文件头；服务端报错时不落文件 |
+| `e2e/session-401.mjs` | 7 | 密码错 vs 会话过期说的是不是人话、只弹一条、真的回到登录页 |
+
+`authz.mjs`（26 条）和 `cross-team-guard.mjs`（17 条）在状态码改动后**一条都没红** ——
+它们判的是"被拦住"，200 变 403 只让结论更干净。
+
+### 四、回归
+
+- 后端单测 **342 项 / 42 个测试类**全绿（原 338 + `HttpStatusMapperTest` 4）。
+- `node e2e/run-all.mjs --probes` → **18/18 套、219/219 检查点、10/10 探针**，exit 0。
+- `probe-ui.mjs --gate` 四项全 0；`vue-tsc --noEmit` 通过；`buglog_stats --check` 与文件内统计表一致。
+
+### 五、没修的（照旧挂着）
+
+- `IssueVersionService#recordCurrent` / `SprintService#generateSnapshot` 的"先查再 +1"竞态；
+- `SprintService` 五个写方法缺 `@Transactional`；
+- `WikiService#getPage` 浏览量 +1 的丢失更新；
+- `IssueService#delete` 吞异常；
+- 普通成员没有「我的申请」菜单入口；
+- `run-all` 报失败却可能一条 `FAIL` 行都不打（本轮又见了一次：`export-flow` 那种"失败但摘要里有"的情形）。
+
+---
+
 ## v2.22.33 — 「一次能要多少」和「导出去的文件」：两个对外边界一直没设防（BUG-218、BUG-219）(2026-12-09)
 
 > 用户这一轮的话：「继续做其他的吧，ui 以后慢慢补」。
@@ -6754,15 +6905,16 @@ KNOWN-024 剩下的唯一风险是"Windows 上绿、Linux runner 上红"。既�
 | 严重程度 | 数量 |
 |---------|------|
 | Critical | 6 |
-| High | 66 |
-| Medium | 85 |
+| High | 68 |
+| Medium | 87 |
 | Low | 62 |
-| **已修复（BUG 条目）** | **219** |
+| **已修复（BUG 条目）** | **223** |
 | **已知未修复（KNOWN 条目）** | **0** |
-| **总计** | **219** |
+| **总计** | **223** |
 
 | 版本段 | BUG 条数 |
 |--------|---------|
+| v2.22.34 — 「导出」从来没下载成功过 + 业务失败一律回 HTTP 200 + JSON 导出是半截文件 + 401 把密码错说成登录过期（BUG-220~223） (2026-12-09) | 4 |
 | v2.22.31 — 普通成员主流程走查：他删得掉别人的工作项 + 审批页承诺了不存在的「删任务走审批」 (BUG-217) (2026-12-09) | 1 |
 | v2.22.30 — 双账号走查：写接口不查归属的七个洞（上传/评论/删工作流/改报告/跨项目列/跨项目迭代/审批混淆代理）+ 项目 Key 复用 500 + 故事成环 500 + 邀请成员首页全 0 + 审批管理与权限页对不上 + 每页 unload 告警 + 空库全员流没卡把整套用例打死 + 实色状态标签文字与底色同色（1:1）(BUG-207~216) (2026-12-09) | 9 |
 | v2.22.29 — 空列/空泳道那片「暂无」不是投放区（拖过去静默弹回）+ 用例侧三笔账（靠别人留的卡 / 被 @ 的人正好是指派人）(BUG-204/205/206) (2026-12-10) | 3 |
