@@ -1,6 +1,6 @@
 # AGENTS.md
 
-> **当前状态（v2.22.31 · BUG-217 已收口）**
+> **当前状态（v2.22.32 · 图标集 v1 草案）**
 >
 > - 后端单测 **328 项（40 个测试类）**全绿；e2e **18 套 219 检查点 + 6 探针**全绿（探针：版面 / 布局 / 配色审计 / 触屏拖列 25 条（真触摸事件）/ **跨团队写越权 17 条** / 控制台噪声），另有 `two-instance` 单独 job（也验写路径）。**普通成员主流程**这条路由 `e2e/member-flow.mjs` 钉着（22 条）。
 > - Bug 账 **217 条全修**（Critical 6 / High 66 / Medium 83 / Low 62），**KNOWN 0**。
@@ -365,6 +365,7 @@ Mimo is a lightweight Trello-like project management platform for small teams. I
 | 架构取舍 | `AGENTS.md` Decision Log（+ `CLAUDE.md` 摘要） | 写"为什么不这么做"，否则下一轮又会被当欠账重做 |
 | 版本推进 | `AGENTS.md` + `CLAUDE.md` 头部版本号与 Version History + `bug-log.md` 版本段表 + `项目功能完善计划.md` 快照 | 版本号三处一致；测试/e2e 条数是实测数字，不许估 |
 | 新增脚本 / 用例 | 对应 README（`e2e/README.md`、`tools/` 注释头） | 怎么跑、判据是什么、当前基线多少 |
+| 新增图标 / 视觉素材 | `frontend/src/assets/icons/README.md` | 规格（24 网格 / 2px / currentColor）、清单、怎么接进页面、两条自检命令；**形状必须人眼复核过**，机器只量得出边界和尺寸 |
 | 踩到环境坑 | `AGENTS.md` Local Environment / Commands | 给现成命令，别只写"记得配环境变量" |
 | **推之前本地必跑** | 本表下面那条清单 | 静态尺子（`check-unstyled`）+ 控件探针 + `run-all --probes`：**少跑一条，CI 就会替你跑，然后红在那条上**（v2.22.16 的 run #72 就是这么红的） |
 
@@ -375,6 +376,7 @@ cd frontend && npx vue-tsc --noEmit          # 类型
 cd .. && node tools/check-unstyled.mjs --selftest && node tools/check-unstyled.mjs   # 静态尺子（1 秒）
 node e2e/probe-ui.mjs http://localhost:5173 --gate                                    # 控件探针四项全 0
 node e2e/run-all.mjs --probes                                                         # 全部套件 + 6 探针
+python tools/check-icons.py && node tools/icon-bbox.mjs                               # 只在动图标时
 ```
 
 > v2.22.16 的 run #72：前三条里的类型、e2e、控件探针全绿，**唯独静态尺子没在本地跑过**，
@@ -837,6 +839,40 @@ All v2.15 AI roadmap items are implemented. Future work may replace the lexical 
   多实例部署需要共享 Redis，否则在线人数与实时消息各算各的（接口会如实下发 `presenceShared=false`，界面写「仅本实例」）。
 
 ## Version History
+
+### v2.22.32 — 自有一套图标（20 张 SVG）+ 两条图标自检 (2026-12-09)
+
+**任务**：用户问「能不能设计 UI 图标，不能的话我画好了要什么格式、怎么用」。先给格式与接入方案，
+然后直接把第一版设计出来（用户：「你先设计一下」）。
+
+**做了什么**
+
+1. **20 张自有 SVG**（`frontend/src/assets/icons/`）：统一 24×24 网格、`stroke-width: 2`、圆端点圆转角、
+   **只用 `currentColor`**（换主题自动跟随，不需要两套图）。命名分三类：`nav-*` 15 张（对着侧边栏与项目内
+   导航的真实菜单）、`state-*` 2 张（验收通过 / 风险逾期）、`action-*` 2 张（AI、新建）。
+2. **规格写死在 `README.md` 里**：画布/描边/安全区/视觉尺寸/禁止物/命名，以及三条接入路线
+   （现成 `@element-plus/icons-vue` → `?url` 当图片 → `vite-svg-loader` 当组件；**不要图标字体**）。
+3. **两条自检**，都能非 0 退出、可以挂 CI：
+   - `python tools/check-icons.py`：XML/viewBox/`currentColor`/描边/禁用物（`<style>`、`<text>`、`id=`、
+     写死颜色）/命名，20 张全过。
+   - `node tools/icon-bbox.mjs`：把每张 SVG 丢进真浏览器用 `getBBox()` 量墨迹，判「出界」和「视觉尺寸 <13」。
+     实测 20 张墨迹都在 `2.2..22.1`，视觉尺寸 14.0–17.9。
+
+**自己写出来的两个坑（记下来免得下一轮重犯）**
+
+- **不要自己解析路径 `d` 算包围盒**：数字既可能是绝对坐标也可能是相对偏移，第一版自检因此误报 14 条
+  「墨迹出界」（实际全在网格内）。改为浏览器 `getBBox()` 后 0 误报——**量几何也要用渲染器，不要用正则**。
+- **三张图第一版几何就是错的**：`nav-inbox` 闭合路径左侧写成斜线（画出来是个歪盒子）；`nav-mail-account`
+  的信封右边界 15.6 与钥匙圆心 14.9 撞在一起；`nav-board` 用「外框 + 两条竖线」看着像表格（和「报表」撞语义），
+  改成三条竖列。`nav-megaphone` 原本右墨迹到 23.2（别的都在 21.6 以内）也整组左移了 0.8。
+  **结论：靠坐标推图形可以，但必须有一条"量出来"的尺子兜底，形状本身还得人眼看。**
+
+**没做的（明确留白）**
+
+- **还没接进任何页面**：`MainLayout.vue` 用的仍是 `@element-plus/icons-vue`。换图标会把 20 个菜单项
+  一起改观感，等这版形状被确认后再接。
+- **没有人眼复核过形状**：我只量了边界与尺寸。README 第一段就写着这句，别当成"已验收"。
+- 没有动 `bug-log.md`：这版没有产品 bug（不是修 bug 的轮次），硬塞进去会让 BUG 账变虚。
 
 ### v2.22.31 — 普通成员这条路从来没人走过：他删得掉别人的卡（BUG-217）(2026-12-09)
 

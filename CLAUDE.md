@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-> **当前状态（v2.22.31 · BUG-217 已收口）** — 后端 **328 项（40 个测试类）**单测全绿；e2e **18 套 219 检查点 + 6 探针**全绿（触屏探针 **25** 条；另有 `two-instance` 单独 job，**也验写路径**）；空库启动自动建 **40 张表**、跑 **32 个迁移脚本**；Bug 账 **217 条全修**（Critical 6 / High 66 / Medium 83 / Low 62），**KNOWN 0**；CI **#120（`05e7798`）两个 job 全绿**。
+> **当前状态（v2.22.32 · 图标集 v1 草案）** — 后端 **328 项（40 个测试类）**单测全绿；e2e **18 套 219 检查点 + 6 探针**全绿（触屏探针 **25** 条；另有 `two-instance` 单独 job，**也验写路径**）；空库启动自动建 **40 张表**、跑 **32 个迁移脚本**；Bug 账 **217 条全修**（Critical 6 / High 66 / Medium 83 / Low 62），**KNOWN 0**；CI **#120（`05e7798`）两个 job 全绿**。
 >
 > **这一轮（v2.22.29）在干什么**：把 v2.22.24 那句「缺陷泳道那一组没单独量过」量掉。加探针时先红在
 > 「长按缺陷卡拖不动」，追下去**前两层都是尺子的错**（落点算到列表外面；`:put` 签名看着像错的，
@@ -387,6 +387,7 @@ Single backend + RBAC with two roles: `ROLE_ADMIN` (team/project admin) and `ROL
 | `types/` | TypeScript interfaces for all domain objects |
 | `utils/` | `constants.ts`, `markdown.ts`, **`color.ts`** (avatar gradient hash) |
 | `styles/` | `variables.css` (light/dark CSS tokens), `global.css` |
+| `assets/icons/` | **自有 SVG 图标集**（20 张，24×24 / 2px / 只用 `currentColor`）+ `README.md` 规格与接入方式；自检 `python tools/check-icons.py`、`node tools/icon-bbox.mjs`。**尚未接进页面**（菜单仍用 `@element-plus/icons-vue`） |
 
 ### API Pattern
 
@@ -482,6 +483,15 @@ All v2.15 AI roadmap items are implemented; see `项目功能完善计划.md` §
   - `/topic/board/{projectId}` — board sync events (ISSUE_MOVED/CREATED/DELETED)
   - `/topic/team-chat/{teamId}` — team group chat messages (CHAT_MESSAGE event)
 - **Board Sync Flow**: Drag → `PUT /api/board/issue/move` → backend updates issue + logs + WebSocket broadcast → all board subscribers receive event → optimistic UI update
+
+## Version History（前端图标集 v1，2026-12-09）
+
+- 新增 `frontend/src/assets/icons/`：20 张自有 SVG（`nav-*` 15 / `state-*` 2 / `action-*` 2），
+  统一 24×24 网格、`stroke-width: 2`、圆端点、**只用 `currentColor`**（亮暗主题不用两套图）。
+- 两条自检脚本，均可非 0 退出：`tools/check-icons.py`（结构/颜色/命名）、
+  `tools/icon-bbox.mjs`（真浏览器 `getBBox()` 量墨迹，判出界与视觉尺寸）。
+- **没接进任何页面、没做人眼复核**；规格与三条接入路线写在 `frontend/src/assets/icons/README.md`。
+- 教训：算图形包围盒不要用正则解析 `d`（相对坐标会误报），要用渲染器量。
 
 ## Version History
 
