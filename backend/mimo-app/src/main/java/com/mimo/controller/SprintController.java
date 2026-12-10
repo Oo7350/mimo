@@ -38,19 +38,19 @@ public class SprintController {
     @PostMapping
     public Result<SprintVO> create(@Valid @RequestBody CreateRequest request, Authentication auth) {
         Long userId = getLongPrincipal(auth);
-        assertTeamMemberByProject(request.getProjectId(), userId);
+        assertProjectAccess(request.getProjectId(), userId);
         return Result.success(sprintService.create(request));
     }
 
     @GetMapping("/{id}")
     public Result<SprintVO> getById(@PathVariable Long id, Authentication auth) {
-        assertTeamMemberBySprint(id, getLongPrincipal(auth));
+        assertSprintAccess(id, getLongPrincipal(auth));
         return Result.success(sprintService.getById(id));
     }
 
     @GetMapping("/project/{projectId}")
     public Result<List<SprintVO>> listByProject(@PathVariable Long projectId, Authentication auth) {
-        assertTeamMemberByProject(projectId, getLongPrincipal(auth));
+        assertProjectAccess(projectId, getLongPrincipal(auth));
         return Result.success(sprintService.listByProject(projectId));
     }
 
@@ -62,14 +62,14 @@ public class SprintController {
                                    @Valid @RequestBody UpdateRequest request,
                                    Authentication auth) {
         Long userId = getLongPrincipal(auth);
-        assertTeamMemberBySprint(id, userId);
+        assertSprintAccess(id, userId);
         return Result.success(sprintService.updateSprint(id, request));
     }
 
     @PutMapping("/{id}/start")
     public Result<Void> start(@PathVariable Long id, Authentication auth) {
         Long userId = getLongPrincipal(auth);
-        assertTeamMemberBySprint(id, userId);
+        assertSprintAccess(id, userId);
         sprintService.startSprint(id);
         return Result.successMessage("Sprint 已启动");
     }
@@ -77,7 +77,7 @@ public class SprintController {
     @PutMapping("/{id}/complete")
     public Result<Void> complete(@PathVariable Long id, Authentication auth) {
         Long userId = getLongPrincipal(auth);
-        assertTeamMemberBySprint(id, userId);
+        assertSprintAccess(id, userId);
         sprintService.completeSprint(id);
         return Result.successMessage("Sprint 已完成");
     }
@@ -107,14 +107,14 @@ public class SprintController {
 
     @GetMapping("/{id}/burndown")
     public Result<BurndownVO> burndown(@PathVariable Long id, Authentication auth) {
-        assertTeamMemberBySprint(id, getLongPrincipal(auth));
+        assertSprintAccess(id, getLongPrincipal(auth));
         return Result.success(sprintService.getBurndown(id));
     }
 
     @PostMapping("/{id}/snapshot")
     public Result<Void> takeSnapshot(@PathVariable Long id, Authentication auth) {
         Long userId = getLongPrincipal(auth);
-        assertTeamMemberBySprint(id, userId);
+        assertSprintAccess(id, userId);
         sprintService.generateSnapshot(id);
         return Result.successMessage("快照已生成");
     }
@@ -122,7 +122,7 @@ public class SprintController {
     @PostMapping("/quick/{projectId}")
     public Result<SprintVO> quickStart(@PathVariable Long projectId, Authentication auth) {
         Long userId = getLongPrincipal(auth);
-        assertTeamMemberByProject(projectId, userId);
+        assertProjectAccess(projectId, userId);
         return Result.success(sprintService.createQuickSprint(projectId));
     }
 
@@ -132,7 +132,7 @@ public class SprintController {
             @RequestParam(required = false) Long targetSprintId,
             Authentication auth) {
         Long userId = getLongPrincipal(auth);
-        assertTeamMemberBySprint(id, userId);
+        assertSprintAccess(id, userId);
         sprintService.completeSprintWithMigration(id, targetSprintId);
         return Result.successMessage("Sprint 已完成");
     }
@@ -143,28 +143,28 @@ public class SprintController {
             @PathVariable Long sprintId,
             Authentication auth) {
         Long userId = getLongPrincipal(auth);
-        assertTeamMemberBySprint(sprintId, userId);
+        assertSprintAccess(sprintId, userId);
         sprintService.addIssueToSprint(issueId, sprintId);
         return Result.successMessage("任务已加入 Sprint");
     }
 
     @GetMapping("/{id}/stats")
     public Result<SprintStatsVO> getStats(@PathVariable Long id, Authentication auth) {
-        assertTeamMemberBySprint(id, getLongPrincipal(auth));
+        assertSprintAccess(id, getLongPrincipal(auth));
         return Result.success(sprintService.getSprintStats(id));
     }
 
     @GetMapping("/{id}/health")
     public Result<SprintHealthVO> getHealth(@PathVariable Long id, Authentication auth) {
         Long userId = getLongPrincipal(auth);
-        assertTeamMemberBySprint(id, userId);
+        assertSprintAccess(id, userId);
         return Result.success(sprintHealthService.getHealth(id));
     }
 
     @PostMapping("/{id}/health/ai-summary")
     public Result<AiSummaryVO> getHealthAiSummary(@PathVariable Long id, Authentication auth) {
         Long userId = getLongPrincipal(auth);
-        assertTeamMemberBySprint(id, userId);
+        assertSprintAccess(id, userId);
         return Result.success(sprintHealthService.getAiSummary(id, userId));
     }
 
@@ -176,7 +176,7 @@ public class SprintController {
         throw new BusinessException(ResultCode.UNAUTHORIZED, "未登录或登录状态异常");
     }
 
-    private void assertTeamMemberByProject(Long projectId, Long userId) {
+    private void assertProjectAccess(Long projectId, Long userId) {
         Project project = RowCaches.project(projectMapper, projectId);
         if (project == null) throw new BusinessException(ResultCode.PROJECT_NOT_FOUND);
         // 以前只认 成员/团队管理员，漏了系统管理员（BUG-117 一起收敛）
@@ -185,9 +185,9 @@ public class SprintController {
         }
     }
 
-    private void assertTeamMemberBySprint(Long sprintId, Long userId) {
+    private void assertSprintAccess(Long sprintId, Long userId) {
         Sprint sprint = RowCaches.sprint(sprintMapper, sprintId);
         if (sprint == null) throw new BusinessException(ResultCode.PROJECT_NOT_FOUND);
-        assertTeamMemberByProject(sprint.getProjectId(), userId);
+        assertProjectAccess(sprint.getProjectId(), userId);
     }
 }

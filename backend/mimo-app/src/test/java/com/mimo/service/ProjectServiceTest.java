@@ -67,6 +67,8 @@ class ProjectServiceTest {
     private SprintMapper sprintMapper;
     @Mock
     private WorkflowService workflowService;
+    @Mock
+    private AccessControlService accessControlService;
 
     @Test
     void listByUserFetchesOwnersAndTeamsOnceForAllProjects() {
@@ -75,6 +77,8 @@ class ProjectServiceTest {
                 project(10L, "甲项目", 100L, 1L),
                 project(11L, "乙项目", 101L, 1L),
                 project(12L, "丙项目", 100L, 2L)));
+        // v2.22.37：列表口径跟访问控制一致 —— 他得是这三个项目的成员（系统管理员也行）
+        when(accessControlService.isSystemAdmin(7L)).thenReturn(true);
         when(userMapper.selectBatchIds(any())).thenReturn(List.of(user(100L, "alice"), user(101L, "bob")));
         when(teamMapper.selectBatchIds(any())).thenReturn(List.of(team(1L, "一队"), team(2L, "二队")));
 
@@ -113,7 +117,8 @@ class ProjectServiceTest {
     private ProjectService service() {
         return new ProjectService(projectMapper, projectMemberMapper, teamMemberMapper,
                 boardColumnMapper, userMapper, teamMapper, activityLogMapper, activityLogService,
-                issueMapper, reportMapper, sprintMapper, workflowService, notificationService);
+                issueMapper, reportMapper, sprintMapper, workflowService, notificationService,
+                accessControlService);
     }
 
     /**

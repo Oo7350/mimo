@@ -1,22 +1,20 @@
 # AGENTS.md
 
-> **当前状态（v2.22.36 · 功能闭环第二批：迭代删除 + 「我的申请」）**
+> **当前状态（v2.22.37 · 功能闭环第三批：项目级可见性）**
 >
-> - 后端单测 **360 项（44 个测试类）**全绿；e2e **18 套 219 检查点 + 13 探针**全绿（探针：版面 / 布局 / 配色审计 / 触屏拖列 25 条（真触摸事件）/ **跨团队写越权 17 条** / 控制台噪声 / 分页边界 20 条 / **错误契约 14 条** / **导出下载 6 条** / **会话过期 7 条** / **附件文件名 5 条**），另有 `two-instance` 单独 job（也验写路径）。**普通成员主流程**这条路由 `e2e/member-flow.mjs` 钉着（22 条）。
-> - Bug 账 **229 条全修**（Critical 6 / High 70 / Medium 91 / Low 62），**KNOWN 0**。
-> - **本轮（v2.22.36）**：同一把尺子（建得出来 → 看得见 → 改得了 → 收得住场 → 通知到人 → 有据可查）量的第二批。
->   两处断点，病根一样：**一个方向做了，反方向没做**。
->   ① **迭代建得出来、删不掉** —— `SprintController` 14 个映射里没有 DELETE，名称打错 / 日期选错 /
->   手快多建的迭代只能永远挂在迭代页上；而 `sprints` 被三张表引用（`issues` / `burndown_snapshots` /
->   `delivery_daily_snapshots`），谁都不敢删。现在 `DELETE /api/sprints/{id}`：**进行中的迭代拒绝删除**
->   （先「完成」再删，因为删了正在干活的人会发现卡没地方归），**里面还有工作项时 409 + 真实数量**、
->   `?force=true` 才把工作项退回 Backlog 并回报条数，连带清掉两份快照，写一条审计；界面上进行中那颗按钮是灰的并写明为什么。
->   ② **变更申请提完就看不见** —— 后端只有"待我审的"（`/issue-change-requests/pending`），没有"我提的"；
->   前端只能在那一张工作项的「版本与变更」页签里看，撤回接口一直存在但界面上够不着。
->   而审批申请的「我的申请」页签其实早就有，却挂在管理员的「审批管理」里、菜单只对管理员显示。
->   现在 `GET /issue-change-requests/my` + 新页面「我的申请」（两个页签 + 撤回 + 侧边栏入口，**不加权限** ——
->   这一页存在的理由就是普通成员也得看得见）。见 BUG-228~229，尺子 `sprint-delete-my-requests.mjs`(43)。
-> - **前一轮（v2.22.35）**：用户把方向摆正了 —— 「先搞功能广度和深度，把功能逻辑闭环」。
+> - 后端单测 **370 项（44 个测试类）**全绿；e2e **18 套 219 检查点 + 14 探针**全绿。
+> - Bug 账 **230 条全修**（Critical 6 / High 71 / Medium 91 / Low 62），**KNOWN 0**。
+> - **本轮（v2.22.37）**：上一轮刚补完「移除项目成员」，这一轮**先回头量了它到底生不生效** —— 结论是**不生效**：
+>   开两个账号走「邀请 → 移除 → 再访问」，移除前后每一次请求都是 200，被移除的人照样进项目、照样看工作项、照样看看板。
+>   病根不是某一行写错，是**同一个问题有两个答案**：进项目一直看的是 `team_members`，
+>   而 `project_members` 只在首页统计和指派里被当真 —— 「移除」只动其中一套，所以注定无效。
+>   收法三步，缺一步洞就还在：① `V33__project_member_backfill.sql` **先把团队成员回填成项目成员**
+>   （`INSERT IGNORE` 幂等、负责人置 `ROLE_ADMIN`）—— 先切后填会把老用户一起挡在门外；
+>   ② 口径收敛到 `project_members`，另加三个**按身份**放行的兜底：系统管理员 / 项目负责人 / 团队管理员；
+>   ③ **项目列表一并改口径**（`listByUser` 过滤），否则会出现"列表里看得见、点进去 403"。
+>   32 处 `assertTeamMemberBy*` 顺手改名 `assertProjectAccess`（它们查的本来就是项目口径，名字在撒谎）。
+>   见 BUG-230，尺子 `project-visibility.mjs`（34 条）。
+> > - **前一轮（v2.22.35）**：用户把方向摆正了 —— 「先搞功能广度和深度，把功能逻辑闭环」。
 >   于是判据从"有没有这个功能"换成"**一件事能不能从开始做到收场**"：对 44 个 Controller 的约 190 个接口，
 >   逐个问六句「建得出来 → 看得见 → 改得了 → 收得住场 → 通知到人 → 有据可查」。
 >   第一个断在**项目成员**上，而且断得很典型 —— **能开始，收不了场**：
@@ -650,7 +648,7 @@ npm run build        # Type-check (vue-tsc) + production build to dist/
 
 ```bash
 PLAYWRIGHT_BROWSERS_PATH=<浏览器目录> PLAYWRIGHT_MODULE=<playwright 包目录> NO_PROXY=localhost,127.0.0.1 \
-  node e2e/run-all.mjs                 # 18 套 219 条，约 12 分钟；--probes 连探针一起；--only x,y 只跑几套
+  node e2e/run-all.mjs                 # 18 套 219 条 + 14 探针，约 12 分钟；--probes 连探针一起；--only x,y 只跑几套
 node e2e/two-instance-presence.mjs   # 双实例验证（需两个后端共用同一 Redis）；--local 跑进程内基线
 node e2e/presence-source-label.mjs   # 在线人数"口径"文案（已并入 run-all 清单）
 ```
@@ -884,6 +882,44 @@ All v2.15 AI roadmap items are implemented. Future work may replace the lexical 
   多实例部署需要共享 Redis，否则在线人数与实时消息各算各的（接口会如实下发 `presenceShared=false`，界面写「仅本实例」）。
 
 ## Version History
+
+### v2.22.37 — 功能闭环第三批：项目级可见性（BUG-230）(2026-12-10)
+
+**用户这一轮的话**：「找一个大任务自己做吧」/「你看着来」。于是先去量上一轮刚做完的东西到底生不生效。
+
+| 动作 | 期望 | 修前实测 |
+|---|---|---|
+| 管理员把某人移出项目成员 | 他进不去这个项目 | **200** |
+| 他拉工作项 `POST /issues/query` | 403 | **200** |
+| 他打开看板 `GET /board/{id}` | 403 | **200** |
+| 他看迭代 `GET /sprints/project/{id}` | 403 | **200** |
+| 他的项目列表 | 不该有这个项目 | **有** |
+
+**病根**：进项目的判据一直是 `team_members`（`ProjectAccessService.requireProject`），
+`project_members` 只在首页统计与指派校验里被当真。**两套口径并存**，而「移除」只动一套。
+
+**修法（三条，缺一条洞就还在）**：
+1. **先补数据再切口径** —— `V33__project_member_backfill.sql`：团队成员 `INSERT IGNORE` 进 `project_members`，
+   负责人一律 `ROLE_ADMIN`。开发库回填后实测两个项目各 3 人，与团队人数一致。先切后填会把老用户一起挡在门外。
+2. **口径收敛** —— `requireProject` / `canAccessProject` 的第四条从"团队成员"换成"项目成员"（新增 `isProjectMember`）；
+   三个身份兜底永远放行且不依赖成员表：系统管理员、项目负责人（`projects.owner_id`）、团队管理员。
+   `BoardController` / `SprintController` / `WorkflowController` 的 **32 处**校验本来就转发到这一个方法，
+   改一处，看板 / 迭代 / 工作流全部跟着走。
+3. **项目列表跟上** —— `ProjectService.listByUser` 从"我团队的所有项目"改成"我能进的项目"（一次取成员的
+   `project_id` 集合再过滤，不逐个项目查）。不改就是"列表里看得见、点进去 403"。
+
+**顺手**：32 处 `assertTeamMemberBy*` → `assertProjectAccess` / `assertColumnAccess` / `assertSprintAccess`
+（`grep assertTeamMember` 现在 0 命中；`CalendarEventService` 那个是真·团队级，保留）。
+403 文案从「无权访问该项目」改成「**无权访问该项目：你还不是这个项目的成员，看不到项目里的内容。
+让项目负责人或项目管理员在「项目成员」里把你加进来。**」—— 用户要知道"找谁解决"。
+
+**回归**：后端 **370 项**全绿（新增 `ProjectVisibilityTest` 10 条；另把
+`ProjectAccessServiceTest` / `SprintPlanningServiceTest`（12 处）/ `WikiServiceTest` / `AccessControlTest` /
+`ProjectServiceTest` 从"团队成员"桩换成"项目成员"桩 —— 那些用例原来就在编码旧口径）；
+新探针 `project-visibility.mjs` **34/34**；全量 `run-all --probes` 见下方；
+`vue-tsc` / `check-unstyled` / `theme_literals` 全绿；`buglog_stats --check`（BUG **230** / KNOWN 0）。
+
+**没做的事**：`addMember` 仍只允许添加团队成员 —— 放宽会牵连首页 / 通知 / 统计多个口径，不在这一轮偷偷做。
 
 ### v2.22.36 — 功能闭环第二批：迭代删不掉、申请提完看不见（BUG-228~229）(2026-12-10)
 

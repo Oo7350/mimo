@@ -23,6 +23,7 @@ import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -65,8 +66,9 @@ class AccessControlTest {
         when(authentication.getPrincipal()).thenReturn(9L);
         Project project = project();
         when(projectMapper.selectById(1L)).thenReturn(project);
-        when(teamService.isTeamMember(2L, 9L)).thenReturn(false);
+        // v2.22.37：进项目的口径是 project_members（这里默认 null = 不是成员）
         when(teamService.isTeamAdmin(2L, 9L)).thenReturn(false);
+        when(projectMemberMapper.selectCount(any())).thenReturn(0L);
 
         SprintController controller = new SprintController(sprintService, sprintHealthService,
                 sprintMapper, projectMapper, teamService, access());
@@ -81,7 +83,6 @@ class AccessControlTest {
         when(authentication.getPrincipal()).thenReturn(9L);
         Project project = project();
         when(projectMapper.selectById(1L)).thenReturn(project);
-        when(teamService.isTeamMember(2L, 9L)).thenReturn(false);
         when(teamService.isTeamAdmin(2L, 9L)).thenReturn(true);
         when(sprintService.listByProject(1L)).thenReturn(List.of());
 

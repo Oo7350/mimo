@@ -26,15 +26,42 @@ public class ProjectAccessService {
     private final TeamService teamService;
     private final AccessControlService accessControlService;
 
+    /**
+     * 要求"能进这个项目"，否则 403。
+     *
+     * <p>**口径（v2.22.37 起）**：系统管理员 / 项目负责人 / 团队管理员 / **项目成员**（`project_members`）。
+     * 以前最后一项是"团队成员"，于是 v2.22.35 补的「移除项目成员」不可能有任何效果 ——
+     * 被移除的人只要还在团队里，照样能进项目、照样能被指派。两套口径里只能留一套，
+     * 留下的是**项目成员**：它才是"这个项目里都有谁"这个问题的答案。
+     *
+     * <p>三个必须放行的人：系统管理员（要能救火）、项目负责人（`projects.owner_id`，
+     * 万一成员表里没有他也得能进）、团队管理员（他要管这个团队的所有项目）。
+     * 数据层面由 `V33` 把团队成员回填成项目成员，切换口径不会把人挡在门外。
+     */
     public Project requireProject(Long projectId, Long userId) {
         Project project = RowCaches.project(projectMapper, projectId);
         if (project == null) throw new BusinessException(ResultCode.PROJECT_NOT_FOUND);
-        if (!isSystemAdmin(userId)
-                && !teamService.isTeamMember(project.getTeamId(), userId)
-                && !teamService.isTeamAdmin(project.getTeamId(), userId)) {
-            throw new BusinessException(ResultCode.FORBIDDEN, "无权访问该项目");
-        }
-        return project;
+        if (isSystemAdmin(userId)) return project;
+        if (userId != null && userId.equals(project.getOwnerId())) return project;
+        if (teamService.isTeamAdmin(project.getTeamId(), userId)) return project;
+        if (isProjectMember(projectId, userId)) return project;
+        throw new BusinessException(ResultCode.FORBIDDEN,
+                "无权访问该项目：你还不是这个项目的成员，看不到项目里的内容。"
+                        + "让项目负责人或项目管理员在「项目成员」里把你加进来。");
+    }
+
+    /**
+     * 是不是这个项目的**项目成员**（v2.22.37）。
+     *
+     * <p>注意它和"团队成员"不是一回事：被移出项目的人仍然是团队成员（还能看团队、看公告），
+     * 但不再是项目成员 —— 进不了项目、接不到活。这是「移除」这个词应有的含义。
+     */
+    public boolean isProjectMember(Long projectId, Long userId) {
+        if (projectId == null || userId == null) return false;
+        Long count = projectMemberMapper.selectCount(new LambdaQueryWrapper<ProjectMember>()
+                .eq(ProjectMember::getProjectId, projectId)
+                .eq(ProjectMember::getUserId, userId));
+        return count != null && count > 0;
     }
 
     public void requireTeam(Long teamId, Long userId) {
@@ -59,7 +86,7 @@ public class ProjectAccessService {
     /**
      * 判定用（不抛异常）：**能读/写这个项目里的内容**吗。
      *
-     * <p>口径 = 系统管理员 / 团队成员 / 团队管理员，与 {@link #requireProject} 完全一致。
+     * <p>口径 = 系统管理员 / 项目负责人 / 团队管理员 / 项目成员（v2.22.37 起），与 {@link #requireProject} 完全一致。
      * 各 Controller/Service 需要自己写错误文案时用它，不要再去调
      * {@code teamService.isTeamMember(...)} —— 那样会把管理员挡在门外（BUG-115/117）。</p>
      */
@@ -68,8 +95,10 @@ public class ProjectAccessService {
         Project project = RowCaches.project(projectMapper, projectId);
         if (project == null) return false;
         if (isSystemAdmin(userId)) return true;
+        if (userId.equals(project.getOwnerId())) return true;
         Long teamId = project.getTeamId();
-        return teamService.isTeamMember(teamId, userId) || teamService.isTeamAdmin(teamId, userId);
+        if (teamService.isTeamAdmin(teamId, userId)) return true;
+        return isProjectMember(projectId, userId);
     }
 
     /**

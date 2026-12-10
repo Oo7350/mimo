@@ -32,7 +32,7 @@ public class WorkflowController {
     /** 获取项目的所有工作流（首次访问时按看板列自动生成默认配置） */
     @GetMapping("/project/{projectId}")
     public Result<List<WorkflowVO>> listByProject(@PathVariable Long projectId, Authentication auth) {
-        assertTeamMember(projectId, auth);
+        assertProjectAccess(projectId, auth);
         return Result.success(workflowService.listByProject(projectId, getLongPrincipal(auth)));
     }
 
@@ -41,7 +41,7 @@ public class WorkflowController {
     public Result<WorkflowVO> getActiveWorkflow(@PathVariable Long projectId,
                                                  @PathVariable String issueType,
                                                  Authentication auth) {
-        assertTeamMember(projectId, auth);
+        assertProjectAccess(projectId, auth);
         return Result.success(workflowService.getActiveWorkflow(projectId, issueType));
     }
 
@@ -49,7 +49,7 @@ public class WorkflowController {
     @PostMapping
     public Result<WorkflowVO> saveWorkflow(@Valid @RequestBody SaveWorkflowRequest request,
                                            Authentication auth) {
-        assertTeamMember(request.getProjectId(), auth);
+        assertProjectAccess(request.getProjectId(), auth);
         Long userId = getLongPrincipal(auth);
         return Result.success(workflowService.saveWorkflow(request, userId));
     }
@@ -58,10 +58,10 @@ public class WorkflowController {
     @DeleteMapping("/{workflowId}")
     public Result<Void> deleteWorkflow(@PathVariable Long workflowId, Authentication auth) {
         // v2.22.30（BUG-209）：删除是同一 Controller 里唯一不看 auth 的端点（其余 5 个都
-        // assertTeamMember）。它比"少一条工作流"严重得多：WorkflowService#validateTransition
+        // assertProjectAccess）。它比"少一条工作流"严重得多：WorkflowService#validateTransition
         // 在"项目没有激活工作流"时直接放行一切转换 —— 删掉别人的工作流，等于顺手把对方的
         // 状态机门锁拆了，之后任何状态跳变、跨列拖动都不再被拦。
-        assertTeamMember(workflowService.getProjectIdOf(workflowId), auth);
+        assertProjectAccess(workflowService.getProjectIdOf(workflowId), auth);
         workflowService.deleteWorkflow(workflowId);
         return Result.successMessage("删除成功");
     }
@@ -72,7 +72,7 @@ public class WorkflowController {
                                             @RequestParam String issueType,
                                             @RequestParam String templateName,
                                             Authentication auth) {
-        assertTeamMember(projectId, auth);
+        assertProjectAccess(projectId, auth);
         Long userId = getLongPrincipal(auth);
         return Result.success(workflowService.applyTemplate(projectId, issueType, templateName, userId));
     }
@@ -90,7 +90,7 @@ public class WorkflowController {
             @RequestParam Long columnId,
             @RequestParam(required = false) Long issueId,
             Authentication auth) {
-        assertTeamMember(projectId, auth);
+        assertProjectAccess(projectId, auth);
         return Result.success(workflowService.getAvailableTransitions(
                 projectId, issueType, columnId, getLongPrincipal(auth), issueId));
     }
@@ -103,7 +103,7 @@ public class WorkflowController {
         throw new BusinessException(ResultCode.UNAUTHORIZED, "未登录或登录状态异常");
     }
 
-    private void assertTeamMember(Long projectId, Authentication auth) {
+    private void assertProjectAccess(Long projectId, Authentication auth) {
         Long userId = getLongPrincipal(auth);
         Project project = projectMapper.selectById(projectId);
         if (project == null) throw new BusinessException(ResultCode.PROJECT_NOT_FOUND);

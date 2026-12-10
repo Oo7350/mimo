@@ -39,14 +39,14 @@ public class BoardController {
     @PostMapping("/column")
     public Result<Long> createColumn(@Valid @RequestBody CreateColumnRequest request, Authentication auth) {
         Long userId = getLongPrincipal(auth);
-        assertTeamMemberByProject(request.getProjectId(), userId);
+        assertProjectAccess(request.getProjectId(), userId);
         return Result.success(boardService.createColumn(request).getId());
     }
 
     @PutMapping("/column")
     public Result<Void> updateColumn(@Valid @RequestBody UpdateColumnRequest request, Authentication auth) {
         Long userId = getLongPrincipal(auth);
-        assertTeamMemberByColumn(request.getId(), userId);
+        assertColumnAccess(request.getId(), userId);
         boardService.updateColumn(request);
         return Result.successMessage("更新成功");
     }
@@ -54,7 +54,7 @@ public class BoardController {
     @DeleteMapping("/column/{id}")
     public Result<Void> deleteColumn(@PathVariable Long id, Authentication auth) {
         Long userId = getLongPrincipal(auth);
-        assertTeamMemberByColumn(id, userId);
+        assertColumnAccess(id, userId);
         boardService.deleteColumn(id);
         return Result.successMessage("删除成功");
     }
@@ -64,7 +64,7 @@ public class BoardController {
         Long userId = getLongPrincipal(auth);
         // 排序列属于某个项目，取第一个列的projectId来校验
         if (request.getColumnIds() != null && !request.getColumnIds().isEmpty()) {
-            assertTeamMemberByColumn(request.getColumnIds().get(0), userId);
+            assertColumnAccess(request.getColumnIds().get(0), userId);
         }
         boardService.sortColumns(request.getColumnIds());
         return Result.successMessage("排序成功");
@@ -104,7 +104,7 @@ public class BoardController {
         throw new BusinessException(ResultCode.UNAUTHORIZED, "未登录或登录状态异常");
     }
 
-    private void assertTeamMemberByProject(Long projectId, Long userId) {
+    private void assertProjectAccess(Long projectId, Long userId) {
         Project project = projectMapper.selectById(projectId);
         if (project == null) throw new BusinessException(ResultCode.PROJECT_NOT_FOUND);
         // 口径与"看"一致：系统管理员 / 团队成员 / 团队管理员都能操作（BUG-117）
@@ -113,9 +113,9 @@ public class BoardController {
         }
     }
 
-    private void assertTeamMemberByColumn(Long columnId, Long userId) {
+    private void assertColumnAccess(Long columnId, Long userId) {
         BoardColumn col = boardColumnMapper.selectById(columnId);
         if (col == null) throw new BusinessException(ResultCode.PROJECT_NOT_FOUND);
-        assertTeamMemberByProject(col.getProjectId(), userId);
+        assertProjectAccess(col.getProjectId(), userId);
     }
 }

@@ -56,7 +56,7 @@ class SprintPlanningServiceTest {
     @Test
     void shouldReturnAdvisoryFallbackWithoutWritingIssues() {
         when(projectMapper.selectById(7L)).thenReturn(project());
-        when(teamService.isTeamMember(3L, 9L)).thenReturn(true);
+        when(projectMemberMapper.selectCount(any())).thenReturn(1L); // v2.22.37：进项目看项目成员，不看团队
         Issue high = issue(1L, "H", "HIGH", 2, null);
         Issue low = issue(2L, "L", "LOW", 3, null);
         when(issueMapper.selectList(any())).thenReturn(List.of(low, high));
@@ -80,7 +80,7 @@ class SprintPlanningServiceTest {
         Sprint sprint = sprint();
         when(sprintMapper.selectById(20L)).thenReturn(sprint);
         when(projectMapper.selectById(7L)).thenReturn(project());
-        when(teamService.isTeamMember(3L, 9L)).thenReturn(true);
+        when(projectMemberMapper.selectCount(any())).thenReturn(1L); // v2.22.37：进项目看项目成员，不看团队
         Issue first = issue(1L, "A", "HIGH", 2, null);
         Issue second = issue(2L, "B", "MEDIUM", 3, null);
         when(issueMapper.selectBatchIds(any())).thenReturn(List.of(first, second));
@@ -99,7 +99,7 @@ class SprintPlanningServiceTest {
     @Test
     void shouldReturnEmptyPlanWhenProjectHasNoIssues() {
         when(projectMapper.selectById(7L)).thenReturn(project());
-        when(teamService.isTeamMember(3L, 9L)).thenReturn(true);
+        when(projectMemberMapper.selectCount(any())).thenReturn(1L); // v2.22.37：进项目看项目成员，不看团队
         when(issueMapper.selectList(any())).thenReturn(List.of());
         VelocityVO velocity = new VelocityVO();
         velocity.setAverageCompletedPoints(20.0);
@@ -120,7 +120,7 @@ class SprintPlanningServiceTest {
     @Test
     void shouldExplainWhenEveryOpenIssueIsAlreadyScheduled() {
         when(projectMapper.selectById(7L)).thenReturn(project());
-        when(teamService.isTeamMember(3L, 9L)).thenReturn(true);
+        when(projectMemberMapper.selectCount(any())).thenReturn(1L); // v2.22.37：进项目看项目成员，不看团队
         // 两项都排进了 20 号迭代，Backlog 里没有剩下的
         when(issueMapper.selectList(any())).thenReturn(List.of(
                 issue(1L, "A", "HIGH", 2, 20L),
@@ -140,7 +140,7 @@ class SprintPlanningServiceTest {
     @Test
     void shouldExplainWhenEveryIssueIsDone() {
         when(projectMapper.selectById(7L)).thenReturn(project());
-        when(teamService.isTeamMember(3L, 9L)).thenReturn(true);
+        when(projectMemberMapper.selectCount(any())).thenReturn(1L); // v2.22.37：进项目看项目成员，不看团队
         Issue done = issue(1L, "A", "HIGH", 2, null);
         done.setStatus("DONE");
         when(issueMapper.selectList(any())).thenReturn(List.of(done));
@@ -159,7 +159,7 @@ class SprintPlanningServiceTest {
     @Test
     void shouldNotSetEmptyReasonWhenCandidatesExist() {
         when(projectMapper.selectById(7L)).thenReturn(project());
-        when(teamService.isTeamMember(3L, 9L)).thenReturn(true);
+        when(projectMemberMapper.selectCount(any())).thenReturn(1L); // v2.22.37：进项目看项目成员，不看团队
         when(issueMapper.selectList(any())).thenReturn(List.of(issue(1L, "A", "HIGH", 2, null)));
         VelocityVO velocity = new VelocityVO();
         velocity.setAverageCompletedPoints(20.0);
@@ -175,7 +175,7 @@ class SprintPlanningServiceTest {
     @Test
     void shouldUseValidAiSelectionAndItsRisks() {
         when(projectMapper.selectById(7L)).thenReturn(project());
-        when(teamService.isTeamMember(3L, 9L)).thenReturn(true);
+        when(projectMemberMapper.selectCount(any())).thenReturn(1L); // v2.22.37：进项目看项目成员，不看团队
         Issue first = issue(1L, "A", "HIGH", 2, null);
         Issue second = issue(2L, "B", "LOW", 3, null);
         when(issueMapper.selectList(any())).thenReturn(List.of(first, second));
@@ -198,7 +198,7 @@ class SprintPlanningServiceTest {
     @Test
     void shouldFallbackWhenAiReturnsUnknownIssueIds() {
         when(projectMapper.selectById(7L)).thenReturn(project());
-        when(teamService.isTeamMember(3L, 9L)).thenReturn(true);
+        when(projectMemberMapper.selectCount(any())).thenReturn(1L); // v2.22.37：进项目看项目成员，不看团队
         Issue first = issue(1L, "A", "HIGH", 2, null);
         when(issueMapper.selectList(any())).thenReturn(List.of(first));
         VelocityVO velocity = new VelocityVO();
@@ -217,7 +217,7 @@ class SprintPlanningServiceTest {
     @Test
     void shouldRecommendBlockedCandidatesWithDependencyWarning() {
         when(projectMapper.selectById(7L)).thenReturn(project());
-        when(teamService.isTeamMember(3L, 9L)).thenReturn(true);
+        when(projectMemberMapper.selectCount(any())).thenReturn(1L); // v2.22.37：进项目看项目成员，不看团队
         Issue blocked = issue(1L, "A", "HIGH", 2, null);
         blocked.setDependencies("[2]");
         Issue unfinishedDependency = issue(2L, "B", "LOW", 1, 30L);
@@ -238,7 +238,7 @@ class SprintPlanningServiceTest {
     @Test
     void shouldRejectPlanningSprintOfAnotherProject() {
         when(projectMapper.selectById(7L)).thenReturn(project());
-        when(teamService.isTeamMember(3L, 9L)).thenReturn(true);
+        when(projectMemberMapper.selectCount(any())).thenReturn(1L); // v2.22.37：进项目看项目成员，不看团队
         Sprint sprint = sprint();
         sprint.setProjectId(8L);
         when(sprintMapper.selectById(20L)).thenReturn(sprint);
@@ -254,7 +254,7 @@ class SprintPlanningServiceTest {
         sprint.setStatus("ACTIVE");
         when(sprintMapper.selectById(20L)).thenReturn(sprint);
         when(projectMapper.selectById(7L)).thenReturn(project());
-        when(teamService.isTeamMember(3L, 9L)).thenReturn(true);
+        when(projectMemberMapper.selectCount(any())).thenReturn(1L); // v2.22.37：进项目看项目成员，不看团队
 
         assertThatThrownBy(() -> service().applyPlan(20L, List.of(1L), 9L))
                 .isInstanceOf(BusinessException.class)
@@ -267,7 +267,7 @@ class SprintPlanningServiceTest {
     void shouldRejectApplyingIssueAlreadyInAnotherSprint() {
         when(sprintMapper.selectById(20L)).thenReturn(sprint());
         when(projectMapper.selectById(7L)).thenReturn(project());
-        when(teamService.isTeamMember(3L, 9L)).thenReturn(true);
+        when(projectMemberMapper.selectCount(any())).thenReturn(1L); // v2.22.37：进项目看项目成员，不看团队
         Issue busy = issue(1L, "A", "HIGH", 2, 30L);
         when(issueMapper.selectBatchIds(any())).thenReturn(List.of(busy));
 

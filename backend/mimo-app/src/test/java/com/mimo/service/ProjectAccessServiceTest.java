@@ -80,8 +80,27 @@ class ProjectAccessServiceTest {
         when(projectMapper.selectById(7L)).thenReturn(project());
         when(userMapper.selectById(9L)).thenReturn(user("ROLE_MEMBER"));
         when(teamService.isTeamMember(3L, 9L)).thenReturn(true);
+        // v2.22.37：光在团队里不够了 —— 还得是这个项目的成员（口径见 ProjectVisibilityTest）
+        when(projectMemberMapper.selectCount(any())).thenReturn(1L);
 
         assertThat(service().requireIssue(42L, 9L).getId()).isEqualTo(42L);
+    }
+
+    /**
+     * v2.22.37 的反向用例：在团队里、但**不在**项目成员表 —— 也就是"被移出项目"之后的状态。
+     * 以前这里能进（因为口径是团队成员），于是「移除成员」毫无效果。
+     */
+    @Test
+    void shouldRejectTeamMemberWhoIsNotProjectMember() {
+        when(projectMapper.selectById(7L)).thenReturn(project());
+        when(userMapper.selectById(9L)).thenReturn(user("ROLE_MEMBER"));
+        when(teamService.isTeamMember(3L, 9L)).thenReturn(true);
+        when(projectMemberMapper.selectCount(any())).thenReturn(0L);
+
+        assertThatThrownBy(() -> service().requireProject(7L, 9L))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("还不是这个项目的成员");
+        assertThat(service().canAccessProject(7L, 9L)).isFalse();
     }
 
     /**
@@ -163,6 +182,7 @@ class ProjectAccessServiceTest {
      */
     @Test
     void canDeleteIssueAllowsAssignee() {
+        when(projectMemberMapper.selectCount(any())).thenReturn(1L);
         Issue issue = issue(100L, 900L);
         when(projectMapper.selectById(7L)).thenReturn(project());
         when(teamService.isTeamMember(3L, 100L)).thenReturn(true);
@@ -172,6 +192,8 @@ class ProjectAccessServiceTest {
 
     @Test
     void canDeleteIssueAllowsReporter() {
+        // v2.22.37：能进项目这件事现在看 project_members
+        when(projectMemberMapper.selectCount(any())).thenReturn(1L);
         Issue issue = issue(900L, 100L);
         when(projectMapper.selectById(7L)).thenReturn(project());
         when(teamService.isTeamMember(3L, 100L)).thenReturn(true);
@@ -195,6 +217,8 @@ class ProjectAccessServiceTest {
         when(projectMapper.selectById(7L)).thenReturn(project());
         when(teamService.isTeamMember(3L, 100L)).thenReturn(true);
         when(teamService.isTeamAdmin(3L, 100L)).thenReturn(false);
+        // 他能进这个项目（是项目成员），但既不是负责人/创建人也不是管理员 —— 才是这条用例要测的
+        when(projectMemberMapper.selectCount(any())).thenReturn(1L);
 
         assertThatThrownBy(() -> service().requireCanDeleteIssue(issue(900L, 901L), 100L))
                 .isInstanceOf(BusinessException.class)

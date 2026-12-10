@@ -72,7 +72,7 @@ class WikiServiceTest {
         outsider.setId(9L);
         outsider.setRole("ROLE_MEMBER");
         when(userMapper.selectById(9L)).thenReturn(outsider);
-        when(teamService.isTeamMember(2L, 9L)).thenReturn(false);
+        // v2.22.37：口径换成 project_members —— 这里默认没人（selectCount=null）＝ 不是成员
 
         assertThatThrownBy(() -> service().getTree(1L, 9L))
                 .isInstanceOf(BusinessException.class)

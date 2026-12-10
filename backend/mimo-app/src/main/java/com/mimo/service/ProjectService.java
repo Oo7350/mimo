@@ -44,6 +44,12 @@ public class ProjectService {
     private final SprintMapper sprintMapper;
     private final WorkflowService workflowService;
     private final NotificationService notificationService;
+    /**
+     * 团队范围的管理判定走 AccessControlService 而不是 TeamService：
+     * TeamService 已经依赖 ProjectService，再反过来注入就成环了（Spring 启动直接拒绝）。
+     * `teamService.isTeamAdmin` 本来就是转发给它的，口径不变。
+     */
+    private final AccessControlService accessControlService;
 
     @Transactional
     public ProjectVO create(CreateRequest request, Long ownerId) {
@@ -173,20 +179,42 @@ public class ProjectService {
     }
 
     /**
-     * 获取用户可见的项目列表(所在团队的所有项目)
+     * 获取用户可见的项目列表。
+     *
+     * <p><b>v2.22.37 改口径</b>：以前是"我所在团队的全部项目"，而"能不能进这个项目"从这一版起
+     * 由 `project_members` 决定 —— 两者必须一致，否则被移出项目的人在项目列表里**还看得见它**，
+     * 点进去却 403（界面在撒谎）。所以先按团队取候选，再逐条用
+     * {@code 系统管理员 / 项目负责人 / 团队管理员 / 项目成员} 过滤。
+     *
+     * @see com.mimo.service.ProjectAccessService#requireProject
      */
     public List<ProjectVO> listByUser(Long userId) {
-        // 1. 查询用户所在的所有团队
+        // 1. 候选：我所在团队的项目（一次查完，别按项目逐个查）
         List<Long> teamIds = teamMemberMapper.selectList(
                 new LambdaQueryWrapper<TeamMember>().eq(TeamMember::getUserId, userId))
                 .stream().map(TeamMember::getTeamId).collect(Collectors.toList());
 
         if (teamIds.isEmpty()) return List.of();
 
-        // 2. 查询这些团队下的所有项目（负责人/团队名走一次批量，别每个项目查两遍）
-        return toVOs(projectMapper.selectList(
-                new LambdaQueryWrapper<Project>()
-                        .in(Project::getTeamId, teamIds)));
+        List<Project> candidates = projectMapper.selectList(
+                new LambdaQueryWrapper<Project>().in(Project::getTeamId, teamIds));
+        if (candidates.isEmpty()) return List.of();
+
+        // 2. 过滤：我在哪些项目里（一次查询拿到全部 project_members，不逐个项目查）
+        boolean systemAdmin = accessControlService.isSystemAdmin(userId);
+        Set<Long> memberOf = projectMemberMapper.selectList(
+                        new LambdaQueryWrapper<ProjectMember>().eq(ProjectMember::getUserId, userId))
+                .stream().map(ProjectMember::getProjectId).collect(Collectors.toSet());
+
+        // 3. 团队管理员要能看见本团队全部项目（他要管），逐个团队判定由请求级缓存兜住
+        List<Project> visible = candidates.stream()
+                .filter(p -> systemAdmin
+                        || userId.equals(p.getOwnerId())
+                        || memberOf.contains(p.getId())
+                        || accessControlService.isTeamAdmin(userId, p.getTeamId()))
+                .collect(Collectors.toList());
+
+        return toVOs(visible);
     }
 
     @Transactional
