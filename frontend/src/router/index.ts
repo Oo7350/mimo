@@ -134,6 +134,14 @@ const routes: RouteRecordRaw[] = [
         meta: { requiresPermission: "level.manage" },
       },
       {
+        // 「我的申请」（v2.22.36）：所有人可见、不需要任何权限。
+        // 这一页存在的理由就是"普通成员也得看得见自己提了什么、卡在谁那儿" ——
+        // 加权限等于把它变成只有管理员能看的东西，那就白做了。
+        path: "my-requests",
+        name: "MyRequests",
+        component: () => import("@/views/MyRequests.vue"),
+      },
+      {
         // 审批管理是"管理员 ∪ 团队管理员 ∪ 普通成员"都能进的页面（v2.22.30 / BUG-207）：
         //   - 管理员 / 团队管理员：看「待审批」+「我的申请」（页面里按 adminScope 决定取哪一份）
         //   - 普通成员：只看「我的申请」。**不能把他弹回工作台** —— 通知里

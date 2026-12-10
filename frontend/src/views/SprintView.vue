@@ -85,6 +85,18 @@
               @click="handleSnapshot(s.id)"
               title="手动生成今日燃尽快照"
             >快照</el-button>
+            <!-- v2.22.36：迭代以前只能建不能删。进行中不许删（先「完成」），所以这里置灰并说明原因 -->
+            <el-button
+              size="small"
+              type="danger"
+              plain
+              :disabled="s.status === 'ACTIVE'"
+              :loading="deletingId === s.id"
+              :title="s.status === 'ACTIVE'
+                ? '进行中的迭代不能删除：先点「完成」把它收掉，再删'
+                : '删除这个迭代（里面的工作项会退回 Backlog）'"
+              @click="handleDelete(s)"
+            >删除</el-button>
           </div>
         </div>
       </div>
@@ -464,7 +476,7 @@ import {
 } from '@element-plus/icons-vue'
 import {
   getSprints, getBurndown, createSprint,
-  startSprint, completeSprint, takeSnapshot,
+  startSprint, completeSprint, takeSnapshot, deleteSprint,
   getSprintHealth, getSprintHealthAiSummary,
   suggestSprintPlan, applySprintPlan,
   type SprintVO, type SprintHealthVO, type SprintHealthAiSummaryVO,
@@ -758,6 +770,63 @@ async function handleComplete(id: number) {
   } finally {
     completingId.value = null
   }
+}
+
+const deletingId = ref<number | null>(null)
+
+/**
+ * 删除迭代（v2.22.36）。
+ *
+ * 分两步问：先不带 force 打一次 —— 如果里面还有工作项，后端会 **409 并说出真实数量**，
+ * 拿这句真话去问第二次，比前端自己猜一个"可能有些任务"要诚实得多。
+ * 用户点「确定」才带 force 再打一次（那些工作项会退回 Backlog）。
+ */
+async function handleDelete(s: { id: number; name: string }) {
+  deletingId.value = s.id
+  try {
+    await deleteSprint(s.id)
+    ElMessage.success('迭代已删除')
+    await afterDelete(s.id)
+    return
+  } catch (e: any) {
+    const status = e?.response?.status
+    const message = e?.response?.data?.message || e?.message || '删除失败'
+    if (status !== 409) {
+      ElMessage.error(message)
+      deletingId.value = null
+      return
+    }
+    // 409：里面有工作项（或迭代正在进行中）—— 把后端那句话原样拿给用户
+    try {
+      await ElMessageBox.confirm(message, '删除迭代', {
+        type: 'warning',
+        confirmButtonText: '强制删除',
+        cancelButtonText: '算了',
+      })
+    } catch {
+      deletingId.value = null
+      return
+    }
+    try {
+      const res: any = await deleteSprint(s.id, true)
+      const detached = res?.data?.detachedIssueCount ?? 0
+      ElMessage.success(detached > 0 ? `迭代已删除，${detached} 个工作项退回 Backlog` : '迭代已删除')
+      await afterDelete(s.id)
+    } catch (e2: any) {
+      ElMessage.error(e2?.response?.data?.message || e2?.message || '删除失败')
+    } finally {
+      deletingId.value = null
+    }
+  }
+}
+
+async function afterDelete(id: number) {
+  // 删掉的正好是右边正在看的那一个：清空右侧，别让燃尽图挂着一个已经不存在的迭代
+  if (selectedId.value === id) {
+    selectedId.value = null
+    burndownData.value = null
+  }
+  await loadSprints()
 }
 
 async function handleSnapshot(id: number) {

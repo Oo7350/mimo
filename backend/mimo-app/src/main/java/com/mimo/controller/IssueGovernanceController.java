@@ -90,6 +90,17 @@ public class IssueGovernanceController {
         return Result.success(issueChangeRequestService.listPendingForUser(userId(auth)));
     }
 
+    /**
+     * 我提交的变更申请（v2.22.36）。
+     *
+     * <p>和 `GET /issue-change-requests/pending`（待我审的）是一对：那边是"等我处理"，
+     * 这边是"我提了、在等谁"。缺了这边，普通成员提完申请就看不到进度，也撤回不了。
+     */
+    @GetMapping("/issue-change-requests/my")
+    public Result<List<ChangeRequestVO>> myChangeRequests(Authentication auth) {
+        return Result.success(issueChangeRequestService.listMine(userId(auth)));
+    }
+
     @GetMapping("/issue-change-requests/{id}/impact")
     public Result<ImpactVO> changeRequestImpact(@PathVariable Long id, Authentication auth) {
         return Result.success(issueChangeRequestService.impact(id, userId(auth)));

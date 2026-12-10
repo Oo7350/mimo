@@ -23,6 +23,9 @@ export interface IssueChangeRequest {
   issueId: number
   issueKey: string
   issueTitle: string
+  /** v2.22.36：跨项目的「我的申请」要显示它属于哪个项目 */
+  projectId?: number
+  projectName?: string
   baseVersion: number
   currentVersion: number
   proposedChanges: Record<string, unknown>

@@ -104,6 +104,11 @@ const SUITES = [
   // 前端退回 "file"（没扩展名）—— 这里同时验响应头和浏览器最后存成什么名字。
   { file: "attachment-name.mjs", name: "附件文件名", arg: BASE, kind: "probe" },
   { file: "project-members.mjs", name: "项目成员闭环", arg: BASE, kind: "probe" },
+  // 迭代删除 + 我的申请（v2.22.36）：同一把"闭环"尺子量出来的另外两处断点 ——
+  // `sprints` 只有建/改/开始/完成、**没有删除**（建错了只能一直挂着）；
+  // 变更申请提完**没有任何"我提交的"入口**（只能回那张卡的版本页签里翻），
+  // 审批申请的「我的申请」页签又藏在管理员的「审批管理」页里，普通成员菜单上看不见。
+  { file: "sprint-delete-my-requests.mjs", name: "迭代删除 + 我的申请", arg: BASE, kind: "probe" },
 ];
 
 const selected = SUITES.filter((s) => {

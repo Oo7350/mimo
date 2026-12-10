@@ -54,6 +54,9 @@ public class IssueGovernanceDTO {
         private Long issueId;
         private String issueKey;
         private String issueTitle;
+        /** v2.22.36：跨项目的「我的申请」要显示它属于哪个项目 */
+        private Long projectId;
+        private String projectName;
         private Integer baseVersion;
         private Integer currentVersion;
         private Map<String, Object> proposedChanges;

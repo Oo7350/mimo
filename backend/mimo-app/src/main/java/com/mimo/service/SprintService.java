@@ -1,6 +1,7 @@
 package com.mimo.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.mimo.support.RowCaches;
 import com.mimo.common.BusinessException;
 import com.mimo.common.ResultCode;
@@ -8,8 +9,10 @@ import com.mimo.dto.SprintDTO.*;
 import com.mimo.entity.*;
 import com.mimo.mapper.*;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -19,6 +22,7 @@ import java.util.*;
 import java.util.stream.Collectors;
 
 @Service
+@Slf4j
 @RequiredArgsConstructor
 public class SprintService {
 
@@ -34,6 +38,8 @@ public class SprintService {
     private final ProjectMapper projectMapper;
     private final BoardColumnMapper boardColumnMapper;
     private final UserMapper userMapper;
+    private final DeliveryDailySnapshotMapper deliveryDailySnapshotMapper;
+    private final ActivityLogService activityLogService;
 
     public SprintVO create(CreateRequest request) {
         Sprint sprint = new Sprint();
@@ -105,6 +111,93 @@ public class SprintService {
         sprint.setStatus("COMPLETED");
         sprintMapper.updateById(sprint);
         RowCaches.invalidateAll(); // 行缓存：写完就清，别让同一请求里的读拿到旧行
+    }
+
+    /**
+     * 删除迭代（v2.22.36）。
+     *
+     * <p>以前 `sprints` 只有建 / 改 / 开始 / 完成，**没有删除** —— 名称打错、时间选错、
+     * 甚至点两下「新建」多出来的那个迭代，都只能一直挂在迭代页上。这一条从"能开始"到"收不了场"，
+     * 和上一轮的项目成员是同一类断点。
+     *
+     * <p>规则（每条都给一句能照着做的话）：
+     * <ul>
+     *   <li>**进行中（ACTIVE）的迭代不能直接删** —— 先点「完成」把它收掉，再删（完成会把未完成的卡退回 Backlog）；</li>
+     *   <li>迭代里还有工作项时**默认拒绝**，并把数量说出来；确认 {@code force} 才继续，那些工作项退回 Backlog；</li>
+     *   <li>连带删掉它的燃尽快照与交付日快照（否则 `sprint_id` 指向不存在的行，体检脚本会报孤儿）；</li>
+     *   <li>操作日志记一条，写明"工作项 N 个已退回 Backlog"。</li>
+     * </ul>
+     */
+    @Transactional
+    public DeleteSprintResult deleteSprint(Long sprintId, boolean force, Long operatorId) {
+        Sprint sprint = sprintMapper.selectById(sprintId);
+        if (sprint == null) throw new BusinessException(ResultCode.SPRINT_NOT_FOUND);
+        String name = sprint.getName() == null ? ("迭代 #" + sprintId) : sprint.getName();
+
+        boolean active = "ACTIVE".equals(sprint.getStatus())
+                || Integer.valueOf(1).equals(sprint.getIsActive());
+        if (active) {
+            throw new BusinessException(ResultCode.CONFLICT,
+                    "「" + name + "」是正在进行中的迭代，不能直接删除。先点「完成」把它收掉"
+                            + "（未完成的工作项会退回 Backlog），再回来删除。");
+        }
+
+        Long issueCount = issueMapper.selectCount(new LambdaQueryWrapper<Issue>()
+                .eq(Issue::getSprintId, sprintId));
+        long total = issueCount == null ? 0L : issueCount;
+        if (total > 0 && !force) {
+            throw new BusinessException(ResultCode.CONFLICT,
+                    "「" + name + "」里还有 " + total + " 个工作项。先把它们移出去，"
+                            + "或确认强制删除（这些工作项会退回 Backlog）。");
+        }
+
+        int detached = 0;
+        if (total > 0) {
+            // 用字符串列名而不是 LambdaUpdateWrapper：Lambda 的 .set() 会**立刻**去查实体元数据，
+            // 在纯单元测试（没有 MyBatis-Plus 运行时）里会抛 "can not find lambda cache for this entity"。
+            detached = issueMapper.update(null, new UpdateWrapper<Issue>()
+                    .eq("sprint_id", sprintId)
+                    .set("sprint_id", null));
+        }
+
+        snapshotMapper.delete(new LambdaQueryWrapper<BurndownSnapshot>()
+                .eq(BurndownSnapshot::getSprintId, sprintId));
+        deliveryDailySnapshotMapper.delete(new LambdaQueryWrapper<DeliveryDailySnapshot>()
+                .eq(DeliveryDailySnapshot::getSprintId, sprintId));
+        sprintMapper.deleteById(sprintId);
+        RowCaches.invalidateAll();
+
+        writeSprintActivity(sprint, operatorId, "DELETE",
+                "删除迭代「" + name + "」（工作项 " + total + " 个，退回 Backlog " + detached + " 个）");
+
+        return new DeleteSprintResult(name, total, detached);
+    }
+
+    private void writeSprintActivity(Sprint sprint, Long operatorId, String action, String detail) {
+        try {
+            User operator = operatorId == null ? null : userMapper.selectById(operatorId);
+            ActivityLog log = new ActivityLog();
+            log.setUserId(operatorId);
+            log.setUsername(operator == null ? "系统" : operator.getUsername());
+            log.setProjectId(sprint.getProjectId());
+            log.setTargetType("SPRINT");
+            log.setTargetId(sprint.getId());
+            log.setAction(action);
+            log.setDetail(detail);
+            activityLogService.save(log);
+        } catch (Exception e) {
+            // 审计写不进去不该让"删迭代"整个回滚 —— 但它必须留痕在日志里，别静默吞掉
+            log.warn("写迭代操作日志失败, sprintId={}", sprint.getId(), e);
+        }
+    }
+
+    /** 删除结果：让界面能说清"退回了几个" */
+    @lombok.Data
+    @lombok.AllArgsConstructor
+    public static class DeleteSprintResult {
+        private String sprintName;
+        private long issueCount;
+        private int detachedIssueCount;
     }
 
     public SprintVO createQuickSprint(Long projectId) {

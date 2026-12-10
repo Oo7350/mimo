@@ -133,6 +133,31 @@ public class IssueChangeRequestService {
         return result;
     }
 
+    /**
+     * 「我提交的变更申请」（v2.22.36）。
+     *
+     * <p>以前这条数据只挂在**单张工作项**的「版本与变更」页签里：用户提交完申请之后，
+     * 只要不记得是哪张卡，就再也找不到自己的申请进度 —— 界面上没有任何"我的申请"入口。
+     * 审批申请那边早就有 {@code GET /approvals/my}，变更申请这一半一直没有，于是闭环断在这里。
+     *
+     * <p>返回全部状态的申请（待审 / 通过 / 驳回 / 已撤回），按提交时间倒序；
+     * 工作项已删除的跳过（留着会点进去 404）。
+     */
+    public List<ChangeRequestVO> listMine(Long userId) {
+        if (userId == null) return List.of();
+        List<IssueChangeRequest> rows = issueChangeRequestMapper.selectList(
+                new LambdaQueryWrapper<IssueChangeRequest>()
+                        .eq(IssueChangeRequest::getApplicantId, userId)
+                        .orderByDesc(IssueChangeRequest::getCreatedAt));
+        List<ChangeRequestVO> result = new ArrayList<>();
+        for (IssueChangeRequest row : rows) {
+            Issue issue = issueMapper.selectById(row.getIssueId());
+            if (issue == null) continue; // 工作项已删：申请没有落点了，不出现在列表里
+            result.add(toVO(row, issue));
+        }
+        return result;
+    }
+
     public ImpactVO impact(Long requestId, Long userId) {
         IssueChangeRequest request = issueChangeRequestMapper.selectById(requestId);
         if (request == null) {
@@ -250,6 +275,12 @@ public class IssueChangeRequestService {
         vo.setIssueId(request.getIssueId());
         vo.setIssueKey(issue.getIssueKey());
         vo.setIssueTitle(issue.getTitle());
+        // v2.22.36：列表是跨项目的，得让人看出这条申请属于哪个项目
+        vo.setProjectId(issue.getProjectId());
+        if (issue.getProjectId() != null) {
+            Project project = projectMapper.selectById(issue.getProjectId());
+            vo.setProjectName(project == null ? "" : project.getName());
+        }
         vo.setBaseVersion(request.getBaseVersion());
         vo.setCurrentVersion(issueVersionService.latestVersionNo(issue.getId()));
         vo.setVersionConflict(!Objects.equals(vo.getBaseVersion(), vo.getCurrentVersion()));

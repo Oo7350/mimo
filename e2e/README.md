@@ -7,7 +7,7 @@
 
 ```bash
 node e2e/run-all.mjs                    # 18 套套件，约 12 分钟
-node e2e/run-all.mjs --probes           # 连 12 个探针（版面 / 布局 / 配色 / 触屏拖列 / 跨团队写越权 / 控制台噪声 / 分页边界 / 错误契约 / 导出下载 / 会话过期 / 附件文件名 / 项目成员闭环）一起（控件探针 probe-ui 单独跑，见文末）
+node e2e/run-all.mjs --probes           # 连 13 个探针（版面 / 布局 / 配色 / 触屏拖列 / 跨团队写越权 / 控制台噪声 / 分页边界 / 错误契约 / 导出下载 / 会话过期 / 附件文件名 / 项目成员闭环 / 迭代删除+我的申请）一起（控件探针 probe-ui 单独跑，见文末）
 node e2e/run-all.mjs --only admin-flow,review-matrix   # 只跑挑中的（改哪儿跑哪儿）
 node e2e/run-all.mjs --base http://localhost:5173 --api http://localhost:8080/api
 ```
@@ -48,7 +48,7 @@ node e2e/warm-frontend.mjs http://localhost:5173 1   # 第二个参数是项目 
   预热失败不该让整轮变红，该红的事由用例去红。
 - 它顺手会打印每个路由的首帧毫秒；看板忽然从 1.8s 变成 18s，说明该查前端依赖或磁盘了。
 
-当前清单（**18 套 219 检查点 + 12 探针**（探针内断言合计 130 条），另有 probe-ui.mjs / perf-probe.mjs / perf-write.mjs / query-probe.mjs / perf-multi-instance.mjs / perf-concurrent.mjs 六支单独跑的探针）：
+当前清单（**18 套 219 检查点 + 13 探针**（探针内断言合计 173 条），另有 probe-ui.mjs / perf-probe.mjs / perf-write.mjs / query-probe.mjs / perf-multi-instance.mjs / perf-concurrent.mjs 六支单独跑的探针）：
 
 | 套件 | 条数 | 覆盖 |
 |---|---|---|
@@ -71,7 +71,7 @@ node e2e/warm-frontend.mjs http://localhost:5173 1   # 第二个参数是项目 
 | `xss-markdown.mjs` | 10 | Markdown 渲染 XSS（跑仓库真实源码） |
 | `authz.mjs` | 26 | 接口级越权（外人打各读接口必须 4xx） |
 
-**跟着 `run-all --probes` 一起跑的十二支探针**（只出结论/数字；`--gate` 的控件探针单独跑，见文末）：
+**跟着 `run-all --probes` 一起跑的十三支探针**（只出结论/数字；`--gate` 的控件探针单独跑，见文末）：
 
 | 探针 | 断言 | 覆盖 |
 |---|---|---|
@@ -85,6 +85,7 @@ node e2e/warm-frontend.mjs http://localhost:5173 1   # 第二个参数是项目 
 | `session-401.mjs` | 7 | 密码错 vs 会话过期说的是不是人话、提示只弹一条、真的回到 `/login` 且说明原因 |
 | `attachment-name.mjs` | 5 | 附件下载的文件名：两种名字的响应头、`filename*` 能否还原中文、浏览器最后存成什么名字、探针附件自己删干净 |
 | `project-members.mjs` | 34 | 项目成员闭环（v2.22.35）：列表数字是真的 / 有活时移除被拒且不动数据 / 强制移除真改派 / 移除后不能再指派 / 加回来又能指派 / 负责人不能移除或降级 / 三种通知 / 审计含改派条数 / 成员页签在界面上真的存在 |
+| `sprint-delete-my-requests.mjs` | 43 | 迭代删除 + 「我的申请」（v2.22.36）：进行中的迭代拒删 / 有活时 409 带真实数量且一行没动 / force 真退回 Backlog / 连带清快照 / 普通成员 403；`/issue-change-requests/my` 只出自己的、带项目名与理由、撤回后变 WITHDRAWN；界面上侧边栏入口对普通成员可见且点得进去 |
 | `console-clean.mjs` | 2 | 控制台噪声（v2.22.30）：5 个页面 0 条违规。以前**每个页面**都在报 unload 权限策略违规，多到没人看 |
 | `probe-touch-drag.mjs` | 25 | **触屏手势四件事**（v2.22.21/22/24/29）：CDP 真触摸事件 touchStart/Move/End。① 桌面视口：长按拖列 → 顺序变、库里 `sort_order` 跟着变、收尾写回；② 移动视口（820×1000 + hasTouch）：横划列头 = 滚动而不是换列、长按 300ms 仍能换列（BUG-195）；③ 卡片段：轻扫卡片**不许**被拖走（BUG-197）、长按 300ms 拖卡能换列（以库为准），自建的卡收尾必删；④ **缺陷泳道段（v2.22.29）**：先关掉引导遮罩（否则点击/触摸都被吃掉）→ 切到「缺陷」Tab → 6 条泳道都渲染出来 → 轻扫缺陷卡 180px **不许**改状态 → 长按 300ms 拖到相邻泳道，库里 `bugStatus` 跟着变（相邻才合法：缺陷状态是单向门禁）；同时断言**投放区覆盖整条泳道**（列表 ≥100px，防 BUG-204 回退）。落点一律取**列表本体**（`.board__column-body` / `.bug-column-body`），不是整列的 box——拿整列算会落到列表外面，量出来就是「拖不动」的假缺陷 |
 

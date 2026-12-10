@@ -34,6 +34,16 @@ export function submitIssueChangeRequest(
   return request.post<IssueChangeRequest>(`/issues/${issueId}/change-requests`, data)
 }
 
+/**
+ * 我提交的变更申请（v2.22.36）。
+ *
+ * 和 listPendingIssueChangeRequests（待我审的）是一对：那个是"等我处理"，
+ * 这个是"我提了、在等谁"。缺了这边，提完申请就只剩"回那张卡的版本页签里翻"这一条路。
+ */
+export function listMyIssueChangeRequests() {
+  return request.get<IssueChangeRequest[]>('/issue-change-requests/my')
+}
+
 export function listPendingIssueChangeRequests() {
   return request.get<IssueChangeRequest[]>('/issue-change-requests/pending')
 }

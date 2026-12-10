@@ -202,6 +202,9 @@ const navGroups = [
     label: '我的工作',
     items: [
       { label: '工作台', path: '/', icon: 'nav-home' },
+      // v2.22.36：这一条以前不存在 —— 审批申请的「我的申请」页签藏在管理员的「审批管理」里，
+      // 普通成员菜单上看不到；变更申请更是只有"回那张卡里翻"一条路。放在常用组第一屏。
+      { label: '我的申请', path: '/my-requests', icon: 'nav-approval' },
       { label: '日历', path: '/calendar', icon: 'nav-calendar' },
       { label: '公告', path: '/announcements', icon: 'nav-megaphone' },
       { label: '收件箱', path: '/email/inbox', icon: 'nav-inbox' },

@@ -1,0 +1,407 @@
+<template>
+  <div class="req-page">
+    <div class="req-header">
+      <div>
+        <h2>我的申请</h2>
+        <p class="req-header__sub">你提过的两类申请都在这里 —— 不用记得是哪张卡、也不用等通知。</p>
+      </div>
+      <el-button :loading="loading" @click="loadAll">
+        <el-icon><Refresh /></el-icon> 刷新
+      </el-button>
+    </div>
+
+    <PageHint>
+      两条路都会走到这里：<b>变更申请</b>（改别人负责的工作项要审批）和<b>审批申请</b>（建项目 / 删项目这类管理动作）。
+      以前变更申请只在那一张工作项的「版本与变更」页签里能看到 —— 提交完如果记不住是哪张卡，就等于没有进度。
+      现在按状态一栏一栏列出来：谁在审、驳回了说什么、还能不能撤回。
+    </PageHint>
+
+    <el-tabs v-model="activeTab" class="req-tabs" @tab-change="onTabChange">
+      <el-tab-pane name="changes">
+        <template #label>
+          变更申请<span v-if="changes.length" class="req-tab-count">{{ changes.length }}</span>
+        </template>
+
+        <SkeletonLoader v-if="loadingChanges" variant="list-item" :count="3" />
+
+        <EmptyGuide
+          v-else-if="changes.length === 0"
+          :icon="EditPen"
+          title="还没有提交过变更申请"
+          reason="在工作项详情 →「版本与变更」里改别人负责的卡，会生成一条变更申请，提交后就会出现在这里。"
+          action-label=""
+        />
+
+        <el-table v-else :data="changes" class="req-table" stripe>
+          <el-table-column label="工作项" min-width="240">
+            <template #default="{ row }">
+              <div class="req-issue">
+                <span class="req-issue__key">{{ row.issueKey || `#${row.issueId}` }}</span>
+                <span class="req-issue__title">{{ row.issueTitle }}</span>
+              </div>
+              <div class="req-issue__sub">
+                {{ row.projectName || '未知项目' }}
+                <span v-if="row.versionConflict" class="req-issue__conflict">基础版本 v{{ row.baseVersion }} 已过期</span>
+              </div>
+            </template>
+          </el-table-column>
+          <el-table-column label="申请理由" min-width="200">
+            <template #default="{ row }">
+              <span class="req-reason">{{ row.changeReason || '（未填）' }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="提交时间" width="160">
+            <template #default="{ row }">{{ formatTime(row.createdAt) }}</template>
+          </el-table-column>
+          <el-table-column label="状态" width="110">
+            <template #default="{ row }">
+              <el-tag :type="statusTag(row.status)" size="small" effect="light">
+                {{ statusText(row.status) }}
+              </el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column label="审批人 / 意见" min-width="180">
+            <template #default="{ row }">
+              <span v-if="row.reviewerName" class="req-reviewer">{{ row.reviewerName }}</span>
+              <span v-else class="req-reviewer req-reviewer--none">还没人处理</span>
+              <div v-if="row.reviewNote" class="req-note">{{ row.reviewNote }}</div>
+            </template>
+          </el-table-column>
+          <el-table-column label="操作" width="100" align="right">
+            <template #default="{ row }">
+              <el-button
+                v-if="row.status === 'PENDING'"
+                text
+                type="danger"
+                :loading="busyId === `c${row.id}`"
+                @click="withdrawChange(row)"
+              >
+                撤回
+              </el-button>
+              <span v-else class="req-muted">—</span>
+            </template>
+          </el-table-column>
+        </el-table>
+      </el-tab-pane>
+
+      <el-tab-pane name="approvals">
+        <template #label>
+          审批申请<span v-if="approvals.length" class="req-tab-count">{{ approvals.length }}</span>
+        </template>
+
+        <SkeletonLoader v-if="loadingApprovals" variant="list-item" :count="3" />
+
+        <EmptyGuide
+          v-else-if="approvals.length === 0"
+          :icon="Files"
+          title="还没有提交过审批申请"
+          reason="普通成员建项目、删项目这类动作要先走审批：在工作台或项目列表触发后会生成一条申请，进度会出现在这里。"
+          action-label=""
+        />
+
+        <el-table v-else :data="approvals" class="req-table" stripe>
+          <el-table-column label="申请内容" min-width="260">
+            <template #default="{ row }">
+              <div class="req-issue">
+                <span class="req-issue__key">{{ approvalTypeText(row.targetType) }}</span>
+                <span class="req-issue__title">{{ row.title || '（无标题）' }}</span>
+              </div>
+              <div class="req-issue__sub">
+                {{ row.teamName || row.projectName || '—' }}
+              </div>
+            </template>
+          </el-table-column>
+          <el-table-column label="说明" min-width="200">
+            <template #default="{ row }">
+              <span class="req-reason">{{ row.description || '（未填）' }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="提交时间" width="160">
+            <template #default="{ row }">{{ formatTime(row.createdAt) }}</template>
+          </el-table-column>
+          <el-table-column label="状态" width="110">
+            <template #default="{ row }">
+              <el-tag :type="statusTag(row.status)" size="small" effect="light">
+                {{ statusText(row.status) }}
+              </el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column label="处理人 / 原因" min-width="180">
+            <template #default="{ row }">
+              <span v-if="row.approverUsername" class="req-reviewer">{{ row.approverUsername }}</span>
+              <span v-else class="req-reviewer req-reviewer--none">还没人处理</span>
+              <div v-if="row.rejectReason" class="req-note">{{ row.rejectReason }}</div>
+              <div v-if="row.execStatus === 'FAILED'" class="req-note req-note--warn">
+                通过后执行失败：{{ row.execError || '未知原因' }}
+              </div>
+            </template>
+          </el-table-column>
+          <el-table-column label="操作" width="100" align="right">
+            <template #default="{ row }">
+              <el-button
+                v-if="row.status === 'PENDING'"
+                text
+                type="danger"
+                :loading="busyId === `a${row.id}`"
+                @click="withdrawApprovalReq(row)"
+              >
+                撤回
+              </el-button>
+              <span v-else class="req-muted">—</span>
+            </template>
+          </el-table-column>
+        </el-table>
+      </el-tab-pane>
+    </el-tabs>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { ref, onMounted } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { Refresh, EditPen, Files } from '@element-plus/icons-vue'
+import PageHint from '@/components/common/PageHint.vue'
+import EmptyGuide from '@/components/common/EmptyGuide.vue'
+import SkeletonLoader from '@/components/common/SkeletonLoader.vue'
+import { listMyIssueChangeRequests, withdrawIssueChangeRequest } from '@/api/issue-governance'
+import { getMyApprovals, withdrawApproval } from '@/api/approval'
+import type { IssueChangeRequest } from '@/types/governance'
+
+interface ApprovalRow {
+  id: number
+  teamId?: number
+  teamName?: string
+  projectId?: number
+  projectName?: string
+  targetType: string
+  title?: string
+  description?: string
+  status: string
+  approverUsername?: string
+  rejectReason?: string
+  execStatus?: string | null
+  execError?: string | null
+  createdAt: string
+}
+
+const activeTab = ref<'changes' | 'approvals'>('changes')
+const changes = ref<IssueChangeRequest[]>([])
+const approvals = ref<ApprovalRow[]>([])
+const loadingChanges = ref(false)
+const loadingApprovals = ref(false)
+const loading = ref(false)
+const busyId = ref('')
+
+/**
+ * 两个页签分开加载：审批申请是所有人的常态数据，变更申请只有提过的人才有 ——
+ * 一次拉两份会让"空"和"慢"看起来一样，用户分不清是没数据还是没加载完。
+ */
+async function loadChanges() {
+  loadingChanges.value = true
+  try {
+    const res: any = await listMyIssueChangeRequests()
+    changes.value = res?.data ?? res ?? []
+  } catch (e: any) {
+    ElMessage.error(e?.response?.data?.message || e?.message || '变更申请加载失败')
+    changes.value = []
+  } finally {
+    loadingChanges.value = false
+  }
+}
+
+async function loadApprovals() {
+  loadingApprovals.value = true
+  try {
+    const res: any = await getMyApprovals()
+    approvals.value = res?.data ?? res ?? []
+  } catch (e: any) {
+    ElMessage.error(e?.response?.data?.message || e?.message || '审批申请加载失败')
+    approvals.value = []
+  } finally {
+    loadingApprovals.value = false
+  }
+}
+
+async function loadAll() {
+  loading.value = true
+  try {
+    await Promise.all([loadChanges(), loadApprovals()])
+  } finally {
+    loading.value = false
+  }
+}
+
+function onTabChange() {
+  // 页签切换不重新拉：数据是同一批，重复请求只会让"刷新"这个按钮失去意义
+}
+
+async function withdrawChange(row: IssueChangeRequest) {
+  try {
+    await ElMessageBox.confirm(
+      `撤回后这条申请就作废了，「${row.issueKey || '#' + row.issueId}」上的改动不会生效。确定撤回？`,
+      '撤回变更申请',
+      { type: 'warning', confirmButtonText: '撤回', cancelButtonText: '算了' },
+    )
+  } catch { return }
+  busyId.value = `c${row.id}`
+  try {
+    await withdrawIssueChangeRequest(row.id)
+    ElMessage.success('已撤回')
+    await loadChanges()
+  } catch (e: any) {
+    ElMessage.error(e?.response?.data?.message || e?.message || '撤回失败')
+  } finally {
+    busyId.value = ''
+  }
+}
+
+async function withdrawApprovalReq(row: ApprovalRow) {
+  try {
+    await ElMessageBox.confirm(
+      `撤回后这条审批申请就作废了，「${row.title || '这条申请'}」不会被执行。确定撤回？`,
+      '撤回审批申请',
+      { type: 'warning', confirmButtonText: '撤回', cancelButtonText: '算了' },
+    )
+  } catch { return }
+  busyId.value = `a${row.id}`
+  try {
+    await withdrawApproval(row.id)
+    ElMessage.success('已撤回')
+    await loadApprovals()
+  } catch (e: any) {
+    ElMessage.error(e?.response?.data?.message || e?.message || '撤回失败')
+  } finally {
+    busyId.value = ''
+  }
+}
+
+function statusText(status: string) {
+  switch (status) {
+    case 'PENDING': return '待处理'
+    case 'APPROVED': return '已通过'
+    case 'REJECTED': return '已驳回'
+    case 'WITHDRAWN': return '已撤回'
+    default: return status || '—'
+  }
+}
+
+function statusTag(status: string): 'success' | 'warning' | 'danger' | 'info' {
+  switch (status) {
+    case 'PENDING': return 'warning'
+    case 'APPROVED': return 'success'
+    case 'REJECTED': return 'danger'
+    default: return 'info'
+  }
+}
+
+function approvalTypeText(targetType?: string) {
+  switch (targetType) {
+    case 'PROJECT_CREATE': return '建项目'
+    case 'PROJECT_DELETE': return '删项目'
+    case 'PROJECT_UPDATE': return '改项目'
+    case 'ISSUE_DELETE': return '删任务'
+    case 'SPRINT_DELETE': return '删迭代'
+    default: return targetType || '申请'
+  }
+}
+
+function formatTime(v?: string) {
+  if (!v) return '—'
+  const d = new Date(v)
+  if (Number.isNaN(d.getTime())) return v
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+
+onMounted(loadAll)
+</script>
+
+<style scoped>
+.req-page {
+  padding: 24px;
+  max-width: 1180px;
+  margin: 0 auto;
+}
+.req-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 16px;
+  margin-bottom: 12px;
+}
+.req-header h2 {
+  margin: 0 0 4px;
+}
+.req-header__sub {
+  margin: 0;
+  font-size: 13px;
+  color: var(--el-text-color-secondary);
+}
+.req-tabs {
+  margin-top: 8px;
+}
+.req-tab-count {
+  display: inline-block;
+  min-width: 18px;
+  margin-left: 6px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: var(--el-fill-color);
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+  line-height: 18px;
+  text-align: center;
+}
+.req-table {
+  width: 100%;
+}
+.req-issue {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.req-issue__key {
+  font-family: var(--el-font-family-mono, monospace);
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+  white-space: nowrap;
+}
+.req-issue__title {
+  font-weight: 600;
+  color: var(--el-text-color-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.req-issue__sub {
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+.req-issue__conflict {
+  margin-left: 8px;
+  color: var(--el-color-warning);
+}
+.req-reason {
+  color: var(--el-text-color-regular);
+  font-size: 13px;
+}
+.req-reviewer {
+  color: var(--el-text-color-regular);
+  font-size: 13px;
+}
+.req-reviewer--none {
+  color: var(--el-text-color-placeholder);
+}
+.req-note {
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+.req-note--warn {
+  color: var(--el-color-danger);
+}
+.req-muted {
+  color: var(--el-text-color-placeholder);
+}
+</style>

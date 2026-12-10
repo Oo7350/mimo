@@ -2,6 +2,7 @@ package com.mimo.controller;
 
 import com.mimo.support.RowCaches;
 import com.mimo.common.Result;
+import com.mimo.common.AuditLog;
 import com.mimo.common.BusinessException;
 import com.mimo.common.ResultCode;
 import com.mimo.dto.SprintDTO.*;
@@ -79,6 +80,29 @@ public class SprintController {
         assertTeamMemberBySprint(id, userId);
         sprintService.completeSprint(id);
         return Result.successMessage("Sprint 已完成");
+    }
+
+    /**
+     * 删除迭代（v2.22.36）。
+     *
+     * <p>权限比"看迭代"严一档：能看的人多，能删的人少 —— 只给
+     * 系统管理员 / 项目负责人 / 项目管理员 / 团队管理员（`isProjectAdmin`）。
+     * 进行中的迭代直接拒绝（先「完成」再删），里面还有工作项时要 `?force=true` 才继续。
+     */
+    @DeleteMapping("/{id}")
+    @AuditLog(targetType = "'SPRINT'", targetId = "#id", action = "'DELETE'",
+            detail = "'删除迭代：' + #result.data.sprintName + '（工作项 ' + #result.data.issueCount + ' 个，退回 Backlog ' + #result.data.detachedIssueCount + ' 个）'")
+    public Result<SprintService.DeleteSprintResult> delete(@PathVariable Long id,
+                                                           @RequestParam(defaultValue = "false") boolean force,
+                                                           Authentication auth) {
+        Long userId = getLongPrincipal(auth);
+        Sprint sprint = sprintMapper.selectById(id);
+        if (sprint == null) throw new BusinessException(ResultCode.SPRINT_NOT_FOUND);
+        if (!projectAccessService.isProjectAdmin(sprint.getProjectId(), userId)) {
+            throw new BusinessException(ResultCode.FORBIDDEN,
+                    "只有项目负责人、项目管理员或团队管理员能删除迭代");
+        }
+        return Result.success(sprintService.deleteSprint(id, force, userId));
     }
 
     @GetMapping("/{id}/burndown")

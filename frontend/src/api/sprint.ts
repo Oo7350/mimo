@@ -156,6 +156,14 @@ export function quickStartSprint(projectId: number) {
   return request.post(`/sprints/quick/${projectId}`);
 }
 
+/**
+ * 删除迭代（v2.22.36）。以前没有这个动作 —— 建错了的迭代只能一直挂着。
+ * 不带 force 时，里面有工作项会被 409 挡住并返回真实数量；带 force 才把工作项退回 Backlog。
+ */
+export function deleteSprint(id: number, force = false) {
+  return request.delete(`/sprints/${id}`, { params: { force } })
+}
+
 export function takeSnapshot(sprintId: number, data?: { doneIssues?: number; remainingIssues?: number }) {
   return request.post(`/sprints/${sprintId}/snapshot`, data || {});
 }
