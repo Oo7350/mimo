@@ -208,6 +208,76 @@
         <ProjectBoardView ref="boardRef" />
       </el-tab-pane>
 
+      <!-- 项目成员（v2.22.35）：以前这块在界面上完全不存在 —— 加了人看不见、角色改不了、请不出去 -->
+      <el-tab-pane label="成员" name="members" lazy>
+        <div class="members">
+          <div class="members__head">
+            <div>
+              <h3 class="members__title">项目成员<span class="members__count">{{ projectMembers.length }}</span></h3>
+              <p class="members__hint">
+                成员名单决定了「能被指派给谁」。移除之后他仍在团队里，但不能再接这个项目的活。
+              </p>
+            </div>
+            <el-button v-if="canManageMembers" type="primary" @click="openAddMember">
+              <el-icon><Plus /></el-icon>添加成员
+            </el-button>
+          </div>
+
+          <p v-if="!canManageMembers" class="members__readonly">
+            只有项目负责人、项目管理员或团队管理员能调整成员。你可以查看这份名单。
+          </p>
+
+          <div v-if="membersLoading" class="members__loading">
+            <SkeletonLoader variant="list-item" :count="3" />
+          </div>
+          <el-empty v-else-if="projectMembers.length === 0" description="这个项目还没有成员" />
+          <el-table v-else :data="projectMembers" class="members__table" row-key="userId">
+            <el-table-column label="成员" min-width="180">
+              <template #default="{ row }">
+                <div class="members__who">
+                  <div class="members__avatar" :style="{ background: avatarGradient(row.username, 'user') }">
+                    {{ (row.username || '?').charAt(0).toUpperCase() }}
+                  </div>
+                  <span class="members__name">{{ row.username }}</span>
+                  <el-tag v-if="row.owner" size="small" type="warning" effect="plain">项目负责人</el-tag>
+                  <el-tag v-else-if="row.role === 'ROLE_ADMIN'" size="small" type="primary" effect="plain">项目管理员</el-tag>
+                  <el-tag v-if="row.teamAdmin" size="small" type="info" effect="plain">团队管理员</el-tag>
+                </div>
+              </template>
+            </el-table-column>
+            <el-table-column label="未完成工作项" width="130" align="center">
+              <template #default="{ row }">
+                <span :class="['members__open', { 'members__open--busy': row.openIssueCount > 0 }]">
+                  {{ row.openIssueCount }}
+                </span>
+              </template>
+            </el-table-column>
+            <el-table-column label="加入时间" width="170">
+              <template #default="{ row }">{{ row.joinedAt ? formatTime(row.joinedAt) : '—' }}</template>
+            </el-table-column>
+            <el-table-column v-if="canManageMembers" label="操作" width="200" align="right">
+              <template #default="{ row }">
+                <el-button
+                  v-if="!row.owner"
+                  size="small"
+                  text
+                  type="primary"
+                  @click="toggleMemberRole(row)"
+                >{{ row.role === 'ROLE_ADMIN' ? '设为成员' : '设为管理员' }}</el-button>
+                <el-button
+                  v-if="!row.owner"
+                  size="small"
+                  text
+                  type="danger"
+                  @click="askRemoveMember(row)"
+                >移除</el-button>
+                <span v-if="row.owner" class="members__owner-tip">负责人不能移除</span>
+              </template>
+            </el-table-column>
+          </el-table>
+        </div>
+      </el-tab-pane>
+
       <el-tab-pane label="报告" name="reports" lazy>
         <ReportListView />
       </el-tab-pane>
@@ -255,6 +325,34 @@
       :projects="[{ id: projectId, name: projectName }]"
       @saved="onCalendarEventSaved"
     />
+    <!-- 添加成员（v2.22.35）：只列团队成员里还没进这个项目的人 -->
+    <el-dialog v-model="showAddMember" title="添加项目成员" width="520px" append-to-body>
+      <el-form label-width="88px">
+        <el-form-item label="团队成员">
+          <el-select v-model="addMemberForm.userId" filterable placeholder="选一个人" style="width: 100%">
+            <el-option
+              v-for="m in addableTeammates"
+              :key="m.userId"
+              :label="m.username"
+              :value="m.userId"
+            />
+          </el-select>
+          <p v-if="addableTeammates.length === 0" class="members__empty-hint">
+            团队里所有人都已经在这个项目里了。要加新的人，先去团队页邀请。
+          </p>
+        </el-form-item>
+        <el-form-item label="角色">
+          <el-radio-group v-model="addMemberForm.role">
+            <el-radio label="ROLE_MEMBER">成员（能领活）</el-radio>
+            <el-radio label="ROLE_ADMIN">项目管理员（能管成员和项目信息）</el-radio>
+          </el-radio-group>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="showAddMember = false">取消</el-button>
+        <el-button type="primary" :loading="addMemberBusy" @click="submitAddMember">添加</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -263,7 +361,14 @@ import { ref, computed, onMounted, nextTick } from "vue"
 import { useRoute } from "vue-router"
 import * as echarts from "@/utils/echarts"
 import { getBoard } from "@/api/board"
-import { getProjectById } from "@/api/project"
+import {
+  getProjectById,
+  getProjectMembers,
+  addProjectMember,
+  removeProjectMember,
+  updateProjectMemberRole,
+  type ProjectMemberVO,
+} from "@/api/project"
 import { getSprints, getBurndown } from "@/api/sprint"
 import request from "@/api/request"
 import { avatarGradient } from "@/utils/color"
@@ -272,14 +377,16 @@ import IssueDetailDialog from "@/components/issue/IssueDetailDialog.vue"
 import ProjectBoardView from "./ProjectBoard.vue"
 import ReportListView from "./ReportList.vue"
 import EventForm from "./EventForm.vue"
-import { getMyTeams } from "@/api/team"
-import { ElMessage } from "element-plus"
+import { getMyTeams, getMembers as getTeamMembers } from "@/api/team"
+import { useUserStore } from "@/store/user"
+import { ElMessage, ElMessageBox } from "element-plus"
 import { ArrowLeft, DataLine, Calendar, Plus, Setting, ArrowDown, Upload, Notebook } from "@element-plus/icons-vue"
 import { exportIssues, importIssues } from "@/api/dataPort"
 
 const route = useRoute()
 const projectId = Number(route.params.id)
 const projectName = ref("")
+const ownerId = ref<number | null>(null)
 const teamId = ref(0)
 const columns = ref<any[]>([])
 const loading = ref(true)
@@ -444,6 +551,7 @@ async function fetchData() {
     columns.value = boardRes.data?.columns || []
     projectName.value = projRes.data?.name || ""
     teamId.value = projRes.data?.teamId || 0
+  ownerId.value = projRes.data?.ownerId ?? null
     recentActivities.value = (dashRes.data?.recentActivities || []).slice(0, 6)
   } finally {
     loading.value = false
@@ -511,8 +619,137 @@ function disposeCharts() {
   charts = []
 }
 
+// ═══════════════════════════════════════════════════════════════════
+// 项目成员（v2.22.35）
+//
+// 这一块以前在界面上完全不存在：`project_members` 表里有数据、api 里有个没人调用的
+// addProjectMember，但用户看不见"这个项目里有谁"，也没法把谁请出去。
+// 现在的语义（文案里也照着说，别让用户猜）：
+//   · 成员名单 = 能被指派的人。移除之后他仍在团队里，只是不能再接这个项目的活。
+//   · 他手上还有未完成工作项时，移除会被后端拒绝（409，带数量）；
+//     确认"强制移除"才继续，那些工作项会变成「未指派」。
+//   · 项目负责人不能移除、不能降级 —— 要换负责人得走「转交项目」。
+// ═══════════════════════════════════════════════════════════════════
+const userStore = useUserStore()
+const projectMembers = ref<ProjectMemberVO[]>([])
+const membersLoading = ref(false)
+const teamMembers = ref<any[]>([])
+const showAddMember = ref(false)
+const addMemberBusy = ref(false)
+const addMemberForm = ref<{ userId: number | null; role: string }>({ userId: null, role: "ROLE_MEMBER" })
+
+/** 能不能管成员：系统管理员 / 项目负责人 / 项目管理员 / 团队管理员（和后端 isProjectAdmin 同口径）。 */
+const canManageMembers = computed(() => {
+  const me = userStore.userInfo?.id
+  if (!me) return false
+  if (userStore.userInfo?.role === "ROLE_ADMIN") return true
+  if (ownerId.value === me) return true
+  const mine = projectMembers.value.find((m) => m.userId === me)
+  if (mine?.role === "ROLE_ADMIN") return true
+  return teamMembers.value.some((m: any) => m.userId === me && m.role === "ROLE_ADMIN")
+})
+
+/** 可添加的人：团队成员里还没进这个项目的 */
+const addableTeammates = computed(() => {
+  const inProject = new Set(projectMembers.value.map((m) => m.userId))
+  return teamMembers.value.filter((m: any) => !inProject.has(m.userId))
+})
+
+async function loadProjectMembers() {
+  membersLoading.value = true
+  try {
+    const [res, teamRes] = await Promise.all([
+      getProjectMembers(Number(projectId)),
+      teamId.value ? getTeamMembers(teamId.value).catch(() => null) : Promise.resolve(null),
+    ])
+    projectMembers.value = (res.data as any) || []
+    if (teamRes) teamMembers.value = (teamRes.data as any) || []
+  } catch {
+    projectMembers.value = []
+  } finally {
+    membersLoading.value = false
+  }
+}
+
+function openAddMember() {
+  addMemberForm.value = { userId: null, role: "ROLE_MEMBER" }
+  showAddMember.value = true
+}
+
+async function submitAddMember() {
+  if (!addMemberForm.value.userId) {
+    ElMessage.warning("先选一个团队成员")
+    return
+  }
+  addMemberBusy.value = true
+  try {
+    await addProjectMember(Number(projectId), addMemberForm.value.userId, addMemberForm.value.role)
+    ElMessage.success("已加入项目，他也收到了一条通知")
+    showAddMember.value = false
+    await loadProjectMembers()
+  } catch (e: any) {
+    if (!e?.mimoHandled) ElMessage.error(e?.response?.data?.message || "添加失败")
+  } finally {
+    addMemberBusy.value = false
+  }
+}
+
+async function toggleMemberRole(row: ProjectMemberVO) {
+  const next = row.role === "ROLE_ADMIN" ? "ROLE_MEMBER" : "ROLE_ADMIN"
+  const what = next === "ROLE_ADMIN" ? "项目管理员" : "普通成员"
+  try {
+    await updateProjectMemberRole(Number(projectId), row.userId, next)
+    ElMessage.success(`已把「${row.username}」设为${what}`)
+    await loadProjectMembers()
+  } catch (e: any) {
+    if (!e?.mimoHandled) ElMessage.error(e?.response?.data?.message || "改角色失败")
+  }
+}
+
+/**
+ * 移除成员：先普通移除。后端因为他手上有未完成工作项而拒绝时（409），
+ * 用他给的数字问一句"要不要强制"，确认后带 force 再来一次 ——
+ * 这样"要动别人的活"这件事一定会经过用户点头。
+ */
+async function askRemoveMember(row: ProjectMemberVO) {
+  const busy = row.openIssueCount > 0
+  try {
+    await ElMessageBox.confirm(
+      busy
+        ? `「${row.username}」手上还有 ${row.openIssueCount} 个未完成工作项。移除后这些工作项会变成「未指派」。确定吗？`
+        : `确定把「${row.username}」移出这个项目吗？他仍在团队里，只是不能再接这个项目的活。`,
+      "移除项目成员",
+      { type: "warning", confirmButtonText: busy ? "强制移除" : "移除", cancelButtonText: "再想想" }
+    )
+  } catch {
+    return
+  }
+  try {
+    const res = await removeProjectMember(Number(projectId), row.userId, busy)
+    const unassigned = (res.data as any)?.unassignedCount ?? 0
+    ElMessage.success(
+      unassigned > 0 ? `已移除，${unassigned} 个工作项改为未指派` : `已移除「${row.username}」`
+    )
+    await loadProjectMembers()
+    fetchData().then(() => nextTick(renderCharts))
+  } catch (e: any) {
+    // 409 是"他手上还有活"—— 把服务端那句话原样给用户，别自己编一句
+    const msg = e?.response?.data?.message
+    if (!e?.mimoHandled) ElMessage.error(msg || "移除失败")
+  }
+}
+
+function formatTime(value?: string) {
+  if (!value) return "—"
+  const d = new Date(value)
+  if (Number.isNaN(d.getTime())) return String(value)
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`
+}
+
 function onTabChange(name: string | number) {
   if (name === "overview") nextTick(renderCharts)
+  // 成员页签懒加载：进这个页签才去拉名单（别的页签不该为它付一次请求）
+  if (name === "members" && projectMembers.value.length === 0) loadProjectMembers()
 }
 
 function onIssueCreated() { fetchData().then(() => nextTick(renderCharts)) }
@@ -642,6 +879,110 @@ onMounted(() => {
     display: grid;
     grid-template-columns: 1fr 1fr;
     gap: 14px;
+  }
+}
+
+/* ═══════════════════════════════════════════════════════════════════
+   项目成员（v2.22.35）
+   只用主题 token，不写字面色值 —— 暗色/亮色两套主题都得能看。
+   ═══════════════════════════════════════════════════════════════════ */
+.members {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+
+  &__head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
+  }
+
+  &__title {
+    font-size: 15px;
+    font-weight: 700;
+    color: var(--text-primary);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  &__count {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-secondary);
+    background: var(--bg-hover);
+    border-radius: 999px;
+    padding: 1px 9px;
+  }
+
+  &__hint {
+    margin-top: 6px;
+    font-size: 12px;
+    line-height: 1.6;
+    color: var(--text-secondary);
+    max-width: 640px;
+  }
+
+  &__readonly {
+    font-size: 12px;
+    line-height: 1.6;
+    color: var(--text-secondary);
+    background: var(--bg-hover);
+    border: 1px solid var(--border-color);
+    border-radius: var(--border-radius);
+    padding: 8px 12px;
+  }
+
+  &__loading { padding: 12px 0; }
+
+  &__table { width: 100%; }
+
+  &__who {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  &__avatar {
+    width: 26px;
+    height: 26px;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: #fff;
+    font-size: 12px;
+    font-weight: 700;
+    flex-shrink: 0;
+  }
+
+  &__name {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text-primary);
+  }
+
+  &__open {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text-secondary);
+    font-variant-numeric: tabular-nums;
+
+    &--busy { color: var(--color-warning); }
+  }
+
+  &__owner-tip {
+    font-size: 12px;
+    color: var(--text-secondary);
+  }
+
+  &__empty-hint {
+    margin-top: 6px;
+    font-size: 12px;
+    color: var(--text-secondary);
   }
 }
 

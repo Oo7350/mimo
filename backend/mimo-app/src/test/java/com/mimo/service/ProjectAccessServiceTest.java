@@ -6,6 +6,7 @@ import com.mimo.entity.Project;
 import com.mimo.entity.User;
 import com.mimo.mapper.IssueMapper;
 import com.mimo.mapper.ProjectMapper;
+import com.mimo.mapper.ProjectMemberMapper;
 import com.mimo.mapper.UserMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -25,6 +26,7 @@ import static org.mockito.Mockito.when;
 @MockitoSettings(strictness = Strictness.LENIENT)
 class ProjectAccessServiceTest {
 
+    @Mock private ProjectMemberMapper projectMemberMapper;
     @Mock
     private ProjectMapper projectMapper;
     @Mock
@@ -209,7 +211,7 @@ class ProjectAccessServiceTest {
     }
 
     private ProjectAccessService service() {
-        return new ProjectAccessService(projectMapper, issueMapper, userMapper, teamService,
+        return new ProjectAccessService(projectMapper, projectMemberMapper, issueMapper, userMapper, teamService,
                 new AccessControlService(roleService, userMapper, teamMemberMapper));
     }
 

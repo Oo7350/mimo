@@ -12,6 +12,7 @@ import com.mimo.entity.Project;
 import com.mimo.entity.Sprint;
 import com.mimo.mapper.IssueMapper;
 import com.mimo.mapper.ProjectMapper;
+import com.mimo.mapper.ProjectMemberMapper;
 import com.mimo.mapper.SprintMapper;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -32,6 +33,7 @@ import static org.mockito.Mockito.when;
 @ExtendWith(MockitoExtension.class)
 class SprintPlanningServiceTest {
 
+    @Mock private ProjectMemberMapper projectMemberMapper;
     @Mock
     private ProjectMapper projectMapper;
     @Mock
@@ -277,7 +279,7 @@ class SprintPlanningServiceTest {
     private SprintPlanningService service() {
         ObjectMapper mapper = new ObjectMapper().findAndRegisterModules();
         // 越权判定走真实 ProjectAccessService（BUG-117），成员/管理员规则才真的被测到
-        ProjectAccessService projectAccessService = new ProjectAccessService(projectMapper, issueMapper,
+        ProjectAccessService projectAccessService = new ProjectAccessService(projectMapper, projectMemberMapper, issueMapper,
                 userMapper, teamService, new AccessControlService(roleService, userMapper, teamMemberMapper));
         return new SprintPlanningService(projectMapper, sprintMapper, issueMapper,
                 teamService, projectAccessService, deliveryAnalyticsService, aiService, mapper);

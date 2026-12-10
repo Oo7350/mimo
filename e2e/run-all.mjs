@@ -103,6 +103,7 @@ const SUITES = [
   // 下载文件名（v2.22.34 / BUG-224）：中文名附件以前会让整个 Content-Disposition 被容器丢掉，
   // 前端退回 "file"（没扩展名）—— 这里同时验响应头和浏览器最后存成什么名字。
   { file: "attachment-name.mjs", name: "附件文件名", arg: BASE, kind: "probe" },
+  { file: "project-members.mjs", name: "项目成员闭环", arg: BASE, kind: "probe" },
 ];
 
 const selected = SUITES.filter((s) => {

@@ -3,6 +3,7 @@ package com.mimo.controller;
 import com.mimo.common.BusinessException;
 import com.mimo.entity.Project;
 import com.mimo.mapper.ProjectMapper;
+import com.mimo.mapper.ProjectMemberMapper;
 import com.mimo.mapper.SprintMapper;
 import com.mimo.mapper.EmailSendLogMapper;
 import com.mimo.mapper.WebhookConfigMapper;
@@ -27,6 +28,7 @@ import static org.mockito.Mockito.when;
 @ExtendWith(MockitoExtension.class)
 class AccessControlTest {
 
+    @Mock private ProjectMemberMapper projectMemberMapper;
     @Mock
     private TeamService teamService;
     @Mock
@@ -91,7 +93,7 @@ class AccessControlTest {
 
     /** 真实的口径实现：越权规则在 ProjectAccessService 里，不是这里的 mock */
     private ProjectAccessService access() {
-        return new ProjectAccessService(projectMapper, issueMapper, userMapper, teamService,
+        return new ProjectAccessService(projectMapper, projectMemberMapper, issueMapper, userMapper, teamService,
                 new com.mimo.service.AccessControlService(roleService, userMapper, teamMemberMapper));
     }
 

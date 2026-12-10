@@ -101,4 +101,44 @@ public interface IssueMapper extends BaseMapper<Issue> {
     int shiftSortOrdersFrom(@Param("columnId") Long columnId,
                             @Param("fromIndex") Integer fromIndex,
                             @Param("excludeId") Long excludeId);
+
+    // ═══════════════════════════════════════════════════════════════════
+    // 项目成员闭环用（v2.22.35）：「他要离开这个项目，手上还有多少活」
+    // 判据和看板一致：没进「已完成/终态列」的都算没做完（终态列由 is_terminal 标记）。
+    // 一次 group by 拿整个项目，别对每个成员查一遍（v2.22.4 那轮把这类 N+1 都收掉了）。
+    // ═══════════════════════════════════════════════════════════════════
+    @Select("""
+        SELECT i.assignee_id AS user_id, COUNT(*) AS cnt
+        FROM issues i
+        LEFT JOIN board_columns c ON c.id = i.column_id
+        WHERE i.project_id = #{projectId}
+          AND i.deleted = 0
+          AND i.assignee_id IS NOT NULL
+          AND (c.is_terminal IS NULL OR c.is_terminal = 0)
+        GROUP BY i.assignee_id
+    """)
+    java.util.List<java.util.Map<String, Object>> countOpenByAssignees(@Param("projectId") Long projectId);
+
+    @Select("""
+        SELECT COUNT(*)
+        FROM issues i
+        LEFT JOIN board_columns c ON c.id = i.column_id
+        WHERE i.project_id = #{projectId}
+          AND i.deleted = 0
+          AND i.assignee_id = #{userId}
+          AND (c.is_terminal IS NULL OR c.is_terminal = 0)
+    """)
+    Long countOpenByAssignee(@Param("projectId") Long projectId, @Param("userId") Long userId);
+
+    /** 把某人在这项目里未完成的工作项改成「未指派」（移除成员时用，返回改了行数）。 */
+    @Update("""
+        UPDATE issues i
+        LEFT JOIN board_columns c ON c.id = i.column_id
+        SET i.assignee_id = NULL
+        WHERE i.project_id = #{projectId}
+          AND i.deleted = 0
+          AND i.assignee_id = #{userId}
+          AND (c.is_terminal IS NULL OR c.is_terminal = 0)
+    """)
+    int clearAssigneeOfOpenIssues(@Param("projectId") Long projectId, @Param("userId") Long userId);
 }

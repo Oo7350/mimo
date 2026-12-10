@@ -5,6 +5,8 @@ import com.mimo.support.RowCaches;
 import com.mimo.common.BusinessException;
 import com.mimo.common.ResultCode;
 import com.mimo.dto.ProjectDTO.*;
+import com.mimo.dto.ProjectDTO;
+import com.mimo.entity.Notification;
 import com.mimo.entity.*;
 import com.mimo.mapper.*;
 import com.mimo.entity.ActivityLog;
@@ -15,6 +17,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -40,6 +43,7 @@ public class ProjectService {
     private final ReportMapper reportMapper;
     private final SprintMapper sprintMapper;
     private final WorkflowService workflowService;
+    private final NotificationService notificationService;
 
     @Transactional
     public ProjectVO create(CreateRequest request, Long ownerId) {
@@ -187,14 +191,249 @@ public class ProjectService {
 
     @Transactional
     public void addMember(Long projectId, Long userId) {
-        if (!projectMemberMapper.exists(new LambdaQueryWrapper<ProjectMember>()
-                .eq(ProjectMember::getProjectId, projectId).eq(ProjectMember::getUserId, userId))) {
-            ProjectMember pm = new ProjectMember();
-            pm.setProjectId(projectId);
-            pm.setUserId(userId);
-            pm.setRole("ROLE_MEMBER");
-            projectMemberMapper.insert(pm);
+        addMember(projectId, userId, null, null);
+    }
+
+    /**
+     * 加一个项目成员（v2.22.35）：带角色、留审计、给当事人发通知。
+     *
+     * <p>以前这里只有"插一行"：加完对方完全不知道（没有通知），操作日志里也没有痕迹，
+     * 事后想查"谁把他加进来的"只能靠猜。现在三件事一起做。
+     *
+     * @param role     ROLE_ADMIN / ROLE_MEMBER，空则按成员
+     * @param operator 操作人（可空，系统内部调用时没有）
+     */
+    @Transactional
+    public MemberVO addMember(Long projectId, Long userId, String role, Long operatorId) {
+        Project project = projectMapper.selectById(projectId);
+        if (project == null) throw new BusinessException(ResultCode.PROJECT_NOT_FOUND);
+        if (userId == null) throw new BusinessException(ResultCode.BAD_REQUEST, "成员ID不能为空");
+        User target = userMapper.selectById(userId);
+        if (target == null) throw new BusinessException(ResultCode.NOT_FOUND, "这个用户不存在");
+
+        boolean exists = projectMemberMapper.exists(new LambdaQueryWrapper<ProjectMember>()
+                .eq(ProjectMember::getProjectId, projectId).eq(ProjectMember::getUserId, userId));
+        if (exists) {
+            throw new BusinessException(ResultCode.CONFLICT,
+                    "「" + target.getUsername() + "」已经在这个项目里了");
         }
+
+        String finalRole = normalizeRole(role);
+        ProjectMember pm = new ProjectMember();
+        pm.setProjectId(projectId);
+        pm.setUserId(userId);
+        pm.setRole(finalRole);
+        projectMemberMapper.insert(pm);
+
+        writeMemberActivity(project, operatorId, "ADD",
+                "把「" + target.getUsername() + "」加入了项目" + (finalRole.equals("ROLE_ADMIN") ? "（项目管理员）" : ""));
+        notifyMember(userId, project, "PROJECT_MEMBER_ADDED",
+                "你被加进了项目「" + project.getName() + "」",
+                finalRole.equals("ROLE_ADMIN")
+                        ? "你现在是这个项目的项目管理员，可以管理成员和项目信息。"
+                        : "你现在可以在这个项目里领取和处理工作项。");
+
+        return toMemberVO(project, pm, target);
+    }
+
+    /** 项目成员列表（v2.22.35）：带"手上还有几个没做完"，移除前必须先看见这个数。 */
+    public List<MemberVO> listMembers(Long projectId) {
+        Project project = projectMapper.selectById(projectId);
+        if (project == null) throw new BusinessException(ResultCode.PROJECT_NOT_FOUND);
+
+        List<ProjectMember> members = projectMemberMapper.selectList(
+                new LambdaQueryWrapper<ProjectMember>().eq(ProjectMember::getProjectId, projectId));
+        if (members.isEmpty()) return List.of();
+
+        List<Long> userIds = members.stream().map(ProjectMember::getUserId).collect(Collectors.toList());
+        Map<Long, User> users = userMapper.selectBatchIds(userIds).stream()
+                .collect(Collectors.toMap(User::getId, u -> u));
+
+        // 未完成工作项数量：一次 group by 拿全，别每人查一遍
+        Map<Long, Long> openCounts = new HashMap<>();
+        List<Map<String, Object>> rows = issueMapper.countOpenByAssignees(projectId);
+        for (Map<String, Object> row : rows) {
+            Object uid = row.get("user_id") != null ? row.get("user_id") : row.get("userId");
+            Object cnt = row.get("cnt") != null ? row.get("cnt") : row.get("count");
+            if (uid instanceof Number && cnt instanceof Number) {
+                openCounts.put(((Number) uid).longValue(), ((Number) cnt).longValue());
+            }
+        }
+
+        List<MemberVO> result = new ArrayList<>();
+        for (ProjectMember pm : members) {
+            User u = users.get(pm.getUserId());
+            if (u == null) continue; // 账号已删
+            MemberVO vo = toMemberVO(project, pm, u);
+            vo.setOpenIssueCount(openCounts.getOrDefault(pm.getUserId(), 0L));
+            result.add(vo);
+        }
+        // 负责人永远排第一，其余按加入时间
+        result.sort((a, b) -> {
+            if (a.isOwner() != b.isOwner()) return a.isOwner() ? -1 : 1;
+            if (a.getJoinedAt() == null || b.getJoinedAt() == null) return 0;
+            return a.getJoinedAt().compareTo(b.getJoinedAt());
+        });
+        return result;
+    }
+
+    /**
+     * 把某人从项目里移除（v2.22.35）。
+     *
+     * <p>规则（每条都有明确文案，不让用户猜）：
+     * <ul>
+     *   <li>项目负责人不能移除 —— 请先转交项目；</li>
+     *   <li>他手上还有未完成的工作项时**默认拒绝**，并告诉你有几个；</li>
+     *   <li>确认 `force` 才继续：那些工作项会变成「未指派」，操作日志里记清楚改派了几条；</li>
+     *   <li>移除后给他发一条通知，说明他不在这个项目里了。</li>
+     * </ul>
+     *
+     * <p>注意口径：移除的是**项目协作名单**。他如果还是团队成员，仍然能看这个项目 ——
+     * 这条差别写在界面文案里，不做成"悄悄锁门"。
+     */
+    @Transactional
+    public RemoveResult removeMember(Long projectId, Long userId, boolean force, Long operatorId) {
+        Project project = projectMapper.selectById(projectId);
+        if (project == null) throw new BusinessException(ResultCode.PROJECT_NOT_FOUND);
+
+        ProjectMember pm = projectMemberMapper.selectOne(new LambdaQueryWrapper<ProjectMember>()
+                .eq(ProjectMember::getProjectId, projectId)
+                .eq(ProjectMember::getUserId, userId)
+                .last("LIMIT 1"));
+        if (pm == null) throw new BusinessException(ResultCode.NOT_FOUND, "这个成员不在当前项目里");
+
+        User target = userMapper.selectById(userId);
+        String name = target == null ? "该成员" : target.getUsername();
+
+        if (Objects.equals(project.getOwnerId(), userId)) {
+            throw new BusinessException(ResultCode.FORBIDDEN,
+                    "「" + name + "」是这个项目的负责人，不能直接移除。请先把项目转交给别人（项目信息 → 负责人）。");
+        }
+
+        long open = countOpenIssues(projectId, userId);
+        if (open > 0 && !force) {
+            throw new BusinessException(ResultCode.CONFLICT,
+                    "「" + name + "」手上还有 " + open + " 个未完成的工作项。请先改派给别人，"
+                            + "或确认强制移除（这些工作项会变成「未指派」）。");
+        }
+
+        int unassigned = 0;
+        if (open > 0) {
+            unassigned = issueMapper.clearAssigneeOfOpenIssues(projectId, userId);
+        }
+
+        projectMemberMapper.deleteById(pm.getId());
+        writeMemberActivity(project, operatorId, "REMOVE",
+                "把「" + name + "」移出了项目（未完成工作项 " + open + " 个，已改派为未指派 " + unassigned + " 个）");
+        notifyMember(userId, project, "PROJECT_MEMBER_REMOVED",
+                "你被移出了项目「" + project.getName() + "」",
+                unassigned > 0
+                        ? "你在项目里的 " + unassigned + " 个未完成工作项已改派为「未指派」。"
+                        : "你在项目里已经没有未完成的工作项。");
+
+        return new RemoveResult(open, unassigned);
+    }
+
+    /** 改项目成员的角色（v2.22.35）。负责人不能被降级 —— 那等于绕过"转交项目"这条路。 */
+    @Transactional
+    public MemberVO updateMemberRole(Long projectId, Long userId, String role, Long operatorId) {
+        Project project = projectMapper.selectById(projectId);
+        if (project == null) throw new BusinessException(ResultCode.PROJECT_NOT_FOUND);
+
+        ProjectMember pm = projectMemberMapper.selectOne(new LambdaQueryWrapper<ProjectMember>()
+                .eq(ProjectMember::getProjectId, projectId)
+                .eq(ProjectMember::getUserId, userId)
+                .last("LIMIT 1"));
+        if (pm == null) throw new BusinessException(ResultCode.NOT_FOUND, "这个成员不在当前项目里");
+
+        User target = userMapper.selectById(userId);
+        String name = target == null ? "该成员" : target.getUsername();
+        String finalRole = normalizeRole(role);
+
+        if (Objects.equals(project.getOwnerId(), userId) && finalRole.equals("ROLE_MEMBER")) {
+            throw new BusinessException(ResultCode.FORBIDDEN,
+                    "「" + name + "」是这个项目的负责人，不能降级为成员。要换负责人请走「转交项目」。");
+        }
+        if (finalRole.equals(pm.getRole())) {
+            return toMemberVO(project, pm, target); // 没变化，不搞一堆无意义的通知
+        }
+
+        pm.setRole(finalRole);
+        projectMemberMapper.updateById(pm);
+        boolean admin = finalRole.equals("ROLE_ADMIN");
+        writeMemberActivity(project, operatorId, admin ? "SET_ADMIN" : "UNSET_ADMIN",
+                "把「" + name + "」设为" + (admin ? "项目管理员" : "普通成员"));
+        notifyMember(userId, project, "PROJECT_MEMBER_ROLE",
+                "你在项目「" + project.getName() + "」里的角色变了",
+                admin ? "你现在是项目管理员，可以管理成员和项目信息。" : "你现在是普通成员。");
+        return toMemberVO(project, pm, target);
+    }
+
+    private String normalizeRole(String role) {
+        if (role == null || role.isBlank()) return "ROLE_MEMBER";
+        String r = role.trim().toUpperCase();
+        if (r.equals("ADMIN") || r.equals("ROLE_ADMIN")) return "ROLE_ADMIN";
+        if (r.equals("MEMBER") || r.equals("ROLE_MEMBER")) return "ROLE_MEMBER";
+        throw new BusinessException(ResultCode.BAD_REQUEST, "角色只能是管理员（ADMIN）或成员（MEMBER）");
+    }
+
+    private MemberVO toMemberVO(Project project, ProjectMember pm, User user) {
+        MemberVO vo = new MemberVO();
+        vo.setUserId(pm.getUserId());
+        vo.setUsername(user == null ? "已删除的用户" : user.getUsername());
+        vo.setRole(pm.getRole());
+        vo.setJoinedAt(pm.getJoinedAt());
+        vo.setOwner(Objects.equals(project.getOwnerId(), pm.getUserId()));
+        vo.setTeamAdmin(teamServiceIsTeamAdmin(project, pm.getUserId()));
+        return vo;
+    }
+
+    private boolean teamServiceIsTeamAdmin(Project project, Long userId) {
+        if (project.getTeamId() == null || userId == null) return false;
+        TeamMember tm = teamMemberMapper.selectOne(new LambdaQueryWrapper<TeamMember>()
+                .eq(TeamMember::getTeamId, project.getTeamId())
+                .eq(TeamMember::getUserId, userId)
+                .last("LIMIT 1"));
+        return tm != null && "ROLE_ADMIN".equals(tm.getRole());
+    }
+
+    private long countOpenIssues(Long projectId, Long userId) {
+        Long n = issueMapper.countOpenByAssignee(projectId, userId);
+        return n == null ? 0L : n;
+    }
+
+    private void writeMemberActivity(Project project, Long operatorId, String action, String detail) {
+        User operator = operatorId == null ? null : userMapper.selectById(operatorId);
+        ActivityLog log = new ActivityLog();
+        log.setUserId(operatorId);
+        log.setUsername(operator == null ? "系统" : operator.getUsername());
+        log.setProjectId(project.getId());
+        log.setTargetType("PROJECT_MEMBER");
+        log.setTargetId(project.getId());
+        log.setAction(action);
+        log.setDetail(detail);
+        activityLogService.save(log);
+    }
+
+    private void notifyMember(Long userId, Project project, String type, String title, String content) {
+        if (userId == null) return;
+        Notification n = new Notification();
+        n.setUserId(userId);
+        n.setType(type);
+        n.setTitle(title);
+        n.setContent(content);
+        n.setRelatedId(project.getId());
+        n.setRelatedType("PROJECT");
+        n.setIsRead(0);
+        notificationService.create(n);
+    }
+
+    /** 移除成员的结果：让调用方/界面能说清"改派了几条" */
+    @lombok.Data
+    @lombok.AllArgsConstructor
+    public static class RemoveResult {
+        private long openIssueCount;
+        private int unassignedCount;
     }
 
     /**

@@ -42,6 +42,7 @@ import static org.mockito.Mockito.when;
 @ExtendWith(MockitoExtension.class)
 class ProjectServiceTest {
 
+    @Mock private NotificationService notificationService;
     @Mock
     private ProjectMapper projectMapper;
     @Mock
@@ -112,7 +113,7 @@ class ProjectServiceTest {
     private ProjectService service() {
         return new ProjectService(projectMapper, projectMemberMapper, teamMemberMapper,
                 boardColumnMapper, userMapper, teamMapper, activityLogMapper, activityLogService,
-                issueMapper, reportMapper, sprintMapper, workflowService);
+                issueMapper, reportMapper, sprintMapper, workflowService, notificationService);
     }
 
     /**

@@ -133,6 +133,14 @@ DELETE FROM burndown_snapshots
 WHERE sprint_id IS NOT NULL
   AND sprint_id NOT IN (SELECT id FROM sprints);
 
+-- v2.22.35：项目成员相关的通知挂的是 related_type='PROJECT'。
+-- 探针（project-members.mjs）会自己删掉临时项目，但它发给临时账号的那几条「你被加进项目」
+-- 通知没有东西去删 —— 项目一没，它们就成了指向不存在项目的孤儿。
+DELETE FROM notifications
+WHERE related_type = 'PROJECT'
+  AND related_id IS NOT NULL
+  AND related_id NOT IN (SELECT id FROM projects);
+
 DELETE FROM delivery_daily_snapshots
 WHERE project_id IS NOT NULL
   AND project_id NOT IN (SELECT id FROM projects);
@@ -205,6 +213,9 @@ SELECT (SELECT COUNT(*) FROM users)    AS users,
           AND related_id NOT IN (SELECT id FROM issues)) AS orphan_notifications,
        (SELECT COUNT(*) FROM burndown_snapshots
           WHERE sprint_id NOT IN (SELECT id FROM sprints)) AS orphan_burndown,
+       -- v2.22.35：项目成员通知的孤儿（related_type='PROJECT'）
+       (SELECT COUNT(*) FROM notifications WHERE related_type = 'PROJECT'
+          AND related_id NOT IN (SELECT id FROM projects)) AS orphan_project_notifications,
        -- v2.22.34：附件也要有数（以前整张表没人看，跑久了攒一堆测试附件）
        (SELECT COUNT(*) FROM attachments
           WHERE file_name LIKE 'e2e-attachment-%' OR file_name LIKE '需求文档-%'

@@ -8,6 +8,9 @@ import com.mimo.entity.Project;
 import com.mimo.entity.User;
 import com.mimo.mapper.IssueMapper;
 import com.mimo.mapper.ProjectMapper;
+import com.mimo.mapper.ProjectMemberMapper;
+import com.mimo.entity.ProjectMember;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.mimo.mapper.UserMapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -17,6 +20,7 @@ import org.springframework.stereotype.Service;
 public class ProjectAccessService {
 
     private final ProjectMapper projectMapper;
+    private final ProjectMemberMapper projectMemberMapper;
     private final IssueMapper issueMapper;
     private final UserMapper userMapper;
     private final TeamService teamService;
@@ -105,6 +109,23 @@ public class ProjectAccessService {
         if (mine || canManageProject(issue.getProjectId(), userId)) return;
         throw new BusinessException(ResultCode.FORBIDDEN,
                 "只有这条工作项的负责人、创建人或管理员（项目负责人 / 团队管理员 / 系统管理员）能删除");
+    }
+
+    /**
+     * 是不是这个项目的**项目管理员**（v2.22.35）。
+     *
+     * <p>以前 `project_members.role` 写进去就再也没人读 —— 「把某人设成项目管理员」没有任何效果。
+     * 现在它真的算数：够管理级别的人（系统管理员 / 项目负责人 / 团队管理员）**或**
+     * 在 `project_members` 里 role = ROLE_ADMIN 的人都算项目管理员，能管成员、能改项目信息。
+     */
+    public boolean isProjectAdmin(Long projectId, Long userId) {
+        if (canManageProject(projectId, userId)) return true;
+        if (projectId == null || userId == null) return false;
+        ProjectMember pm = projectMemberMapper.selectOne(new LambdaQueryWrapper<ProjectMember>()
+                .eq(ProjectMember::getProjectId, projectId)
+                .eq(ProjectMember::getUserId, userId)
+                .last("LIMIT 1"));
+        return pm != null && "ROLE_ADMIN".equals(pm.getRole());
     }
 
     public boolean canManageProject(Long projectId, Long userId) {

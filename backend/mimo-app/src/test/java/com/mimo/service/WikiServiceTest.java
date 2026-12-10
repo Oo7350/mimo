@@ -4,6 +4,7 @@ import com.mimo.common.BusinessException;
 import com.mimo.entity.Project;
 import com.mimo.entity.User;
 import com.mimo.mapper.ProjectMapper;
+import com.mimo.mapper.ProjectMemberMapper;
 import com.mimo.mapper.UserMapper;
 import com.mimo.mapper.WikiAttachmentMapper;
 import com.mimo.mapper.WikiPageMapper;
@@ -27,6 +28,7 @@ import static org.mockito.Mockito.when;
 @ExtendWith(MockitoExtension.class)
 class WikiServiceTest {
 
+    @Mock private ProjectMemberMapper projectMemberMapper;
     @Mock
     private WikiPageMapper wikiPageMapper;
     @Mock
@@ -54,7 +56,7 @@ class WikiServiceTest {
         // 越权判定统一走 ProjectAccessService（BUG-117），这里用真实的那个，
         // 才能保证"非成员被拒、管理员放行"是真的在测规则，而不是测 mock
         ProjectAccessService projectAccessService =
-                new ProjectAccessService(projectMapper, issueMapper, userMapper, teamService, accessControlService);
+                new ProjectAccessService(projectMapper, projectMemberMapper, issueMapper, userMapper, teamService, accessControlService);
         return new WikiService(wikiPageMapper, wikiVersionMapper, wikiAttachmentMapper,
                 projectMapper, userMapper, teamService, projectAccessService, accessControlService, jwtUtil);
     }

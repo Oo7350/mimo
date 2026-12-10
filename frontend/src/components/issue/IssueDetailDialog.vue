@@ -329,7 +329,7 @@ import { createIssue, getIssueById, updateIssue, deleteIssue, claimIssue, addAcc
 import { getIssueAttachments, uploadAttachment, downloadAttachment, deleteAttachment } from "@/api/attachment"
 import { getCommentsByIssue } from "@/api/comment"
 import { getMembers } from "@/api/team"
-import { getProjectById } from "@/api/project"
+import { getProjectById, getProjectMembers } from "@/api/project"
 import { queryIssues } from "@/api/issue"
 import { ElMessage, ElMessageBox } from "element-plus"
 import { renderMarkdown } from "@/utils/markdown"
@@ -419,7 +419,8 @@ async function checkReviewable() {
     }
     reviewTeamId.value = teamId || null
     if (!teamId) return
-    const res = await getMembers(teamId)
+    // 验收人必须是**项目成员**且不能是自己（后端 assertReviewer 同口径），所以按项目成员算
+    const res = await getProjectMembers(props.projectId)
     const me = Number(userStore.userInfo?.id)
     const others = (res?.data || []).filter((m: any) => Number(m.userId) !== me)
     noOtherReviewer.value = others.length === 0
@@ -800,12 +801,27 @@ function priorityTagType(p: string) {
   return "info"
 }
 
+/**
+ * 可指派人 = **项目成员**（v2.22.35）。
+ *
+ * 以前这里拉的是"团队成员"，但后端现在只允许指派给项目成员 —— 两个口径不一致的话，
+ * 用户选了团队里没进项目的人，提交时才被拒，等于让人白填一遍。
+ * 项目成员拉不到（老数据/接口异常）时退回团队名单，别让负责人下拉直接空掉。
+ */
 async function fetchMembers() {
-  if (!props.teamId) return
+  if (!props.projectId) return
   try {
-    const res = await getMembers(props.teamId)
+    const res = await getProjectMembers(props.projectId)
     members.value = res.data || []
-  } catch { members.value = [] }
+  } catch {
+    members.value = []
+  }
+  if (members.value.length === 0 && props.teamId) {
+    try {
+      const res = await getMembers(props.teamId)
+      members.value = res.data || []
+    } catch { members.value = [] }
+  }
 }
 
 // ---- Watch dialog open ----

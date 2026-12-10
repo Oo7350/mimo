@@ -33,6 +33,7 @@ public class IssueService {
     private final AttachmentService attachmentService;
     private final BoardColumnMapper boardColumnMapper;
     private final ProjectMapper projectMapper;
+    private final ProjectMemberMapper projectMemberMapper;
     private final UserMapper userMapper;
     private final ActivityLogMapper activityLogMapper;
     private final ActivityLogService activityLogService;
@@ -61,6 +62,7 @@ public class IssueService {
     public IssueVO create(CreateRequest request, Long reporterId) {
         Project project = projectMapper.selectById(request.getProjectId());
         if (project == null) throw new BusinessException(ResultCode.PROJECT_NOT_FOUND);
+        validateAssignee(request.getProjectId(), request.getAssigneeId());
 
         // 任务编号在插入时分配（见 IssueKeyAllocator，KNOWN-004：撞号自动重新取号）
         Issue issue = new Issue();
@@ -229,7 +231,12 @@ public class IssueService {
         if (request.getDescription() != null) issue.setDescription(request.getDescription());
         if (request.getType() != null) issue.setType(request.getType());
         if (request.getPriority() != null) issue.setPriority(request.getPriority());
-        if (request.getAssigneeId() != null) issue.setAssigneeId(request.getAssigneeId());
+        if (request.getAssigneeId() != null) {
+            if (!java.util.Objects.equals(request.getAssigneeId(), issue.getAssigneeId())) {
+                validateAssignee(issue.getProjectId(), request.getAssigneeId());
+            }
+            issue.setAssigneeId(request.getAssigneeId());
+        }
         if (request.getSprintId() != null) issue.setSprintId(request.getSprintId());
         if (request.getColumnId() != null) {
             // v2.22.30（BUG-211）：以前谁都不查"这一列是不是本项目的列"。写成别的项目的列之后，
@@ -445,6 +452,31 @@ public class IssueService {
 
     private boolean changed(Object requested, Object current) {
         return requested != null && !Objects.equals(requested, current);
+    }
+
+    /**
+     * 指派校验（v2.22.35）：只能指派给**这个项目的成员**。
+     *
+     * <p>以前前端下拉列的是"团队成员"，后端一个字都不校验 —— 于是「把某人从项目里移除」
+     * 这件事没有任何实际意义：他照样能被指派、照样有活。现在项目成员名单是唯一口径，
+     * 移除一个人之后他就不会被派到活（历史工作项还在，只是不会再新增给他）。
+     *
+     * <p>拒绝时把"该怎么做"直接说出来，别只给一句"参数错误"。
+     */
+    private void validateAssignee(Long projectId, Long assigneeId) {
+        if (assigneeId == null) return;
+        Project project = projectMapper.selectById(projectId);
+        if (project == null) throw new BusinessException(ResultCode.PROJECT_NOT_FOUND);
+        if (java.util.Objects.equals(project.getOwnerId(), assigneeId)) return; // 负责人天然算
+        boolean member = projectMemberMapper.exists(new LambdaQueryWrapper<ProjectMember>()
+                .eq(ProjectMember::getProjectId, projectId)
+                .eq(ProjectMember::getUserId, assigneeId));
+        if (!member) {
+            User u = userMapper.selectById(assigneeId);
+            String name = u == null ? "这个人" : "「" + u.getUsername() + "」";
+            throw new BusinessException(ResultCode.BAD_REQUEST,
+                    name + "还不是这个项目的成员，不能指派。请先在「项目成员」里把他加进来。");
+        }
     }
 
     @Transactional
