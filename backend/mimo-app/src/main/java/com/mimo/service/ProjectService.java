@@ -133,6 +133,12 @@ public class ProjectService {
             col.setName(defaultCols[i][0]);
             col.setColor(defaultCols[i][1]);
             col.setSortOrder(i);
+            // v2.22.40（BUG-235）：这里**从来不写 is_terminal**，于是模板建出来的每一列
+            // 在库里都是 NULL。看板读的时候有 `BoardColumnRules` 按列名兜底，界面看着正常；
+            // 但任何"直接按字段判定"的地方（统计、交接、收场）就会得到相反结论 ——
+            // 实测：模板项目里「已完成」那一列的卡，被交接逻辑当成"还没做完的活"转给了别人。
+            // 兜底是给老数据用的，新数据必须在写入时就把话说清楚。
+            col.setIsTerminal(com.mimo.util.BoardColumnRules.isTerminalName(defaultCols[i][0]) ? 1 : 0);
             boardColumnMapper.insert(col);
         }
     }

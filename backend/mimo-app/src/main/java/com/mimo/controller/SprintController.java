@@ -74,12 +74,38 @@ public class SprintController {
         return Result.successMessage("Sprint 已启动");
     }
 
+    /**
+     * 完成迭代（v2.22.40 重做，BUG-234）：**必须回报"没做完的那几个去哪了"**。
+     *
+     * <p>以前这条接口只翻状态位、回一句「Sprint 已完成」，未完成的卡继续挂在已结束的迭代上。
+     * 现在可选 body 指定去向（不传 = 退回 Backlog），并返回 moved/kept 真实条数。
+     */
     @PutMapping("/{id}/complete")
-    public Result<Void> complete(@PathVariable Long id, Authentication auth) {
+    @AuditLog(targetType = "'SPRINT'", targetId = "#id", action = "'COMPLETE'",
+            detail = "'完成迭代：' + #result.data.sprintName + '（未完成 ' + #result.data.openIssueCount + ' 个，去向 ' + #result.data.movedTo + '，移走 ' + #result.data.movedIssueCount + ' 个，留下 ' + #result.data.keptIssueCount + ' 个）'")
+    public Result<com.mimo.dto.SprintDTO.CompleteResult> complete(
+            @PathVariable Long id,
+            @RequestBody(required = false) com.mimo.dto.SprintDTO.CompleteRequest request,
+            Authentication auth) {
         Long userId = getLongPrincipal(auth);
         assertSprintAccess(id, userId);
-        sprintService.completeSprint(id);
-        return Result.successMessage("Sprint 已完成");
+        com.mimo.dto.SprintDTO.CompleteResult r = sprintService.complete(id, request, userId);
+        String msg = r.getOpenIssueCount() == 0
+                ? "「" + r.getSprintName() + "」已完成（没有未完成的工作项）"
+                : "「" + r.getSprintName() + "」已完成：" + (r.getKeptIssueCount() > 0
+                        ? r.getKeptIssueCount() + " 个未完成工作项留在本迭代"
+                        : r.getMovedIssueCount() + " 个未完成工作项已" + ("BACKLOG".equals(r.getMovedTo())
+                                ? "退回 Backlog" : "移到「" + r.getMovedTo() + "」"));
+        return Result.success(msg, r);
+    }
+
+    /** 点「完成」之前的预检（v2.22.40）：还有几个没做完、有没有下一个迭代能接。 */
+    @GetMapping("/{id}/closing-preview")
+    public Result<com.mimo.dto.SprintDTO.ClosingPreviewVO> closingPreview(@PathVariable Long id,
+                                                                         Authentication auth) {
+        Long userId = getLongPrincipal(auth);
+        assertSprintAccess(id, userId);
+        return Result.success(sprintService.closingPreview(id));
     }
 
     /**
@@ -126,15 +152,26 @@ public class SprintController {
         return Result.success(sprintService.createQuickSprint(projectId));
     }
 
+    /**
+     * 老接口（保留兼容）：`?targetSprintId=` 等价于 `moveTo=TARGET`，不传等价于 `BACKLOG`。
+     * 两条路现在走同一段代码（以前是两套语义：这条会顺手把卡搬回第一列）。
+     */
     @PutMapping("/{id}/complete-migration")
-    public Result<Void> completeWithMigration(
+    public Result<com.mimo.dto.SprintDTO.CompleteResult> completeWithMigration(
             @PathVariable Long id,
             @RequestParam(required = false) Long targetSprintId,
             Authentication auth) {
         Long userId = getLongPrincipal(auth);
         assertSprintAccess(id, userId);
-        sprintService.completeSprintWithMigration(id, targetSprintId);
-        return Result.successMessage("Sprint 已完成");
+        com.mimo.dto.SprintDTO.CompleteRequest req = new com.mimo.dto.SprintDTO.CompleteRequest();
+        if (targetSprintId == null) {
+            req.setMoveTo("BACKLOG");
+        } else {
+            req.setMoveTo("TARGET");
+            req.setTargetSprintId(targetSprintId);
+        }
+        com.mimo.dto.SprintDTO.CompleteResult r = sprintService.complete(id, req, userId);
+        return Result.success("Sprint 已完成", r);
     }
 
     @PutMapping("/{issueId}/add-to-sprint/{sprintId}")

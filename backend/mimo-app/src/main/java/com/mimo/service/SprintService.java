@@ -104,13 +104,168 @@ public class SprintService {
         generateSnapshot(sprintId);
     }
 
-    public void completeSprint(Long sprintId) {
+    /**
+     * 完成迭代（v2.22.40 重做，BUG-234）。
+     *
+     * <p>以前它只翻两行状态位：`is_active=0`、`status=COMPLETED`，**什么都不回报**。
+     * 后果不是"少了个提示"，是那些没做完的卡**永远指着一个已结束的迭代** ——
+     * 实测：完成之后两张卡的 `sprint_id` 还是那个 COMPLETED 的迭代 id，
+     * 它们既不在 Backlog 也不在下一个迭代，迭代页的"未完成 N 个"、燃尽图、交付分析
+     * 继续把它们算在一个已经收场的迭代上。更糟的是 `deleteSprint` 的提示语写着
+     * 「完成会把未完成的卡退回 Backlog」—— **那是句假话**（完成从来不做这件事）。
+     *
+     * <p>现在这一步是**有回执的收场**：说清还有几个没做完、按 {@code moveTo} 决定去哪、
+     * 回报真实条数、拍一张交付快照、写一条审计。四个去向：
+     * 退回 Backlog / 移到下一个迭代 / 移到指定迭代 / **明确选择留在本迭代**。
+     *
+     * <p>两条刻意的"不做"：
+     * <ol>
+     *   <li>**不搬看板列**。老的 `completeSprintWithMigration` 在没给目标迭代时会把卡
+     *       搬回第一列并把 status 改成 TODO —— 那是替用户改了不该改的东西；
+     *       卡在哪个列是看板自己的事（v2.22.16/17 已经把列变成唯一事实）。</li>
+     *   <li>**不默认留在本迭代**。默认是退回 Backlog；"留着"必须显式选（KEEP），
+     *       而且结果里会回报 kept 条数 —— 静默保留等于把问题藏起来。</li>
+     * </ol>
+     */
+    @Transactional
+    public com.mimo.dto.SprintDTO.CompleteResult complete(Long sprintId,
+                                                         com.mimo.dto.SprintDTO.CompleteRequest request,
+                                                         Long operatorId) {
         Sprint sprint = sprintMapper.selectById(sprintId);
         if (sprint == null) throw new BusinessException(ResultCode.SPRINT_NOT_FOUND);
+        String name = sprint.getName() == null ? ("迭代 #" + sprintId) : sprint.getName();
+
+        // 幂等性：已经收过场的迭代再"完成"一次，静默成功是最容易骗人的那种成功
+        if ("COMPLETED".equals(sprint.getStatus())) {
+            throw new BusinessException(ResultCode.CONFLICT,
+                    "「" + name + "」已经完成过了，不用再收一次场");
+        }
+
+        List<Long> openIds = issueMapper.openIssueIdsOfSprint(sprintId);
+        int doneCount = issueMapper.countDoneIssuesOfSprint(sprintId);
+
+        String moveTo = request == null || request.getMoveTo() == null
+                ? "BACKLOG" : request.getMoveTo().trim().toUpperCase();
+        if (!List.of("BACKLOG", "NEXT", "TARGET", "KEEP").contains(moveTo)) {
+            throw new BusinessException(ResultCode.BAD_REQUEST,
+                    "「" + request.getMoveTo() + "」不是合法的去向。可选：BACKLOG（退回 Backlog）/"
+                            + "NEXT（移到下一个迭代）/ TARGET（移到指定迭代）/ KEEP（留在本迭代）");
+        }
+
+        Long targetSprintId = null;
+        String targetSprintName = null;
+        if (!openIds.isEmpty() && !"KEEP".equals(moveTo)) {
+            if ("NEXT".equals(moveTo)) {
+                Sprint next = sprintMapper.selectOne(new LambdaQueryWrapper<Sprint>()
+                        .eq(Sprint::getProjectId, sprint.getProjectId())
+                        .ne(Sprint::getId, sprintId)
+                        .ne(Sprint::getStatus, "COMPLETED")
+                        .ge(Sprint::getStartDate, sprint.getEndDate())
+                        .orderByAsc(Sprint::getStartDate)
+                        .last("LIMIT 1"));
+                if (next == null) {
+                    throw new BusinessException(ResultCode.CONFLICT,
+                            "「" + name + "」之后还没有别的迭代可以接这 " + openIds.size()
+                                    + " 个工作项。先建一个迭代，或者选择「退回 Backlog」/「留在本迭代」。");
+                }
+                targetSprintId = next.getId();
+                targetSprintName = next.getName();
+            } else if ("TARGET".equals(moveTo)) {
+                if (request.getTargetSprintId() == null) {
+                    throw new BusinessException(ResultCode.BAD_REQUEST, "选了「移到指定迭代」，但没说是哪一个");
+                }
+                Sprint target = sprintMapper.selectById(request.getTargetSprintId());
+                if (target == null) throw new BusinessException(ResultCode.SPRINT_NOT_FOUND);
+                if (Objects.equals(target.getId(), sprintId)) {
+                    throw new BusinessException(ResultCode.BAD_REQUEST, "目标迭代就是这个迭代自己");
+                }
+                if (!Objects.equals(target.getProjectId(), sprint.getProjectId())) {
+                    throw new BusinessException(ResultCode.BAD_REQUEST,
+                            "「" + target.getName() + "」不是这个项目里的迭代，工作项不能跨项目搬");
+                }
+                if ("COMPLETED".equals(target.getStatus())) {
+                    throw new BusinessException(ResultCode.CONFLICT,
+                            "「" + target.getName() + "」已经完成了，不能再往里塞工作项");
+                }
+                targetSprintId = target.getId();
+                targetSprintName = target.getName();
+            }
+        }
+
+        int moved = 0;
+        int kept = 0;
+        if (!openIds.isEmpty()) {
+            if ("KEEP".equals(moveTo)) {
+                kept = openIds.size();
+            } else {
+                // 一条语句改完，且**只动 sprint_id**（不碰列、不碰 status）。
+                // 用字符串列名而不是 LambdaUpdateWrapper：Lambda 的 .set() / .in() 会**立刻**去查
+                // 实体元数据，在纯单元测试（没有 MyBatis-Plus 运行时）里会抛
+                // "can not find lambda cache for this entity"，于是这个类就只能全量跑才绿
+                // —— 一个"必须和别人一起跑才绿"的用例本身就是坏尺子（v2.22.39 记过同样的坑）。
+                moved = issueMapper.update(null,
+                        new com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<Issue>()
+                                .in("id", openIds)
+                                .set("sprint_id", targetSprintId));
+            }
+        }
+
         sprint.setIsActive(0);
         sprint.setStatus("COMPLETED");
         sprintMapper.updateById(sprint);
-        RowCaches.invalidateAll(); // 行缓存：写完就清，别让同一请求里的读拿到旧行
+        RowCaches.invalidateAll();
+
+        // 交付快照：收场那一刻的数字要能被复算（原来只在"开始"和手动点快照时才有）
+        generateSnapshot(sprintId);
+        Long snapshotId = null;
+        BurndownSnapshot snap = snapshotMapper.selectOne(new LambdaQueryWrapper<BurndownSnapshot>()
+                .eq(BurndownSnapshot::getSprintId, sprintId)
+                .eq(BurndownSnapshot::getSnapshotDate, LocalDate.now()));
+        if (snap != null) snapshotId = snap.getId();
+
+        com.mimo.dto.SprintDTO.CompleteResult result = new com.mimo.dto.SprintDTO.CompleteResult();
+        result.setSprintId(sprintId);
+        result.setSprintName(name);
+        result.setOpenIssueCount(openIds.size());
+        result.setDoneIssueCount(doneCount);
+        result.setMovedIssueCount(moved);
+        result.setKeptIssueCount(kept);
+        result.setTargetSprintId(targetSprintId);
+        result.setTargetSprintName(targetSprintName);
+        result.setMovedTo("KEEP".equals(moveTo) ? "KEPT"
+                : (targetSprintId == null ? "BACKLOG" : targetSprintName));
+        result.setSnapshotId(snapshotId);
+        log.info("完成迭代: sprint={} open={} moved={} kept={} moveTo={} operator={}",
+                sprintId, openIds.size(), moved, kept, moveTo, operatorId);
+        return result;
+    }
+
+    /** 点「完成」之前的预检：还有几个没做完、有没有下一个迭代能接（界面据此给选项，不给点不动的按钮）。 */
+    public com.mimo.dto.SprintDTO.ClosingPreviewVO closingPreview(Long sprintId) {
+        Sprint sprint = sprintMapper.selectById(sprintId);
+        if (sprint == null) throw new BusinessException(ResultCode.SPRINT_NOT_FOUND);
+        com.mimo.dto.SprintDTO.ClosingPreviewVO vo = new com.mimo.dto.SprintDTO.ClosingPreviewVO();
+        vo.setSprintId(sprintId);
+        vo.setSprintName(sprint.getName());
+        vo.setOpenIssueCount(issueMapper.openIssueIdsOfSprint(sprintId).size());
+        vo.setDoneIssueCount(issueMapper.countDoneIssuesOfSprint(sprintId));
+        Sprint next = sprintMapper.selectOne(new LambdaQueryWrapper<Sprint>()
+                .eq(Sprint::getProjectId, sprint.getProjectId())
+                .ne(Sprint::getId, sprintId)
+                .ne(Sprint::getStatus, "COMPLETED")
+                .ge(Sprint::getStartDate, sprint.getEndDate())
+                .orderByAsc(Sprint::getStartDate)
+                .last("LIMIT 1"));
+        if (next != null) {
+            vo.setNextSprintId(next.getId());
+            vo.setNextSprintName(next.getName());
+        }
+        return vo;
+    }
+
+    /** 兼容入口（v2.22.40 之前只有这一个）：等价于"未完成项退回 Backlog"。 */
+    public void completeSprint(Long sprintId) {
+        complete(sprintId, null, null);
     }
 
     /**
@@ -139,7 +294,7 @@ public class SprintService {
         if (active) {
             throw new BusinessException(ResultCode.CONFLICT,
                     "「" + name + "」是正在进行中的迭代，不能直接删除。先点「完成」把它收掉"
-                            + "（未完成的工作项会退回 Backlog），再回来删除。");
+                            + "（完成时可以选：退回 Backlog / 移到下个迭代 / 留在本迭代），再回来删除。");
         }
 
         Long issueCount = issueMapper.selectCount(new LambdaQueryWrapper<Issue>()
@@ -265,46 +420,25 @@ public class SprintService {
         return toVO(sprint);
     }
 
+    /**
+     * 老接口（v2.22.40 之前）：`/sprints/{id}/complete-migration?targetSprintId=`。
+     *
+     * <p>现在它是 {@link #complete} 的一层委托，行为对齐新口径 —— 尤其是**不再顺手改看板列**：
+     * 以前 `targetSprintId == null` 时它会把每张卡搬回第一列并把 `status` 写成 `TODO`，
+     * 等于"收个迭代"捎带手把看板也重排了，而界面上一个字都没说。
+     *
+     * <p>保留这个入口是因为 `frontend/src/api/sprint.ts` 早就封装了它（虽然没有任何界面调用，
+     * 属于"写好了没接上"的死 API）。现在两条路走同一段代码，不会再有两套语义。
+     */
     public void completeSprintWithMigration(Long sprintId, Long targetSprintId) {
-        Sprint sprint = sprintMapper.selectById(sprintId);
-        if (sprint == null) throw new BusinessException(ResultCode.SPRINT_NOT_FOUND);
-
-        List<Issue> undoneIssues = issueMapper.selectList(
-            new LambdaQueryWrapper<Issue>()
-                .eq(Issue::getSprintId, sprintId)
-                .ne(Issue::getStatus, "DONE")
-        );
-
-        if (targetSprintId != null) {
-            for (Issue issue : undoneIssues) {
-                issue.setSprintId(targetSprintId);
-                issueMapper.updateById(issue);
-                RowCaches.invalidateAll(); // 行缓存：写完就清，别让同一请求里的读拿到旧行
-            }
+        com.mimo.dto.SprintDTO.CompleteRequest req = new com.mimo.dto.SprintDTO.CompleteRequest();
+        if (targetSprintId == null) {
+            req.setMoveTo("BACKLOG");
         } else {
-            BoardColumn firstCol = null;
-            List<BoardColumn> columns = boardColumnMapper.selectList(
-                new LambdaQueryWrapper<BoardColumn>()
-                    .eq(BoardColumn::getProjectId, sprint.getProjectId())
-                    .orderByAsc(BoardColumn::getSortOrder)
-            );
-            if (!columns.isEmpty()) firstCol = columns.get(0);
-
-            for (Issue issue : undoneIssues) {
-                issue.setSprintId(null);
-                if (firstCol != null) {
-                    issue.setColumnId(firstCol.getId());
-                    issue.setStatus("TODO");
-                }
-                issueMapper.updateById(issue);
-                RowCaches.invalidateAll(); // 行缓存：写完就清，别让同一请求里的读拿到旧行
-            }
+            req.setMoveTo("TARGET");
+            req.setTargetSprintId(targetSprintId);
         }
-
-        sprint.setIsActive(0);
-        sprint.setStatus("COMPLETED");
-        sprintMapper.updateById(sprint);
-        RowCaches.invalidateAll(); // 行缓存：写完就清，别让同一请求里的读拿到旧行
+        complete(sprintId, req, null);
     }
 
     public void addIssueToSprint(Long issueId, Long sprintId) {

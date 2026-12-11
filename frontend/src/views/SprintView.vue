@@ -464,6 +464,53 @@
         </div>
       </template>
     </el-drawer>
+
+    <!--
+      完成迭代（v2.22.40，BUG-234）：以前点「完成」只弹一句「未完成的任务将回退到 Backlog」，
+      而后端其实什么都不做 —— 那些卡会永远挂在这个已结束的迭代上。现在必须选一个去向，
+      而且数字来自后端预检（不在前端猜）。
+    -->
+    <el-dialog v-model="completeDialog" title="完成迭代" width="520px">
+      <div v-if="completeInfo" class="complete-dlg">
+        <p class="complete-dlg__lead">
+          「<b>{{ completeInfo.sprintName }}</b>」里还有
+          <b>{{ completeInfo.openIssueCount }}</b> 个没做完的工作项（已完成
+          {{ completeInfo.doneIssueCount }} 个）。这几张卡要去哪？
+        </p>
+        <el-radio-group v-model="completeChoice" class="complete-dlg__choices">
+          <el-radio
+            label="NEXT"
+            :disabled="!completeInfo.nextSprintId"
+            class="complete-dlg__radio"
+          >
+            移到下一个迭代
+            <span class="complete-dlg__hint">
+              {{ completeInfo.nextSprintId
+                ? `「${completeInfo.nextSprintName}」`
+                : '（还没有下一个迭代，先建一个再来）' }}
+            </span>
+          </el-radio>
+          <el-radio label="BACKLOG" class="complete-dlg__radio">
+            退回 Backlog
+            <span class="complete-dlg__hint">等下一次规划时再拉进来</span>
+          </el-radio>
+          <el-radio label="KEEP" class="complete-dlg__radio">
+            留在本迭代
+            <span class="complete-dlg__hint">（明确选择：这几张卡就留在这个已结束的迭代里）</span>
+          </el-radio>
+        </el-radio-group>
+        <p class="complete-dlg__tip">
+          完成迭代只决定「这些活归哪个迭代」，<b>不会动看板列</b> —— 卡还在它原来的列里。
+          完成时会拍一张交付快照，审计里也会记一条。
+        </p>
+      </div>
+      <template #footer>
+        <el-button @click="completeDialog = false">取消</el-button>
+        <el-button type="primary" :loading="completeBusy" @click="submitComplete()">
+          完成迭代
+        </el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -477,6 +524,8 @@ import {
 import {
   getSprints, getBurndown, createSprint,
   startSprint, completeSprint, takeSnapshot, deleteSprint,
+  getClosingPreview,
+  type SprintClosingPreview, type SprintMoveTo,
   getSprintHealth, getSprintHealthAiSummary,
   suggestSprintPlan, applySprintPlan,
   type SprintVO, type SprintHealthVO, type SprintHealthAiSummaryVO,
@@ -751,24 +800,76 @@ async function handleStart(id: number) {
   }
 }
 
+/**
+ * 完成迭代（v2.22.40 重做，BUG-234）。
+ *
+ * 以前这里只有一句 `ElMessageBox.confirm('完成后未完成的任务将回退到 Backlog')` ——
+ * 那句话是**假的**：后端 `complete` 只翻状态位，什么都不会回退，那几张卡会永远
+ * 挂在这个已结束的迭代上（既不回 Backlog，也不进下一个迭代）。
+ *
+ * 现在先调后端预检（拿到"还有几个没做完""有没有下一个迭代"这两个**事实**），
+ * 让用户在三个真实可选里选一个，然后把选择原样交给后端 —— 结果条数也来自后端。
+ */
+const completeDialog = ref(false)
+const completeInfo = ref<SprintClosingPreview | null>(null)
+const completeChoice = ref<SprintMoveTo>('BACKLOG')
+const completeBusy = ref(false)
+
 async function handleComplete(id: number) {
-  try {
-    await ElMessageBox.confirm('完成 Sprint 后未完成的任务将回退到 Backlog，确定继续？', '完成 Sprint', {
-      type: 'warning',
-      confirmButtonText: '完成',
-    })
-  } catch { return }
   completingId.value = id
   try {
-    await completeSprint(id)
-    ElMessage.success('Sprint 已完成')
+    const res = await getClosingPreview(id)
+    completeInfo.value = res.data
+    if (!completeInfo.value.openIssueCount) {
+      // 没有未完成的卡：去向无所谓，直接确认（但仍然走同一个接口，拿回执）
+      try {
+        await ElMessageBox.confirm(
+          `「${completeInfo.value.sprintName}」里的工作项都做完了，确定完成这个迭代？`,
+          '完成迭代',
+          { type: 'success', confirmButtonText: '完成' }
+        )
+      } catch {
+        completeInfo.value = null
+        return
+      }
+      await submitComplete(true)
+      return
+    }
+    completeChoice.value = completeInfo.value.nextSprintId ? 'NEXT' : 'BACKLOG'
+    completeDialog.value = true
+  } catch (e: any) {
+    ElMessage.error(e?.response?.data?.message || e?.message || '读取迭代状态失败')
+  } finally {
+    completingId.value = null
+  }
+}
+
+async function submitComplete(silentConfirm = false) {
+  const info = completeInfo.value
+  if (!info) return
+  completeBusy.value = true
+  try {
+    const res = await completeSprint(info.sprintId, {
+      moveTo: silentConfirm ? 'BACKLOG' : completeChoice.value,
+      targetSprintId: silentConfirm ? undefined : info.nextSprintId,
+    })
+    const r = res.data
+    const msg = (res as any).message
+      || (r.openIssueCount === 0
+        ? '迭代已完成'
+        : r.keptIssueCount > 0
+          ? `${r.keptIssueCount} 个未完成工作项留在本迭代`
+          : `${r.movedIssueCount} 个未完成工作项已${r.movedTo === 'BACKLOG' ? '退回 Backlog' : `移到「${r.movedTo}」`}`)
+    ElMessage.success(msg)
+    completeDialog.value = false
+    completeInfo.value = null
     await loadSprints()
-    loadBurndown(id)
-    loadHealth(id)
+    loadBurndown(info.sprintId)
+    loadHealth(info.sprintId)
   } catch (e: any) {
     ElMessage.error(e?.response?.data?.message || e?.message || '完成失败')
   } finally {
-    completingId.value = null
+    completeBusy.value = false
   }
 }
 
@@ -1613,5 +1714,15 @@ onUnmounted(() => {
   .planner__summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .planner__toolbar,
   .planner__footer { align-items: flex-start; flex-direction: column; }
+}
+.complete-dlg__lead { margin: 0 0 14px; font-size: 14px; line-height: 1.7; }
+.complete-dlg__choices { display: flex; flex-direction: column; gap: 10px; }
+.complete-dlg__radio { margin-right: 0; height: auto; }
+.complete-dlg__hint { margin-left: 6px; font-size: 12px; color: var(--el-text-color-secondary); }
+.complete-dlg__tip {
+  margin: 14px 0 0;
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--el-text-color-secondary);
 }
 </style>

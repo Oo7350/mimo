@@ -112,6 +112,7 @@ const SUITES = [
   { file: "project-visibility.mjs", name: "项目级可见性", arg: BASE, kind: "probe" },
   { file: "account-lifecycle.mjs", name: "账号生命周期", arg: BASE, kind: "probe" },
   { file: "handover.mjs", name: "离职交接", arg: BASE, kind: "probe" },
+  { file: "sprint-close.mjs", name: "迭代收场", arg: BASE, kind: "probe" },
 ];
 
 const selected = SUITES.filter((s) => {

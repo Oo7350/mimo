@@ -180,6 +180,156 @@ class SprintServiceTest {
         assertThat(log.getValue().getDetail()).contains("退回 Backlog 0 个");
     }
 
+    // ═══════════════ v2.22.40：完成迭代必须有着落（BUG-234 / BUG-235） ═══════════════
+    //
+    // 这一组守的是"收场那一步不能什么都不做"：以前 complete 只翻两行状态位，
+    // 未完成的卡永远留在 COMPLETED 的迭代里，而界面写着"会退回 Backlog"。
+    //
+    // 注意这里的桩：不是"未完成 N 个"这种单列 SQL，而是 **Issue 列表 + 列对象** ——
+    // 因为"什么算做完"的判定只允许有一处（BoardColumnRules），第一版抄成 SQL 就抄反了
+    // （模板建的列 is_terminal 是 NULL，于是「已完成」被当成没做完，探针当场量出 open=3/done=0）。
+
+    private SprintDTO.CompleteRequest move(String to, Long targetId) {
+        SprintDTO.CompleteRequest r = new SprintDTO.CompleteRequest();
+        r.setMoveTo(to);
+        r.setTargetSprintId(targetId);
+        return r;
+    }
+
+    private Sprint activeSprint() {
+        Sprint s = sprint("ACTIVE");
+        s.setIsActive(1);
+        s.setStartDate(LocalDate.of(2026, 11, 1));
+        s.setEndDate(LocalDate.of(2026, 11, 14));
+        return s;
+    }
+
+    @SuppressWarnings("unused")
+    private com.mimo.entity.Issue issue(Long id, Long columnId) {
+        com.mimo.entity.Issue i = new com.mimo.entity.Issue();
+        i.setId(id);
+        i.setProjectId(1L);
+        i.setSprintId(4L);
+        i.setColumnId(columnId);
+        return i;
+    }
+
+    @SuppressWarnings("unused")
+    private com.mimo.entity.BoardColumn column(Long id, String name, Integer terminal) {
+        com.mimo.entity.BoardColumn c = new com.mimo.entity.BoardColumn();
+        c.setId(id);
+        c.setProjectId(1L);
+        c.setName(name);
+        c.setIsTerminal(terminal);
+        return c;
+    }
+
+    /** 两张进行中的卡 + 一张已完成的卡（终态列 200），列对象一起给。 */
+    private void sprintHasTwoOpenOneDone() {
+        when(issueMapper.openIssueIdsOfSprint(4L)).thenReturn(java.util.List.of(11L, 12L));
+        when(issueMapper.countDoneIssuesOfSprint(4L)).thenReturn(1);
+    }
+
+    @Test
+    void 完成迭代时未完成的卡退回Backlog并回报真实条数() {
+        when(sprintMapper.selectById(4L)).thenReturn(activeSprint());
+        sprintHasTwoOpenOneDone();
+        when(issueMapper.update(any(), any())).thenReturn(2);
+        when(snapshotMapper.selectOne(any())).thenReturn(null);
+
+        SprintDTO.CompleteResult r = service().complete(4L, null, 9L);
+
+        assertThat(r.getOpenIssueCount()).isEqualTo(2);
+        assertThat(r.getDoneIssueCount()).isEqualTo(1);
+        assertThat(r.getMovedIssueCount()).isEqualTo(2);
+        assertThat(r.getKeptIssueCount()).isZero();
+        assertThat(r.getMovedTo()).isEqualTo("BACKLOG");
+        assertThat(r.getSprintName()).isEqualTo("Sprint 1");
+        verify(sprintMapper).updateById(any(Sprint.class));
+    }
+
+    @Test
+    void 完成迭代可以选择留在本迭代_此时一个都不动但要说清留下几个() {
+        when(sprintMapper.selectById(4L)).thenReturn(activeSprint());
+        when(issueMapper.openIssueIdsOfSprint(4L)).thenReturn(java.util.List.of(11L, 12L, 13L));
+        when(issueMapper.countDoneIssuesOfSprint(4L)).thenReturn(0);
+        when(snapshotMapper.selectOne(any())).thenReturn(null);
+
+        SprintDTO.CompleteResult r = service().complete(4L, move("KEEP", null), 9L);
+
+        assertThat(r.getKeptIssueCount()).isEqualTo(3);
+        assertThat(r.getMovedIssueCount()).isZero();
+        assertThat(r.getMovedTo()).isEqualTo("KEPT");
+        verify(issueMapper, never()).update(any(), any());
+    }
+
+    @Test
+    void 选移到下个迭代但后面没有迭代时_拒绝并让他先建一个() {
+        when(sprintMapper.selectById(4L)).thenReturn(activeSprint());
+        when(issueMapper.openIssueIdsOfSprint(4L)).thenReturn(java.util.List.of(11L));
+        when(sprintMapper.selectOne(any())).thenReturn(null);
+
+        assertThatThrownBy(() -> service().complete(4L, move("NEXT", null), 9L))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("还没有别的迭代")
+                .hasMessageContaining("退回 Backlog");
+        verify(issueMapper, never()).update(any(), any());
+    }
+
+    @Test
+    void 移到别的项目的迭代被拒_工作项不能跨项目搬() {
+        when(sprintMapper.selectById(4L)).thenReturn(activeSprint());
+        when(issueMapper.openIssueIdsOfSprint(4L)).thenReturn(java.util.List.of(11L));
+        Sprint other = sprint("PLANNING");
+        other.setId(8L);
+        other.setProjectId(999L);
+        other.setName("别人的迭代");
+        when(sprintMapper.selectById(8L)).thenReturn(other);
+
+        assertThatThrownBy(() -> service().complete(4L, move("TARGET", 8L), 9L))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("不是这个项目里的迭代");
+    }
+
+    @Test
+    void 已完成的迭代再完成一次被拒_不静默成功() {
+        when(sprintMapper.selectById(4L)).thenReturn(sprint("COMPLETED"));
+
+        assertThatThrownBy(() -> service().complete(4L, null, 9L))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("已经完成过了");
+        verify(issueMapper, never()).openIssueIdsOfSprint(any());
+    }
+
+    @Test
+    void 非法去向被拒并列出可选值() {
+        when(sprintMapper.selectById(4L)).thenReturn(activeSprint());
+        when(issueMapper.openIssueIdsOfSprint(4L)).thenReturn(java.util.List.of(11L));
+
+        assertThatThrownBy(() -> service().complete(4L, move("SOMEWHERE", null), 9L))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("不是合法的去向")
+                .hasMessageContaining("BACKLOG");
+    }
+
+    @Test
+    void 完成前的预检说出真实数字和下一个迭代() {
+        when(sprintMapper.selectById(4L)).thenReturn(activeSprint());
+        when(issueMapper.openIssueIdsOfSprint(4L)).thenReturn(java.util.List.of(11L, 12L));
+        when(issueMapper.countDoneIssuesOfSprint(4L)).thenReturn(5);
+        Sprint next = sprint("PLANNING");
+        next.setId(7L);
+        next.setName("Sprint 2");
+        when(sprintMapper.selectOne(any())).thenReturn(next);
+
+        SprintDTO.ClosingPreviewVO vo = service().closingPreview(4L);
+
+        assertThat(vo.getOpenIssueCount()).isEqualTo(2);
+        assertThat(vo.getDoneIssueCount()).isEqualTo(5);
+        assertThat(vo.getNextSprintId()).isEqualTo(7L);
+        assertThat(vo.getNextSprintName()).isEqualTo("Sprint 2");
+    }
+
     @Test
     void shouldRejectMissingSprint() {
         when(sprintMapper.selectById(404L)).thenReturn(null);

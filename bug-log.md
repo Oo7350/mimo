@@ -2,6 +2,113 @@
 
 记录 Mimo 项目自开发以来遇到并修复的所有 Bug，按版本倒序排列。
 
+## v2.22.40 — 完成迭代 = 什么都没做，以及「已完成」的卡被当成没做完（BUG-234~235）(2026-12-11)
+
+> 这一轮从"迭代怎么收场"开始：一个迭代跑完了，里面没做完的卡去哪？量出来的答案是
+> **哪都不去** —— 它们继续挂在一个 `COMPLETED` 的迭代上，而界面上那句确认框写着
+> 「完成后未完成的任务将回退到 Backlog」。查这条路的时候又撞出第二个问题：
+> **模板建出来的项目，看板列的 `is_terminal` 全是 NULL**，于是所有"按字段判定"的 SQL
+> 都把「已完成」列上的卡算成"还没做完"。
+
+### BUG-234 点「完成」只翻状态位：未完成的卡永远留在已结束的迭代上 [High]
+
+- **文件**: `backend/.../service/SprintService.java`（`complete` 重做）、`controller/SprintController.java`、
+  `dto/SprintDTO.java`（`CompleteRequest` / `CompleteResult` / `ClosingPreviewVO`）、
+  `mapper/IssueMapper.java`（`openIssueIdsOfSprint` / `countDoneIssuesOfSprint`）、
+  `test/.../SprintServiceTest.java`（+7）、`frontend/src/api/sprint.ts`、`frontend/src/views/SprintView.vue`、
+  `e2e/sprint-close.mjs`（新增 54 条）、`e2e/run-all.mjs`（注册）
+- **现象（修前，实测）**：造一个迭代，放 2 张未完成 + 1 张已完成的卡，点「完成」：
+
+  | 期望 | 修前实测 |
+  |---|---|
+  | 未完成的卡退回 Backlog（界面这么说的） | **`sprint_id` 还是那个迭代**，两张卡既不在 Backlog 也不在下个迭代 |
+  | 完成这一步应该告诉我"几个活没做完、去哪了" | 只回一句「Sprint 已完成」，`Result<Void>`，一个数字都没有 |
+  | 已结束的迭代不该继续出现在"未完成"口径里 | 迭代页/燃尽图/交付分析继续把它们算在这个迭代上 |
+  | 一个迭代只能收一次场 | 再调一次 `complete` 还是 200「Sprint 已完成」（静默成功） |
+
+- **根因**: `completeSprint` 方法体一共三行 —— `is_active=0`、`status=COMPLETED`、`updateById`。
+  它**只改了自己的状态，没管里面的人**。更糟的是仓库里本来就有一个"带迁移"的实现
+  （`completeSprintWithMigration`，前端 `api/sprint.ts` 也封装了），但**没有任何界面调用它** ——
+  属于"写好了没接上"的死代码。而这条死代码自己也有问题：没给目标迭代时它会把每张卡
+  **搬回第一列并把 status 改成 TODO**，等于收个迭代捎带手重排了看板，界面上一个字没说。
+- **修法**:
+  1. `complete(id, request, operatorId)`：先数清"未完成几个 / 已完成几个"（判据同看板终态列），
+     再按 `moveTo` 决定去向 —— **BACKLOG**（默认，退回 Backlog）/ **NEXT**（本项目下一个未开始的迭代）/
+     **TARGET**（指定迭代，必须同项目、不是自己、没完成）/ **KEEP**（明确选择留在本迭代）。
+     回报 `openIssueCount / doneIssueCount / movedIssueCount / keptIssueCount / movedTo / targetSprintName`。
+  2. **不搬看板列**：收场只解决"这些活归哪个迭代"，卡在哪个列是看板的事。
+  3. **幂等**：已完成的迭代再收一次 → 409「已经完成过了」，不静默成功。
+  4. 完成时拍一张交付快照（收场那一刻的数字要能被复算），审计记一条 `SPRINT/COMPLETE`，detail 带真实条数。
+  5. 老接口 `complete-migration` 变成同一段代码的委托（`targetSprintId` → `TARGET`，不传 → `BACKLOG`），
+     两套语义合并成一套。
+  6. 界面：点「完成」先调 `GET /sprints/{id}/closing-preview` 拿**后端给的**数字和"有没有下个迭代"，
+     再弹三选一；没有下个迭代时那个选项是**灰的并写明原因**（不给你一个点不动的按钮）。
+  7. 顺手修掉 `deleteSprint` 那句不实提示（原文写「完成会把未完成的卡退回 Backlog」——
+     在修之前它是假话；现在默认确实如此，但还有别的去向，所以改成如实描述）。
+
+### BUG-235 模板建出来的看板列没有 `is_terminal`，于是"已完成"被算成没做完 [High]
+
+- **文件**: `service/ProjectService.java`、`service/DemoDataService.java`（建列时写字段）、
+  `db/migration/V35__board_column_terminal_backfill.sql`（回填）、
+  `test/.../util/BoardColumnRulesTest.java`（新增 3 条）
+- **现象（修前，实测）**: 新建 SCRUM 项目 → 库里三列 `is_terminal` 全是 `NULL`
+  （`SELECT COUNT(*) FROM board_columns WHERE is_terminal IS NULL` = 6，含老项目）。
+  看板本身看着一切正常 —— 因为 `BoardColumnRules.isTerminal` 对 NULL 会**按列名兜底**
+  （名字含 完成/done/关闭/closed 算终态）。但**任何直接按字段判定的 SQL** 都得到相反结论：
+  - 我在 BUG-234 里写的第一版取数（`(c.is_terminal IS NULL OR c.is_terminal = 0)`）当场量出
+    `openIssueCount=3 / doneIssueCount=0`（应该是 2 / 1），探针直接红在这一条上；
+  - 同一套写法还有四处早已存在（`countOpenByAssigneeGlobal` / `openProjectIdsOfAssignee` /
+    `reassignOpenIssuesGlobal` / `clearAssigneeOfOpenIssuesGlobal`）—— 也就是说
+    **v2.22.38 的"删账号前提示他还有 N 个未完成"、v2.22.39 的"交接 N 个工作项"
+    在模板项目上都会把已做完的活算进去**：交接会把已经完成的卡也转给接手人，
+    而"交接了 3 个工作项"这个数字是假的。
+- **根因**: V28 迁移给**当时已存在**的列回填过一次 `is_terminal`，但之后新项目的默认列是
+  `ProjectService#createDefaultColumns` / `DemoDataService` 插进去的，**这两处从来没写过这个字段**
+  （只有手建列 `BoardService#createColumn` 和工作流投影 `WorkflowService` 会写）。
+  于是库里不断长出 NULL 列，"列名兜底"从"临时保险"变成了"日常依赖"。
+- **修法**: 三层一起补 ——
+  1. **写入侧**：建默认列时按同一套规则写 `is_terminal`（`BoardColumnRules.isTerminalName` 判名），
+     新数据不再产生 NULL；
+  2. **存量侧**：`V35` 迁移把遗留 NULL 按同一套规则回填（与 V28 同规则，升级当天口径不变），
+     开发库实测 `still_null` 由 6 → **0**；
+  3. **规则侧**：新增 `BoardColumnRulesTest`（3 条）把"显式标记优先 / 为 NULL 时按列名兜底 / 空列算非终态"
+     钉住 —— 这条规则只允许有一处，别的语言（SQL）想复述它就会走样，所以它自己必须有尺子。
+
+### 证据
+
+- **单测**：全套 `mvn test` **398 项（47 个测试类）全绿**（`SprintServiceTest` 8 → 15，新增 `BoardColumnRulesTest` 3 条）。
+- **新探针 `e2e/sprint-close.mjs`（54 条）**：54/54 通过。守的事实 ——
+  预检给出的数字是真的（未完成 2 / 已完成 1 / 有下个迭代）；默认去向退回 Backlog 且
+  `movedIssueCount=2`、**已完成的那张卡留在本迭代**、**看板列不动**；
+  选 NEXT 且确有下个迭代 → 卡真进了那个迭代；选 NEXT 但后面没有迭代 → **409 且一张卡都不许动**；
+  选 KEEP → 回报 `keptIssueCount=1` 且卡留下；移到别的项目的迭代 → 被拒且卡没被搬走；
+  非法去向 → 400 并列出可选值；已完成的迭代再完成 → 409；
+  完成时拍快照、审计一条 `SPRINT/COMPLETE` 且 detail 带真实条数；
+  老接口 `complete-migration` 与新接口同口径（**不再把卡搬回第一列**）；
+  界面上点「完成」弹的是真选择框（三选一 + 真实数字 + "不会动看板列"），
+  **不再出现那句假话**，点下去之后迭代真的 `COMPLETED`。
+- **全量 `node e2e/run-all.mjs --probes`**：见下节实测（探针 16 → 17）。
+- `vue-tsc --noEmit` / `check-unstyled` / `theme_literals --check` / 乱码扫描 / `buglog_stats --check` 均通过。
+
+### 做的时候探针自己错了两次（都记下来）
+
+1. 「已完成卡3 仍留在本迭代」这一条第一版**绿得莫名其妙**：我用 `POST /issues/query` 的 `records`
+   去找那张卡，而它自己的口径里未必包含终态卡 → `find` 返回 `undefined` → 而
+   `undefined?.sprintId === undefined` 又满足 `== null`，断言"通过"了。改成单张直取
+   `GET /issues/{id}` 之后才发现是假的（这也是为什么现在每条都写了 `期望值`）。
+2. 「移到别的项目的迭代被拒」第一版拿**同项目**的另一个迭代来测，等于没测。
+   改成真造第二个项目 + 它自己的迭代，才量出 400 与"不是这个项目里的迭代"。
+
+### 没做的事（明确记下来）
+
+- **没有"自动把未完成项滚进下个迭代"**：滚到哪是人的决定（下个迭代可能已经排满了），
+  所以默认退回 Backlog，NEXT 必须显式选。
+- **没有改"完成迭代要不要顺带停工计时器"**：卡上的 `in_progress` 计时与迭代无关，这轮没碰。
+- 既有技术债照旧开着：`IssueService#delete` 吞异常、`SprintService` 五个写方法缺 `@Transactional`
+  （`complete` 这轮已加）、`IssueVersionService#recordCurrent` 的 +1 竞态、Wiki `viewCount` 丢失更新、
+  `run-all` 可报失败但不打 FAIL 行、`presence.mjs` 360s 挂住、「我的申请」缺筛选与分页、
+  迭代/交付快照孤儿行缺常驻体检、交接的 `moveMemberships` 分支没有探针覆盖。
+
 ## v2.22.39 — 停用了还在给他派活 + 人走了活没人接（BUG-233）(2026-12-11)
 
 > 上一轮补的是"人怎么离开"，收尾时我自己在文档里写了一句「**没做停用后自动改派**：
@@ -7500,15 +7607,16 @@ KNOWN-024 剩下的唯一风险是"Windows 上绿、Linux runner 上红"。既�
 | 严重程度 | 数量 |
 |---------|------|
 | Critical | 6 |
-| High | 74 |
+| High | 76 |
 | Medium | 91 |
 | Low | 62 |
-| **已修复（BUG 条目）** | **233** |
+| **已修复（BUG 条目）** | **235** |
 | **已知未修复（KNOWN 条目）** | **0** |
-| **总计** | **233** |
+| **总计** | **235** |
 
 | 版本段 | BUG 条数 |
 |--------|---------|
+| v2.22.40 — 完成迭代 = 什么都没做 + 「已完成」被当成没做完（BUG-234~235） (2026-12-11) | 2 |
 | v2.22.39 — 停用了还在给他派活 + 人走了活没人接（BUG-233） (2026-12-11) | 1 |
 | v2.22.38 — 账号生命周期：人怎么离开（BUG-231~232） (2026-12-11) | 2 |
 | v2.22.37 — 功能闭环第三批：项目级可见性（BUG-230） (2026-12-10) | 1 |

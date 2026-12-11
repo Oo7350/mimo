@@ -148,8 +148,49 @@ export function startSprint(id: number) {
   return request.put(`/sprints/${id}/start`);
 }
 
-export function completeSprint(id: number) {
-  return request.put(`/sprints/${id}/complete`);
+/** 完成迭代时的去向（v2.22.40）：不传 = 退回 Backlog */
+export type SprintMoveTo = 'BACKLOG' | 'NEXT' | 'TARGET' | 'KEEP'
+
+export interface CompleteSprintResult {
+  sprintId: number
+  sprintName: string
+  /** 完成时还没做完的（判据同看板：没进终态列） */
+  openIssueCount: number
+  doneIssueCount: number
+  movedIssueCount: number
+  keptIssueCount: number
+  movedTo: string
+  targetSprintId?: number
+  targetSprintName?: string
+  snapshotId?: number
+}
+
+/** 点「完成」之前的预检：还有几个没做完、有没有下一个迭代能接 */
+export interface SprintClosingPreview {
+  sprintId: number
+  sprintName: string
+  openIssueCount: number
+  doneIssueCount: number
+  nextSprintId?: number
+  nextSprintName?: string
+}
+
+export function getClosingPreview(id: number) {
+  return request.get<SprintClosingPreview>(`/sprints/${id}/closing-preview`)
+}
+
+/**
+ * 完成迭代（v2.22.40，BUG-234）。
+ *
+ * 以前这一步只翻状态位、什么都不回报，未完成的工作项**继续挂在已结束的迭代上** ——
+ * 而界面那句确认框写着「完成后未完成的任务将回退到 Backlog」，是句假话。
+ * 现在必须选一个去向（不传按 BACKLOG），接口回报真实条数。
+ */
+export function completeSprint(
+  id: number,
+  payload?: { moveTo?: SprintMoveTo; targetSprintId?: number }
+) {
+  return request.put<CompleteSprintResult>(`/sprints/${id}/complete`, payload ?? {})
 }
 
 export function quickStartSprint(projectId: number) {

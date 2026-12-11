@@ -310,6 +310,9 @@ public class DemoDataService {
             column.setName(COLUMN_NAMES[i]);
             column.setSortOrder(i);
             column.setColor(COLUMN_COLORS[i]);
+            // v2.22.40（BUG-235）：和 ProjectService 是同一个坑 —— 不写这个字段，
+            // 库里的列就靠"列名兜底"活着，按字段判定的地方会读反。演示数据尤其不能反。
+            column.setIsTerminal(com.mimo.util.BoardColumnRules.isTerminalName(COLUMN_NAMES[i]) ? 1 : 0);
             boardColumnMapper.insert(column);
             columns.add(column);
         }

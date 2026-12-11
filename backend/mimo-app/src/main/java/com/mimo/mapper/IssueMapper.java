@@ -131,6 +131,36 @@ public interface IssueMapper extends BaseMapper<Issue> {
     Long countOpenByAssignee(@Param("projectId") Long projectId, @Param("userId") Long userId);
 
     // ═══════════════════════════════════════════════════════════════════
+    // 迭代收场用（v2.22.40 / BUG-234）：一个迭代里"做完/没做完"各几个。
+    //
+    // 判据与本文件其余几处**完全一致**：不在终态列 = 没做完。
+    // 注意这套 SQL 依赖 `board_columns.is_terminal` **有值** —— 模板建的项目列曾经
+    // 全是 NULL（BUG-235），于是「已完成」列上的卡会被算成没做完。
+    // 根因两处都已修：V35 迁移回填 + 建列时写字段；`BoardColumnRules` 的列名兜底
+    // 只留给"别处刚插进来、还没来得及写字段的新行"。
+    // ═══════════════════════════════════════════════════════════════════
+    @Select("""
+        SELECT i.id
+        FROM issues i
+        LEFT JOIN board_columns c ON c.id = i.column_id
+        WHERE i.deleted = 0
+          AND i.sprint_id = #{sprintId}
+          AND (c.is_terminal IS NULL OR c.is_terminal = 0)
+        ORDER BY i.id
+    """)
+    java.util.List<Long> openIssueIdsOfSprint(@Param("sprintId") Long sprintId);
+
+    @Select("""
+        SELECT COUNT(*)
+        FROM issues i
+        LEFT JOIN board_columns c ON c.id = i.column_id
+        WHERE i.deleted = 0
+          AND i.sprint_id = #{sprintId}
+          AND c.is_terminal = 1
+    """)
+    int countDoneIssuesOfSprint(@Param("sprintId") Long sprintId);
+
+    // ═══════════════════════════════════════════════════════════════════
     // 账号生命周期用（v2.22.38）：这个人**在所有项目里**还有多少活。
     // 判据与上面同源（没进终态列 = 没做完），只是不再限定项目 —— 删账号是全局动作。
     // ═══════════════════════════════════════════════════════════════════
