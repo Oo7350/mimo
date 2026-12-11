@@ -34,6 +34,13 @@ class HttpStatusMapperTest {
         EXPECTED.put(ResultCode.CONFLICT.getCode(), 409);
         EXPECTED.put(ResultCode.INTERNAL_ERROR.getCode(), 500);
         EXPECTED.put(ResultCode.SERVICE_UNAVAILABLE.getCode(), 503);
+        // 1xxx：账号生命周期（v2.22.38）
+        EXPECTED.put(ResultCode.USER_LAST_ADMIN.getCode(), 409);
+        EXPECTED.put(ResultCode.USER_OWNS_TEAM.getCode(), 409);
+        EXPECTED.put(ResultCode.USER_OWNS_PROJECT.getCode(), 409);
+        EXPECTED.put(ResultCode.USER_HAS_OPEN_ISSUES.getCode(), 409);
+        EXPECTED.put(ResultCode.USER_DISABLED.getCode(), 403);
+        EXPECTED.put(ResultCode.USER_DELETED.getCode(), 401);
         // 1xxx：冲突类
         EXPECTED.put(ResultCode.USERNAME_EXISTS.getCode(), 409);
         EXPECTED.put(ResultCode.EMAIL_EXISTS.getCode(), 409);

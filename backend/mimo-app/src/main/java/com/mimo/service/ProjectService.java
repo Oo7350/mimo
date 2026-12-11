@@ -1,6 +1,7 @@
 package com.mimo.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.mimo.support.RowCaches;
 import com.mimo.common.BusinessException;
 import com.mimo.common.ResultCode;
@@ -215,6 +216,90 @@ public class ProjectService {
                 .collect(Collectors.toList());
 
         return toVOs(visible);
+    }
+
+    /**
+     * 转交项目负责人（v2.22.38）。
+     *
+     * <p>为什么这一轮必须补它：删除账号时"他还是项目负责人"是**拒绝删除**的理由之一，
+     * 而系统里原本**没有**转交项目的接口 —— 那就等于把一个账号永久钉死在"删不掉"状态。
+     * 一条规则如果要拒绝，就必须同时给出出路，否则就是刁难。
+     *
+     * <p>三个约束：
+     * <ol>
+     *   <li>只有能管这个项目的人（系统管理员 / 现任负责人 / 团队管理员）能转；
+     *       团队管理员要能兜住"负责人已经离职"这种局面。</li>
+     *   <li>接手的人**必须已经在这个项目里**（v2.22.37 起"能不能进项目"看的是项目成员表，
+     *       转给一个不在表里的人，会得到一个连项目都打不开的负责人）。</li>
+     *   <li>新负责人一律成为项目管理员（`ROLE_ADMIN`），旧负责人降为普通成员 ——
+     *       负责人不能"被删掉"，但可以主动交出去。</li>
+     * </ol>
+     */
+    @Transactional
+    public ProjectVO transferOwner(Long projectId, Long newOwnerId, Long operatorId) {
+        Project project = projectMapper.selectById(projectId);
+        if (project == null) throw new BusinessException(ResultCode.PROJECT_NOT_FOUND);
+        if (newOwnerId == null) throw new BusinessException(ResultCode.BAD_REQUEST, "要转交给谁？请选择接手人");
+        if (!accessControlService.isSystemAdmin(operatorId)
+                && !operatorId.equals(project.getOwnerId())
+                && !accessControlService.isTeamAdmin(operatorId, project.getTeamId())) {
+            throw new BusinessException(ResultCode.FORBIDDEN,
+                    "只有系统管理员、现任项目负责人或团队管理员能转交项目");
+        }
+        if (newOwnerId.equals(project.getOwnerId())) {
+            throw new BusinessException(ResultCode.CONFLICT, "他已经是这个项目的负责人了");
+        }
+        User next = userMapper.selectById(newOwnerId);
+        if (next == null) throw new BusinessException(ResultCode.USER_NOT_FOUND, "接手的人不存在（可能已被删除）");
+        if (next.getStatus() != null && !"ACTIVE".equals(next.getStatus())) {
+            throw new BusinessException(ResultCode.CONFLICT,
+                    "「" + next.getUsername() + "」的账号已被停用，不能接手项目");
+        }
+        boolean member = projectMemberMapper.exists(new LambdaQueryWrapper<ProjectMember>()
+                .eq(ProjectMember::getProjectId, projectId).eq(ProjectMember::getUserId, newOwnerId));
+        if (!member) {
+            throw new BusinessException(ResultCode.BAD_REQUEST,
+                    "「" + next.getUsername() + "」还不是这个项目的成员，先把人加进项目再转交");
+        }
+
+        Long oldOwnerId = project.getOwnerId();
+        project.setOwnerId(newOwnerId);
+        projectMapper.updateById(project);
+
+        // 新负责人 → 项目管理员；旧负责人 → 普通成员（人还在项目里，只是不再负责）
+        projectMemberMapper.update(null, new LambdaUpdateWrapper<ProjectMember>()
+                .eq(ProjectMember::getProjectId, projectId)
+                .eq(ProjectMember::getUserId, newOwnerId)
+                .set(ProjectMember::getRole, "ROLE_ADMIN"));
+        if (oldOwnerId != null) {
+            projectMemberMapper.update(null, new LambdaUpdateWrapper<ProjectMember>()
+                    .eq(ProjectMember::getProjectId, projectId)
+                    .eq(ProjectMember::getUserId, oldOwnerId)
+                    .set(ProjectMember::getRole, "ROLE_MEMBER"));
+        }
+        RowCaches.invalidateAll();
+
+        User operator = userMapper.selectById(operatorId);
+        ActivityLog log = new ActivityLog();
+        log.setUserId(operatorId);
+        log.setUsername(operator == null ? "系统" : operator.getUsername());
+        log.setProjectId(projectId);
+        log.setTargetType("PROJECT");
+        log.setTargetId(projectId);
+        log.setAction("TRANSFER_OWNER");
+        log.setDetail("把项目负责人转交给「" + next.getUsername() + "」");
+        activityLogService.save(log);
+
+        notifyMember(newOwnerId, project, "PROJECT_OWNER_TRANSFERRED",
+                "你现在是项目「" + project.getName() + "」的负责人",
+                "项目负责人已经转交给你，你可以管理这个项目的成员和设置。");
+        if (oldOwnerId != null && !oldOwnerId.equals(newOwnerId)) {
+            notifyMember(oldOwnerId, project, "PROJECT_OWNER_TRANSFERRED",
+                    "项目「" + project.getName() + "」的负责人已经转交",
+                    "你不再是这个项目的负责人，但仍然留在项目里。");
+        }
+
+        return toVO(project);
     }
 
     @Transactional

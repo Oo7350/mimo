@@ -22,6 +22,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
@@ -47,14 +48,25 @@ class TeamServiceTest {
     @Mock private ProjectMemberMapper projectMemberMapper;
     @Mock private ProjectService projectService;
     @Mock private RoleService roleService;
+    @Mock private NotificationService notificationService;
 
     private final PresenceService presenceService = new PresenceService();
 
     private TeamService service() {
         return new TeamService(teamMapper, teamMemberMapper, userMapper, activityLogMapper,
-                activityLogService, userLevelMapper, projectMapper, projectMemberMapper, projectService,
+                activityLogService, notificationService, userLevelMapper, projectMapper, projectMemberMapper,
+                projectService,
                 new AccessControlService(roleService, userMapper, teamMemberMapper),
                 presenceService);
+    }
+
+    private User adminUser(long id) {
+        User u = new User();
+        u.setId(id);
+        u.setUsername("sysadmin");
+        u.setRole("ROLE_ADMIN");
+        u.setStatus("ACTIVE");
+        return u;
     }
 
     private Team teamOwnedBy(long ownerId) {
@@ -105,16 +117,31 @@ class TeamServiceTest {
     }
 
     @Test
-    void onlyOwnerCanDeleteTeam() {
+    void onlyOwnerOrSystemAdminCanDeleteTeam() {
         when(teamMapper.selectById(7L)).thenReturn(teamOwnedBy(1L));
 
         assertThatThrownBy(() -> service().deleteTeam(7L, 2L))
                 .isInstanceOf(BusinessException.class)
-                .hasMessageContaining("仅团队所有者");
+                .hasMessageContaining("只有群主或系统管理员");
 
         // 非所有者连项目都不该碰
         verify(projectService, never()).deleteProject(anyLong(), any());
         verify(teamMapper, never()).deleteById(anyLong());
+    }
+
+    /**
+     * v2.22.38：群主离职/被停用之后，团队不能变成"谁都动不了"的孤岛。
+     * 系统管理员必须能兜底接管 —— 这正是"删账号先说'先转交团队'"那条规则的前提。
+     */
+    @Test
+    void systemAdminCanTakeOverTeamHeDoesNotOwn() {
+        when(teamMapper.selectById(7L)).thenReturn(teamOwnedBy(1L));
+        // 旧字段 ROLE_ADMIN 就能短路成"系统管理员"，不必再去查 RBAC 两张表
+        when(userMapper.selectById(2L)).thenReturn(adminUser(2L));
+        when(projectMapper.selectList(any())).thenReturn(List.of());
+
+        assertThatCode(() -> service().deleteTeam(7L, 2L)).doesNotThrowAnyException();
+        verify(teamMapper).deleteById(7L);
     }
 
     @Test

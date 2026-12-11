@@ -43,6 +43,10 @@ public final class HttpStatusMapper {
             // ---- 1xxx 业务码：按语义归类 ----
             case 1001: // 用户名已存在
             case 1002: // 邮箱已被注册
+            case 1009: // 最后一个可用的系统管理员不能停用/删除
+            case 1010: // 他还是团队群主，得先转交
+            case 1011: // 他还是项目负责人，得先转交
+            case 1012: // 他手上还有未完成工作项，要带 force
             case 1102: // 团队名称已存在
             case 1104: // 已是团队成员
             case 1402: // Sprint 日期冲突
@@ -59,8 +63,10 @@ public final class HttpStatusMapper {
             case 1004: // 密码错误
             case 1005: // Token 已过期
             case 1006: // Token 无效
+            case 1008: // 账号已被删除（身份不存在了）
                 return 401;
 
+            case 1007: // 账号已被停用（人还在，只是不许进）
             case 1103: // 非团队管理员
             case 1202: // 非项目成员
                 return 403;

@@ -45,6 +45,19 @@ public final class RowCaches {
                 () -> mapper.selectById(id));
     }
 
+    /**
+     * 用户按 id 取（v2.22.38）。
+     *
+     * <p>认证过滤器每个请求都要看一次账号状态；Controller/Service 里通常还要再取一次
+     * （拿用户名写审计、拼 VO）。不缓存的话每个请求白查一次 —— 这就是本类存在的理由。
+     * 注意：逻辑删除的用户这里返回 null（`@TableLogic` 让 selectById 自带 `deleted = 0`）。
+     */
+    public static com.mimo.entity.User user(com.mimo.mapper.UserMapper mapper, Long id) {
+        if (id == null) return null;
+        return RequestScopedCache.get(RequestScopedCache.Namespace.ROW, "user:" + id,
+                () -> mapper.selectById(id));
+    }
+
     /** 工作项按 id 取 */
     public static Issue issue(IssueMapper mapper, Long id) {
         if (id == null) return null;

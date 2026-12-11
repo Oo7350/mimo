@@ -227,6 +227,9 @@ const adminNavGroup = {
   key: 'settings',
   label: '设置',
   items: [
+    // 账号管理（v2.22.38）：停用 / 恢复 / 删除账号。anyManager —— 团队管理员能管自己团队里的人，
+    // 但没有任何一个权限码能表达这件事，只按码藏就变成"后端放行、前端没入口"。
+    { label: '账号管理', path: '/admin/users', icon: 'nav-team', anyManager: true },
     { label: '等级管理', path: '/admin/levels', icon: 'nav-level', perm: 'level.manage' },
     { label: '角色权限', path: '/admin/roles', icon: 'nav-role', perm: 'role.manage' },
     // anyManager：团队管理员（adminScope=TEAM）没有 approval.manage 权限码，但后端允许他
@@ -260,7 +263,7 @@ const adminLabel = computed(() => userStore.managerLabel)
 const adminNavItems = computed(() =>
   adminNavGroup.items.filter(
     (item) =>
-      permissionStore.has(item.perm) ||
+      (!!item.perm && permissionStore.has(item.perm)) ||
       isLegacyAdmin.value ||
       // 管理员 ∪ 团队管理员都能进的页面（后端已按团队授权），菜单别把它藏起来
       ((item as { anyManager?: boolean }).anyManager === true && userStore.isManager)

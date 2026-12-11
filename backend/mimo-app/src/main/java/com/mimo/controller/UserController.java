@@ -8,6 +8,8 @@ import com.mimo.dto.UserDTO.*;
 import com.mimo.entity.User;
 import com.mimo.mapper.UserMapper;
 import com.mimo.service.AccessControlService;
+import com.mimo.service.UserAdminService;
+import com.mimo.dto.UserAdminDTO.DeleteSelfRequest;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -29,6 +31,8 @@ public class UserController {
      * 前端看不到旧字段兜底，自己算会算错，所以结论由后端给。
      */
     private final AccessControlService accessControlService;
+    /** 自助注销（v2.22.38）：本人 + 密码确认，规则与后台删除完全一致 */
+    private final UserAdminService userAdminService;
 
     @GetMapping("/profile")
     public Result<ProfileVO> profile(Authentication auth) {
@@ -105,6 +109,22 @@ public class UserController {
             return vo;
         }).collect(Collectors.toList());
         return Result.success(list);
+    }
+
+    /**
+     * 注销我的账号（v2.22.38）。不可恢复。
+     *
+     * <p>规则和后台删除同一套（群主 / 项目负责人 / 手上有活 都要先处理），
+     * 否则"管理员删得掉、我自己删不掉"就是另一套口径。
+     */
+    @DeleteMapping("/account")
+    public Result<com.mimo.dto.UserAdminDTO.DeleteUserResult> deleteMyAccount(
+            @RequestBody DeleteSelfRequest request, Authentication auth) {
+        Long userId = getLongPrincipal(auth);
+        boolean force = request != null && request.isForce();
+        String password = request == null ? null : request.getPassword();
+        com.mimo.dto.UserAdminDTO.DeleteUserResult r = userAdminService.deleteSelf(userId, password, force);
+        return Result.success("账号已注销", r);
     }
 
     private Long getLongPrincipal(Authentication auth) {

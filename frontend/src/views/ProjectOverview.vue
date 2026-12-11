@@ -215,7 +215,8 @@
             <div>
               <h3 class="members__title">项目成员<span class="members__count">{{ projectMembers.length }}</span></h3>
               <p class="members__hint">
-                成员名单决定了「能被指派给谁」。移除之后他仍在团队里，但不能再接这个项目的活。
+                成员名单决定了「谁能进这个项目」。移除之后他仍在团队里，但进不来这个项目 ——
+                看板、工作项、迭代一律打不开（v2.22.37 起项目类接口按成员名单放行）。
               </p>
             </div>
             <el-button v-if="canManageMembers" type="primary" @click="openAddMember">
@@ -271,7 +272,18 @@
                   type="danger"
                   @click="askRemoveMember(row)"
                 >移除</el-button>
-                <span v-if="row.owner" class="members__owner-tip">负责人不能移除</span>
+                <template v-if="row.owner">
+                  <!-- 「为什么没有移除按钮」这句话必须留着：v2.22.38 加了转交入口，
+                       但"负责人不能移除"仍然是事实，撤掉这句等于让人以为按钮被藏了 -->
+                  <span class="members__owner-tip">负责人不能移除</span>
+                  <el-button
+                    v-if="canManageMembers"
+                    size="small"
+                    text
+                    type="warning"
+                    @click="openTransferOwner(row)"
+                  >转交负责人</el-button>
+                </template>
               </template>
             </el-table-column>
           </el-table>
@@ -353,6 +365,36 @@
         <el-button type="primary" :loading="addMemberBusy" @click="submitAddMember">添加</el-button>
       </template>
     </el-dialog>
+
+    <!--
+      转交项目负责人（v2.22.38）。为什么必须有这个弹窗：删除账号时"他还是项目负责人"是
+      **拒绝删除**的理由，而后端原本没有转交项目的接口 —— 那就等于把一个账号永久钉死在"删不掉"。
+      一条规则要拒绝，就必须同时给出出路。
+    -->
+    <el-dialog v-model="showTransferOwner" title="转交项目负责人" width="520px" append-to-body>
+      <el-alert type="warning" :closable="false" style="margin-bottom: 12px">
+        转交之后，你就是这个项目的普通成员（还在项目里），接手的人成为负责人 + 项目管理员。
+      </el-alert>
+      <el-form label-width="88px">
+        <el-form-item label="接手人">
+          <el-select v-model="transferTo" filterable placeholder="从项目成员里选一个人" style="width: 100%">
+            <el-option
+              v-for="m in transferCandidates"
+              :key="m.userId"
+              :label="m.username"
+              :value="m.userId"
+            />
+          </el-select>
+          <p v-if="transferCandidates.length === 0" class="members__empty-hint">
+            项目里还没有别的成员。先把人加进项目，再转交给他。
+          </p>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="showTransferOwner = false">取消</el-button>
+        <el-button type="primary" :loading="transferBusy" @click="submitTransferOwner">确认转交</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -369,6 +411,8 @@ import {
   updateProjectMemberRole,
   type ProjectMemberVO,
 } from "@/api/project"
+// 转交负责人（v2.22.38）：和"账号删除"共用同一个接口，放在 user-admin 里
+import { transferProjectOwner } from "@/api/user-admin"
 import { getSprints, getBurndown } from "@/api/sprint"
 import request from "@/api/request"
 import { avatarGradient } from "@/utils/color"
@@ -637,6 +681,51 @@ const teamMembers = ref<any[]>([])
 const showAddMember = ref(false)
 const addMemberBusy = ref(false)
 const addMemberForm = ref<{ userId: number | null; role: string }>({ userId: null, role: "ROLE_MEMBER" })
+
+// 转交负责人（v2.22.38）
+const showTransferOwner = ref(false)
+const transferBusy = ref(false)
+const transferTo = ref<number | null>(null)
+/** 接手人必须**已经在这个项目里** —— 转给不在成员表里的人，等于造出一个打不开项目的负责人 */
+const transferCandidates = computed(() =>
+  projectMembers.value.filter((m) => m.userId !== ownerId.value)
+)
+
+function openTransferOwner(row: ProjectMemberVO) {
+  transferTo.value = null
+  showTransferOwner.value = true
+  // row 只用来"确认点的是负责人"，实际候选从成员名单里算
+  if (!row.owner) ElMessage.warning("这一行不是负责人")
+}
+
+async function submitTransferOwner() {
+  if (!transferTo.value) {
+    ElMessage.warning("先选一个接手的人")
+    return
+  }
+  const who = projectMembers.value.find((m) => m.userId === transferTo.value)?.username || ""
+  try {
+    await ElMessageBox.confirm(
+      `确认把项目负责人转交给「${who}」吗？他会成为负责人 + 项目管理员，你变成普通成员。`,
+      "转交负责人",
+      { type: "warning", confirmButtonText: "转交", cancelButtonText: "再想想" }
+    )
+  } catch {
+    return
+  }
+  transferBusy.value = true
+  try {
+    const res = await transferProjectOwner(Number(projectId), transferTo.value)
+    ElMessage.success((res as any).message || "已转交")
+    showTransferOwner.value = false
+    await loadProjectMembers()
+    fetchData().then(() => nextTick(renderCharts))
+  } catch (e: any) {
+    if (!e?.mimoHandled) ElMessage.error(e?.response?.data?.message || "转交失败")
+  } finally {
+    transferBusy.value = false
+  }
+}
 
 /** 能不能管成员：系统管理员 / 项目负责人 / 项目管理员 / 团队管理员（和后端 isProjectAdmin 同口径）。 */
 const canManageMembers = computed(() => {

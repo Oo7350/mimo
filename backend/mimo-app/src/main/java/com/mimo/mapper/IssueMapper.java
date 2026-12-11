@@ -130,6 +130,31 @@ public interface IssueMapper extends BaseMapper<Issue> {
     """)
     Long countOpenByAssignee(@Param("projectId") Long projectId, @Param("userId") Long userId);
 
+    // ═══════════════════════════════════════════════════════════════════
+    // 账号生命周期用（v2.22.38）：这个人**在所有项目里**还有多少活。
+    // 判据与上面同源（没进终态列 = 没做完），只是不再限定项目 —— 删账号是全局动作。
+    // ═══════════════════════════════════════════════════════════════════
+    @Select("""
+        SELECT COUNT(*)
+        FROM issues i
+        LEFT JOIN board_columns c ON c.id = i.column_id
+        WHERE i.deleted = 0
+          AND i.assignee_id = #{userId}
+          AND (c.is_terminal IS NULL OR c.is_terminal = 0)
+    """)
+    Long countOpenByAssigneeGlobal(@Param("userId") Long userId);
+
+    /** 把他在**所有项目里**未完成的工作项改成「未指派」（删除账号时用，返回改了行数）。 */
+    @Update("""
+        UPDATE issues i
+        LEFT JOIN board_columns c ON c.id = i.column_id
+        SET i.assignee_id = NULL
+        WHERE i.deleted = 0
+          AND i.assignee_id = #{userId}
+          AND (c.is_terminal IS NULL OR c.is_terminal = 0)
+    """)
+    int clearAssigneeOfOpenIssuesGlobal(@Param("userId") Long userId);
+
     /** 把某人在这项目里未完成的工作项改成「未指派」（移除成员时用，返回改了行数）。 */
     @Update("""
         UPDATE issues i

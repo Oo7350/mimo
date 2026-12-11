@@ -1,5 +1,8 @@
 package com.mimo.config;
 
+import com.mimo.entity.User;
+import com.mimo.mapper.UserMapper;
+import com.mimo.support.RowCaches;
 import com.mimo.util.JwtUtil;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -25,6 +28,7 @@ import java.util.Collections;
 public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
     private final JwtUtil jwtUtil;
+    private final UserMapper userMapper;
     @Autowired(required = false)
     private StringRedisTemplate redisTemplate;
 
@@ -39,8 +43,9 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
     @Value("${mimo.security.single-device-login:false}")
     private boolean singleDeviceLogin;
 
-    public JwtAuthenticationFilter(JwtUtil jwtUtil) {
+    public JwtAuthenticationFilter(JwtUtil jwtUtil, UserMapper userMapper) {
         this.jwtUtil = jwtUtil;
+        this.userMapper = userMapper;
     }
 
     @Override
@@ -64,6 +69,24 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                             response.getWriter().write("{\"code\":401,\"message\":\"账号已在其他设备登录\"}");
                             return;
                         }
+                    }
+
+                    // 账号生命周期（v2.22.38）：停用 / 删除必须**下一次请求就生效**。
+                    // 放在这里而不是各 Controller 里：一个地方管住全部入口（含 WebSocket 握手前的 HTTP 请求）。
+                    // 每请求只多一次按 id 查（RowCaches 去重，Controller/Service 再取同一个人不再查库）。
+                    User account = RowCaches.user(userMapper, userId);
+                    if (account == null) {
+                        writeError(response, HttpServletResponse.SC_UNAUTHORIZED, 1008,
+                                "账号不存在或已被删除，请重新登录");
+                        return;
+                    }
+                    if (!"ACTIVE".equals(account.getStatus())) {
+                        String reason = account.getDisabledReason();
+                        writeError(response, HttpServletResponse.SC_FORBIDDEN, 1007,
+                                "账号已被停用"
+                                        + (reason == null || reason.isBlank() ? "" : "：" + reason)
+                                        + "。请联系管理员恢复后再试");
+                        return;
                     }
 
                     String username = jwtUtil.getUsername(token);
@@ -92,6 +115,32 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         }
 
         filterChain.doFilter(request, response);
+    }
+
+    /** 统一写一个错误 JSON。{@code extra} 里可能有用户填的原因，必须转义，否则引号会撕开 JSON。 */
+    private void writeError(HttpServletResponse response, int status, int code, String message)
+            throws IOException {
+        response.setStatus(status);
+        response.setContentType("application/json;charset=UTF-8");
+        response.getWriter().write("{\"code\":" + code + ",\"message\":\"" + jsonEscape(message) + "\"}");
+    }
+
+    static String jsonEscape(String s) {
+        if (s == null) return "";
+        StringBuilder sb = new StringBuilder(s.length() + 8);
+        for (char c : s.toCharArray()) {
+            switch (c) {
+                case '"': sb.append("\\\""); break;
+                case '\\': sb.append("\\\\"); break;
+                case '\n': sb.append("\\n"); break;
+                case '\r': sb.append("\\r"); break;
+                case '\t': sb.append("\\t"); break;
+                default:
+                    if (c < 0x20) sb.append(String.format("\\u%04x", (int) c));
+                    else sb.append(c);
+            }
+        }
+        return sb.toString();
     }
 
     private String extractToken(HttpServletRequest request) {

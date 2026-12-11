@@ -76,7 +76,11 @@ const loading = ref(false)
 const route = useRoute()
 const router = useRouter()
 onMounted(() => {
-  if (route.query.expired) {
+  if (route.query.disabled) {
+    // v2.22.38：账号被停用 —— 和"登录过期"不是一回事，别用同一句话糊过去
+    ElMessage.error("账号已被停用，请联系管理员恢复后再登录")
+    router.replace({ path: "/login" })
+  } else if (route.query.expired) {
     ElMessage.warning("登录已过期，请重新登录")
     router.replace({ path: "/login" })
   }

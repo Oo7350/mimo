@@ -104,6 +104,18 @@ request.interceptors.response.use(
             window.location.replace("/login?expired=1");
           }
         }
+      } else if (status === 403 && error.response.data?.code === 1007) {
+        // 账号被停用（v2.22.38）：他不是"没权限点这个按钮"，而是"整个账号进不来了"。
+        // 留在页面上只会看到每个请求都弹一句"账号已被停用"，所以清掉登录态回登录页，
+        // 由登录页说明原因（?disabled=1）。和 401 那套一样整页跳，避免路由守卫把 /login 挡回去。
+        localStorage.removeItem("token");
+        localStorage.removeItem("user");
+        if (Date.now() - kickedAt > 2000) {
+          kickedAt = Date.now();
+          if (window.location.pathname !== "/login") {
+            window.location.replace("/login?disabled=1");
+          }
+        }
       } else if (status === 403) {
         ElMessage.error(serverMsg || "无操作权限");
       } else if (status >= 500) {

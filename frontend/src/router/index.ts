@@ -152,6 +152,15 @@ const routes: RouteRecordRaw[] = [
         component: () => import("@/views/ApprovalList.vue"),
       },
       {
+        // 账号管理（v2.22.38）：系统管理员管全部，团队管理员管自己团队里的人 —— 与后端同口径。
+        // 所以这里用 requiresManager（adminScope != NONE），不绑具体权限码：
+        // 团队管理员没有 user.manage 这类码，绑码就等于"有功能、没入口"（v2.22.30 / BUG-207 的老坑）。
+        path: "admin/users",
+        name: "UserManage",
+        component: () => import("@/views/UserManage.vue"),
+        meta: { requiresManager: true },
+      },
+      {
         path: "admin/roles",
         name: "RoleManage",
         component: () => import("@/views/RoleManage.vue"),
@@ -204,6 +213,17 @@ router.beforeEach(async (to, _from, next) => {
   if (!requiresAuth && userStore.token) {
     next({ name: "Dashboard" });
     return;
+  }
+
+  // 管理能力检查（v2.22.38）：只看后端给的 adminScope，不自己拼权限码 ——
+  // 团队管理员有"管账号"的能力却没有对应权限码，按码判就会把他挡在自己的页面外面。
+  if (to.meta.requiresManager) {
+    if (!userStore.userInfo) await userStore.fetchUserInfo();
+    if (!userStore.isManager) {
+      ElMessage.error("只有管理员或团队管理员能打开这一页");
+      next({ name: "Dashboard" });
+      return;
+    }
   }
 
   // 权限码检查

@@ -124,6 +124,18 @@ public class ProjectController {
     /**
      * 更新项目名称/描述（仅团队管理员）
      */
+    /**
+     * 转交项目负责人（v2.22.38）。删除账号时"他还是项目负责人"是拒绝删除的理由，
+     * 所以必须同时提供出路 —— 否则账号就被永久钉死在"删不掉"。
+     */
+    @PutMapping("/{projectId}/transfer-owner")
+    public Result<ProjectVO> transferOwner(@PathVariable Long projectId,
+                                           @RequestParam Long newOwnerId,
+                                           Authentication auth) {
+        return Result.success("已转交项目负责人",
+                projectService.transferOwner(projectId, newOwnerId, getLongPrincipal(auth)));
+    }
+
     @PutMapping("/{projectId}")
     public Result<ProjectVO> updateProject(@PathVariable Long projectId,
                                            @Valid @RequestBody UpdateRequest request,

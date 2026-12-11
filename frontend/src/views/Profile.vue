@@ -310,13 +310,45 @@
           </div>
         </div>
       </div>
+
+      <!--
+        注销账号（v2.22.38）。为什么放在"个人设置"最底下、还要输一遍密码：
+        这是个不可恢复的动作，得让人"特意走下来 + 手打一遍密码"，
+        而不是在某个下拉菜单里一点就没了。
+        前置规则和后台删除完全一致（群主 / 项目负责人 / 手上有活），后端说了算，这里只负责讲清楚。
+      -->
+      <div class="danger-zone">
+        <h3 class="danger-zone__title">注销账号</h3>
+        <p class="danger-zone__text">
+          注销后你无法再登录：团队成员/项目成员关系、角色授权、通知都会被清掉；
+          你写过的评论、工时、聊天和审计记录会保留（显示为已删除用户）。
+          <b>这一步不可恢复。</b>
+          如果你还是某个团队的群主或某个项目的负责人，需要先转交出去。
+        </p>
+        <el-button type="danger" plain @click="openDeleteAccount">注销我的账号</el-button>
+      </div>
     </main>
   </div>
+
+  <el-dialog v-model="showDeleteAccount" title="注销我的账号" width="480px" append-to-body>
+    <el-alert type="error" :closable="false" style="margin-bottom: 12px">
+      这一步不可恢复。输入的密码用来确认"是你本人在操作"。
+    </el-alert>
+    <el-form label-width="72px" @submit.prevent>
+      <el-form-item label="登录密码">
+        <el-input v-model="deletePassword" type="password" show-password placeholder="当前账号的密码" />
+      </el-form-item>
+    </el-form>
+    <template #footer>
+      <el-button @click="showDeleteAccount = false">再想想</el-button>
+      <el-button type="danger" :loading="deleteBusy" @click="confirmDeleteAccount">确认注销</el-button>
+    </template>
+  </el-dialog>
 </template>
 
 <script setup lang="ts">
 import { ref, reactive, computed, onMounted } from "vue"
-import { ElMessage } from "element-plus"
+import { ElMessage, ElMessageBox } from "element-plus"
 import {
   Moon, Sunny, Camera, User, Lock, Message, Calendar,
   UserFilled, Key, InfoFilled, Clock, Bell, Box,
@@ -324,6 +356,7 @@ import {
   TrendCharts, Timer
 } from "@element-plus/icons-vue"
 import { getUserProfile, updateUserProfile, changePassword } from "@/api/user"
+import { deleteMyAccount } from "@/api/user-admin"
 import { getMyLevel } from "@/api/user-level"
 import request from "@/api/request"
 import { useAppStore } from "@/store/app"
@@ -358,6 +391,51 @@ const indicatorStyle = computed(() => {
   const idx = tabs.findIndex(t => t.key === activeTab.value)
   return { transform: `translateX(${idx * 100}%)` }
 })
+
+// 注销账号（v2.22.38）
+const showDeleteAccount = ref(false)
+const deletePassword = ref("")
+const deleteBusy = ref(false)
+
+function openDeleteAccount() {
+  deletePassword.value = ""
+  showDeleteAccount.value = true
+}
+
+/**
+ * 注销是两段式：先按"不强制"发一次，后端若因为"手上还有 N 个未完成工作项"拒绝（409），
+ * 就用**它自己返回的数字**再问一次 —— 数字必须来自后端，前端猜一个就是在骗人。
+ * 成功后清掉本地登录态、整页回登录页（和"会话过期"同一套处理，避免路由守卫把 /login 挡回去）。
+ */
+async function confirmDeleteAccount() {
+  if (!deletePassword.value) {
+    ElMessage.warning("请输入登录密码")
+    return
+  }
+  deleteBusy.value = true
+  try {
+    try {
+      await deleteMyAccount(deletePassword.value, false)
+    } catch (e: any) {
+      const msg: string = e?.response?.data?.message || ""
+      if (!msg.includes("未完成的工作项")) throw e
+      await ElMessageBox.confirm(msg, "还有未完成的工作项", {
+        confirmButtonText: "把这些工作项改为未指派并注销",
+        cancelButtonText: "取消",
+        type: "warning",
+      })
+      await deleteMyAccount(deletePassword.value, true)
+    }
+    ElMessage.success("账号已注销，正在退出…")
+    localStorage.removeItem("token")
+    localStorage.removeItem("user")
+    setTimeout(() => window.location.replace("/login"), 800)
+  } catch (e: any) {
+    if (!e?.mimoHandled) ElMessage.error(e?.response?.data?.message || "注销失败")
+  } finally {
+    deleteBusy.value = false
+  }
+}
 
 // Stats (mock data - replace with real API calls later)
 const stats = reactive({
@@ -532,7 +610,16 @@ function formatRelativeTime(dateStr?: string): string {
 onMounted(fetchProfile)
 </script>
 
-<style scoped lang="scss">
+<style scoped>
+.danger-zone {
+  margin-top: 24px;
+  padding: 16px 18px;
+  border: 1px solid var(--el-color-danger-light-5);
+  border-radius: 10px;
+  background: var(--el-color-danger-light-9);
+}
+.danger-zone__title { margin: 0 0 6px; font-size: 15px; color: var(--el-color-danger); }
+.danger-zone__text { margin: 0 0 12px; font-size: 13px; line-height: 1.7; color: var(--el-text-color-regular); }
 .profile-page {
   display: flex;
   gap: 28px;
