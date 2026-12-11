@@ -21,4 +21,18 @@ public class Sprint {
     private LocalDateTime createdAt;
     @TableField(fill = FieldFill.INSERT_UPDATE)
     private LocalDateTime updatedAt;
+
+    /**
+     * 软删标记（v2.22.41，回收站）。
+     *
+     * <p>迭代以前是**硬删**（删完连燃尽快照、交付快照一起砍），删错了没有任何退路。
+     * 加上 {@code @TableLogic} 之后 BaseMapper 的所有查询自动只看 {@code deleted = 0}，
+     * 于是"删掉的迭代"从业务视角彻底消失、从回收站视角还能找回来。
+     */
+    @TableLogic
+    private Integer deleted;
+
+    private LocalDateTime deletedAt;
+
+    private Long deletedBy;
 }

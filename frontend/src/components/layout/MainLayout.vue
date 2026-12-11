@@ -230,6 +230,10 @@ const adminNavGroup = {
     // 账号管理（v2.22.38）：停用 / 恢复 / 删除账号。anyManager —— 团队管理员能管自己团队里的人，
     // 但没有任何一个权限码能表达这件事，只按码藏就变成"后端放行、前端没入口"。
     { label: '账号管理', path: '/admin/users', icon: 'nav-team', anyManager: true },
+    // 回收站（v2.22.41）：不加任何可见性条件 —— 项目负责人要能进来恢复自己删掉的东西，
+    // 而他不是"管理员"。列出来的范围由后端按身份裁（管理员看全部 / 团队管理员看自己团队 /
+    // 其余人只看自己是负责人的），所以普通成员进来看到空列表是**对的**，不是漏权限。
+    { label: '回收站', path: '/admin/recycle-bin', icon: 'nav-trash' },
     { label: '等级管理', path: '/admin/levels', icon: 'nav-level', perm: 'level.manage' },
     { label: '角色权限', path: '/admin/roles', icon: 'nav-role', perm: 'role.manage' },
     // anyManager：团队管理员（adminScope=TEAM）没有 approval.manage 权限码，但后端允许他

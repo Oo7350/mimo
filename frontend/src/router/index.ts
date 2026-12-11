@@ -161,6 +161,15 @@ const routes: RouteRecordRaw[] = [
         meta: { requiresManager: true },
       },
       {
+        // 回收站（v2.22.41）：**不绑权限码**。
+        // 理由：能恢复的人不只是管理员 —— 项目负责人也能恢复自己项目的项目/迭代/工作项，
+        // 而"负责人"这个身份没有任何一个权限码能表达（v2.22.30 / BUG-207 的老坑：
+        // 菜单按码藏 = 有功能、没入口）。彻底删除的权限在后端判，前端只是别给点不动的按钮。
+        path: "admin/recycle-bin",
+        name: "RecycleBin",
+        component: () => import("@/views/RecycleBin.vue"),
+      },
+      {
         path: "admin/roles",
         name: "RoleManage",
         component: () => import("@/views/RoleManage.vue"),

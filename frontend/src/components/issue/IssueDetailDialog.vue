@@ -996,7 +996,7 @@ async function handleSave() {
 
 async function handleDelete() {
   try {
-    await ElMessageBox.confirm('确定要删除此任务吗？删除后不可恢复。', '确认删除', {
+    await ElMessageBox.confirm('确定要删除此任务吗？删除后会先落到「回收站」，在那里可以恢复。', '确认删除', {
       confirmButtonText: '确定删除',
       cancelButtonText: '取消',
       type: 'warning'

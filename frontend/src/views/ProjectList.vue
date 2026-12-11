@@ -104,11 +104,15 @@ async function fetchProjects() {
 
 async function handleDelete(p: any) {
   try {
-    await ElMessageBox.confirm(`确定删除项目「${p.name}」？此操作不可恢复。`, '确认删除', {
-      confirmButtonText: '确定删除',
-      cancelButtonText: '取消',
-      type: 'warning',
-    })
+    await ElMessageBox.confirm(
+      `确定删除项目「${p.name}」？它名下的工作项和迭代会一起进「回收站」，在那里可以整份恢复。`,
+      '确认删除',
+      {
+        confirmButtonText: '确定删除',
+        cancelButtonText: '取消',
+        type: 'warning',
+      }
+    )
 
     // 非管理员需要走审批流程
     if (!isAdmin()) {

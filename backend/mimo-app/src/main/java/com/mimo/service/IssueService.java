@@ -510,8 +510,16 @@ public class IssueService {
         actLog.setTargetType("ISSUE");
         actLog.setTargetId(issue.getId());
         actLog.setAction("DELETE");
-        actLog.setDetail("删除了" + typeLabel(issue.getType()) + " " + issue.getIssueKey());
+        actLog.setDetail("删除了" + typeLabel(issue.getType()) + " " + issue.getIssueKey() + "（可在回收站恢复）");
         activityLogService.save(actLog);
+
+        // v2.22.41：@TableLogic 只会把 deleted 置 1，**不写时间和人**。
+        // 没有这两个字段，回收站连"这张卡是谁什么时候删的"都说不出来，
+        // 也没法在恢复项目时区分"那次删除带走的卡"和"用户早先单独删掉的卡"。
+        issueMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<Issue>()
+                .eq("id", issueId)
+                .set("deleted_at", java.time.LocalDateTime.now())
+                .set("deleted_by", operatorId));
 
         // 清理关联数据：评论、附件、标签
         try {

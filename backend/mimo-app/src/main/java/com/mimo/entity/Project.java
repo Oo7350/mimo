@@ -22,4 +22,10 @@ public class Project {
     private LocalDateTime updatedAt;
     @TableLogic
     private Integer deleted;
+
+    /** 删除时间（v2.22.41 回收站）：没有它，回收站连"还剩几天"都说不出来。 */
+    private LocalDateTime deletedAt;
+
+    /** 谁删的（同一次删除会给名下的工作项/迭代盖同一个时间戳，恢复时按它精确还原）。 */
+    private Long deletedBy;
 }

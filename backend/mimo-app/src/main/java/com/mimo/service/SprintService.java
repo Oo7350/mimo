@@ -279,7 +279,8 @@ public class SprintService {
      * <ul>
      *   <li>**进行中（ACTIVE）的迭代不能直接删** —— 先点「完成」把它收掉，再删（完成会把未完成的卡退回 Backlog）；</li>
      *   <li>迭代里还有工作项时**默认拒绝**，并把数量说出来；确认 {@code force} 才继续，那些工作项退回 Backlog；</li>
-     *   <li>连带删掉它的燃尽快照与交付日快照（否则 `sprint_id` 指向不存在的行，体检脚本会报孤儿）；</li>
+     *   <li>**保留**燃尽快照与交付日快照（v2.22.41 改）：迭代现在是**软删**，恢复回来还得是原来那个迭代，
+     *       而不是一个没有历史的空壳；真要抹掉它们由回收站的"彻底删除"来做；</li>
      *   <li>操作日志记一条，写明"工作项 N 个已退回 Backlog"。</li>
      * </ul>
      */
@@ -315,15 +316,20 @@ public class SprintService {
                     .set("sprint_id", null));
         }
 
-        snapshotMapper.delete(new LambdaQueryWrapper<BurndownSnapshot>()
-                .eq(BurndownSnapshot::getSprintId, sprintId));
-        deliveryDailySnapshotMapper.delete(new LambdaQueryWrapper<DeliveryDailySnapshot>()
-                .eq(DeliveryDailySnapshot::getSprintId, sprintId));
-        sprintMapper.deleteById(sprintId);
+        // v2.22.41：从"硬删"改成"打墓碑"。以前这一步连燃尽快照、交付日快照一起砍，
+        // 删错了没有任何退路（迭代根本没有墓碑字段，补接口也救不回来）。
+        // 现在只盖章，快照留着 —— 回收站恢复回来还是原来那个迭代。
+        java.time.LocalDateTime now = java.time.LocalDateTime.now();
+        sprintMapper.update(null, new UpdateWrapper<Sprint>()
+                .eq("id", sprintId)
+                .set("deleted", 1)
+                .set("deleted_at", now)
+                .set("deleted_by", operatorId));
         RowCaches.invalidateAll();
 
         writeSprintActivity(sprint, operatorId, "DELETE",
-                "删除迭代「" + name + "」（工作项 " + total + " 个，退回 Backlog " + detached + " 个）");
+                "删除迭代「" + name + "」（工作项 " + total + " 个，退回 Backlog " + detached
+                        + " 个；可在回收站恢复）");
 
         return new DeleteSprintResult(name, total, detached);
     }

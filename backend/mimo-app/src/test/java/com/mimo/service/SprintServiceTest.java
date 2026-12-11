@@ -124,6 +124,7 @@ class SprintServiceTest {
                 .hasMessageContaining("完成");
 
         verify(sprintMapper, never()).deleteById(any(Long.class));
+        verify(sprintMapper, never()).update(any(), any());
         verify(issueMapper, never()).update(any(), any());
     }
 
@@ -143,7 +144,7 @@ class SprintServiceTest {
     }
 
     @Test
-    void 强制删除会把工作项退回Backlog_并清掉两份快照() {
+    void 强制删除会把工作项退回Backlog_迭代只打墓碑快照留着() {
         when(sprintMapper.selectById(4L)).thenReturn(sprint("PLANNING"));
         when(issueMapper.selectCount(any())).thenReturn(3L);
         when(issueMapper.update(any(), any())).thenReturn(3);
@@ -154,10 +155,13 @@ class SprintServiceTest {
         assertThat(result.getIssueCount()).isEqualTo(3);
         assertThat(result.getDetachedIssueCount()).isEqualTo(3);
         assertThat(result.getSprintName()).isEqualTo("Sprint 1");
-        verify(issueMapper).update(any(), any());
-        verify(snapshotMapper).delete(any());                 // 燃尽快照
-        verify(deliveryDailySnapshotMapper).delete(any());     // 交付日快照
-        verify(sprintMapper).deleteById(4L);
+        verify(issueMapper).update(any(), any());              // 工作项退回 Backlog（sprint_id = NULL）
+        verify(sprintMapper).update(any(), any());             // 迭代：打墓碑（deleted / deleted_at / deleted_by）
+        // v2.22.41：删迭代以前会连燃尽快照、交付日快照一起砍，删错了没有任何退路。
+        // 现在只软删，快照留着 —— 回收站恢复回来还得是原来那个迭代。
+        verify(snapshotMapper, never()).delete(any());
+        verify(deliveryDailySnapshotMapper, never()).delete(any());
+        verify(sprintMapper, never()).deleteById(any(Long.class));
     }
 
     @Test
@@ -170,13 +174,16 @@ class SprintServiceTest {
 
         assertThat(result.getDetachedIssueCount()).isZero();
         verify(issueMapper, never()).update(any(), any());
-        verify(sprintMapper).deleteById(4L);
+        verify(sprintMapper, never()).deleteById(any(Long.class));
+        verify(sprintMapper).update(any(), any());             // 只打墓碑
 
         org.mockito.ArgumentCaptor<com.mimo.entity.ActivityLog> log =
                 org.mockito.ArgumentCaptor.forClass(com.mimo.entity.ActivityLog.class);
         verify(activityLogService).save(log.capture());
         assertThat(log.getValue().getAction()).isEqualTo("DELETE");
         assertThat(log.getValue().getTargetType()).isEqualTo("SPRINT");
+        // 审计里要写清"还能找回来"，否则用户以为删没了
+        assertThat(log.getValue().getDetail()).contains("可在回收站恢复");
         assertThat(log.getValue().getDetail()).contains("退回 Backlog 0 个");
     }
 

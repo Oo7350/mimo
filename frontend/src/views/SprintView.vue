@@ -886,7 +886,7 @@ async function handleDelete(s: { id: number; name: string }) {
   deletingId.value = s.id
   try {
     await deleteSprint(s.id)
-    ElMessage.success('迭代已删除')
+    ElMessage.success('迭代已删除，可在「回收站」里恢复')
     await afterDelete(s.id)
     return
   } catch (e: any) {
@@ -911,7 +911,11 @@ async function handleDelete(s: { id: number; name: string }) {
     try {
       const res: any = await deleteSprint(s.id, true)
       const detached = res?.data?.detachedIssueCount ?? 0
-      ElMessage.success(detached > 0 ? `迭代已删除，${detached} 个工作项退回 Backlog` : '迭代已删除')
+      ElMessage.success(
+        detached > 0
+          ? `迭代已删除，${detached} 个工作项退回 Backlog（迭代本身可在「回收站」恢复）`
+          : '迭代已删除，可在「回收站」里恢复'
+      )
       await afterDelete(s.id)
     } catch (e2: any) {
       ElMessage.error(e2?.response?.data?.message || e2?.message || '删除失败')

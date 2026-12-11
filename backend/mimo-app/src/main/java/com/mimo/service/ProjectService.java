@@ -1,6 +1,7 @@
 package com.mimo.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.mimo.support.RowCaches;
 import com.mimo.common.BusinessException;
@@ -571,18 +572,32 @@ public class ProjectService {
         log.setTargetType("PROJECT");
         log.setTargetId(projectId);
         log.setAction("DELETE");
-        log.setDetail("删除项目: " + project.getName() + " (" + project.getKey() + ")");
+        log.setDetail("删除项目: " + project.getName() + " (" + project.getKey() + ")（可在回收站恢复）");
         activityLogService.save(log);
-        // 级联删除关联数据
-        boardColumnMapper.delete(new LambdaQueryWrapper<BoardColumn>().eq(BoardColumn::getProjectId, projectId));
-        issueMapper.delete(new LambdaQueryWrapper<Issue>().eq(Issue::getProjectId, projectId));
-        RowCaches.invalidateAll(); // 行缓存：写完就清，别让同一请求里的读拿到旧行
-        projectMemberMapper.delete(new LambdaQueryWrapper<ProjectMember>().eq(ProjectMember::getProjectId, projectId));
-        reportMapper.delete(new LambdaQueryWrapper<Report>().eq(Report::getProjectId, projectId));
-        sprintMapper.delete(new LambdaQueryWrapper<Sprint>().eq(Sprint::getProjectId, projectId));
-        RowCaches.invalidateAll(); // 行缓存：写完就清，别让同一请求里的读拿到旧行
-        // 删除项目
-        projectMapper.deleteById(projectId);
+
+        // v2.22.41 重做：以前这里是"软删项目 + **硬删**看板列/成员/报告/迭代 + 软删工作项"。
+        // 实测删完一个项目之后数库：board_columns = 0、sprints = 0、project_members = 0 ——
+        // 也就是说"恢复"这件事在数据层面**已经不成立**了，补个接口也只能恢复出一个空壳。
+        // 现在改成成套软删：只打墓碑，一行子表都不砍；给名下工作项和迭代盖**同一个时间戳
+        // + 同一个操作人**，回收站恢复时按这两个值精确还原"那次删除一起带走的"。
+        java.time.LocalDateTime now = java.time.LocalDateTime.now();
+        issueMapper.update(null, new UpdateWrapper<Issue>()
+                .eq("project_id", projectId)
+                .eq("deleted", 0)
+                .set("deleted", 1)
+                .set("deleted_at", now)
+                .set("deleted_by", operatorId));
+        sprintMapper.update(null, new UpdateWrapper<Sprint>()
+                .eq("project_id", projectId)
+                .eq("deleted", 0)
+                .set("deleted", 1)
+                .set("deleted_at", now)
+                .set("deleted_by", operatorId));
+        projectMapper.update(null, new UpdateWrapper<Project>()
+                .eq("id", projectId)
+                .set("deleted", 1)
+                .set("deleted_at", now)
+                .set("deleted_by", operatorId));
         RowCaches.invalidateAll(); // 行缓存：写完就清，别让同一请求里的读拿到旧行
     }
 

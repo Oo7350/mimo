@@ -58,6 +58,15 @@ public class Issue {
     @TableLogic
     private Integer deleted;
 
+    /**
+     * 谁删的（v2.22.41 回收站）。
+     *
+     * <p>老数据（以及"单独删一张卡"的路径）这里可能是空 —— 界面上显示"未知"，不编造。
+     * 删**项目**时会给名下所有工作项盖同一个时间戳 + 同一个操作人，恢复项目时按这两个值
+     * 精确还原"那次删除一起带走的卡"，不会把用户早先单独删掉的卡一起复活。
+     */
+    private Long deletedBy;
+
     /** 逻辑删除的时间（v2.22.19）：保留期从这一刻算，物理清理脚本按它筛。 */
     private LocalDateTime deletedAt;
 }
