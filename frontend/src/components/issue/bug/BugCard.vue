@@ -20,6 +20,11 @@
       <span v-if="issue.foundVersion" class="bug-card__version">v{{ issue.foundVersion }}</span>
       <span v-if="issue.assigneeName" class="bug-card__assignee">
         <el-avatar :size="16" :src="issue.assigneeAvatar">{{ issue.assigneeName?.[0] }}</el-avatar>
+        <span
+          v-if="issue.assigneeStatus && issue.assigneeStatus !== 'ACTIVE'"
+          class="bug-card__assignee-off"
+          title="这个人的账号已被停用 —— 请去「账号管理 → 交接」把活转给别人"
+        >已停用</span>
         {{ issue.assigneeName }}
       </span>
     </div>
@@ -81,5 +86,13 @@ const bsTagType = computed<TagType>(() => {
   &__assignee { display: flex; align-items: center; gap: 4px; }
   &__footer { display: flex; justify-content: space-between; align-items: center; }
   &__labels { display: flex; gap: 3px; flex-wrap: wrap; max-width: 70%; }
+}
+.bug-card__assignee-off {
+  margin-left: 4px;
+  padding: 0 4px;
+  border-radius: 3px;
+  font-size: 11px;
+  color: var(--el-color-danger);
+  background: var(--el-color-danger-light-9);
 }
 </style>

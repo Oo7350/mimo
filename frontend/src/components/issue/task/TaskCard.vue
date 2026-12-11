@@ -10,6 +10,11 @@
       <span v-if="issue.assigneeName" class="task-card__assignee-label">
         <el-avatar :size="16" :src="issue.assigneeAvatar">{{ issue.assigneeName?.[0] }}</el-avatar>
         {{ issue.assigneeName }}
+        <span
+          v-if="issue.assigneeStatus && issue.assigneeStatus !== 'ACTIVE'"
+          class="task-card__assignee-off"
+          title="这个人的账号已被停用，卡在他手上不会有人推进 —— 请去「账号管理 → 交接」把活转给别人"
+        >已停用</span>
       </span>
       <span v-if="issue.dueDate" :class="['task-card__due', { 'is-overdue': isOverdue }]">
         <el-icon :size="12"><Calendar /></el-icon>
@@ -69,5 +74,13 @@ const isOverdue = computed(() => {
   &__points { font-weight: 600; }
   &__footer { display: flex; }
   &__labels { display: flex; gap: 3px; flex-wrap: wrap; }
+}
+.task-card__assignee-off {
+  margin-left: 4px;
+  padding: 0 4px;
+  border-radius: 3px;
+  font-size: 11px;
+  color: var(--el-color-danger);
+  background: var(--el-color-danger-light-9);
 }
 </style>

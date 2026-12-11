@@ -120,6 +120,14 @@ public class IssueDTO {
         private Long assigneeId;
         private String assigneeName;
         private String assigneeAvatar;
+        /**
+         * 指派人的账号状态（v2.22.39）：ACTIVE / DISABLED。
+         *
+         * <p>为什么卡片要带这个：停用只是"不许登录"，历史卡片上的指派人还是他。
+         * 界面上只显示一个名字，看板看起来一切正常，其实这张卡永远不会有人动 ——
+         * 所以卡片要能说出「已停用」，负责人看到才知道该去交接。
+         */
+        private String assigneeStatus;
         private Long reporterId;
         private String reporterName;
         private LocalDate dueDate;

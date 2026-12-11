@@ -472,7 +472,12 @@ public class BoardService {
         vo.setFixedVersion(issue.getFixedVersion());
         if (issue.getAssigneeId() != null) {
             User u = userMap.get(issue.getAssigneeId());
-            if (u != null) { vo.setAssigneeName(u.getUsername()); vo.setAssigneeAvatar(u.getAvatar()); }
+            if (u != null) {
+                vo.setAssigneeName(u.getUsername());
+                vo.setAssigneeAvatar(u.getAvatar());
+                // v2.22.39：卡上的人已经进不来时，卡片要说得出来（否则看板看起来一切正常）
+                vo.setAssigneeStatus(u.getStatus() == null ? "ACTIVE" : u.getStatus());
+            }
             vo.setAssigneeId(issue.getAssigneeId());
         }
         if (issue.getReporterId() != null) {

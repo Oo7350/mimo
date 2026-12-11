@@ -94,18 +94,29 @@ public class UserController {
      * 搜索用户（用于邀请成员等场景）
      */
     @GetMapping("/search")
-    public Result<List<UserSearchVO>> searchUsers(@RequestParam(required = false) String keyword) {
+    public Result<List<UserSearchVO>> searchUsers(
+            @RequestParam(required = false) String keyword,
+            @RequestParam(defaultValue = "false") boolean includeDisabled) {
         LambdaQueryWrapper<User> qw = new LambdaQueryWrapper<>();
         if (keyword != null && !keyword.isBlank()) {
-            qw.like(User::getUsername, keyword.trim()).or().like(User::getEmail, keyword.trim());
+            // v2.22.39：原来的 `like(用户名).or().like(邮箱)` 没加括号，一旦再拼别的条件（下面这条就是这样）
+            // 就会变成 `A AND B OR C` —— SQL 里 AND 先算，于是"已停用的人照样漏出来"。这里用 and(...) 分组。
+            String k = keyword.trim();
+            qw.and(w -> w.like(User::getUsername, k).or().like(User::getEmail, k));
         }
-        qw.last("LIMIT 20");
+        if (!includeDisabled) {
+            // 默认只给"还能进来的人"：这个接口是给"选一个人来干活/邀请进团队"用的，
+            // 把一个进不来的人列出来，用户选了之后那张卡永远不动 —— 界面在撒谎。
+            qw.eq(User::getStatus, "ACTIVE");
+        }
+        qw.orderByAsc(User::getId).last("LIMIT 20");
         List<UserSearchVO> list = userMapper.selectList(qw).stream().map(u -> {
             UserSearchVO vo = new UserSearchVO();
             vo.setId(u.getId());
             vo.setUsername(u.getUsername());
             vo.setEmail(u.getEmail());
             vo.setAvatar(u.getAvatar());
+            vo.setStatus(u.getStatus() == null ? "ACTIVE" : u.getStatus());
             return vo;
         }).collect(Collectors.toList());
         return Result.success(list);

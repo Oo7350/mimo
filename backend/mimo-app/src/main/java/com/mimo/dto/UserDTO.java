@@ -53,5 +53,14 @@ public class UserDTO {
         private String username;
         private String email;
         private String avatar;
+        /**
+         * 账号状态（v2.22.39）：ACTIVE / DISABLED。
+         *
+         * <p>以前这个 VO 里**没有状态**，于是所有"选一个人"的下拉都不知道对面还能不能进来 ——
+         * 把人指给一个已被停用的账号，那张卡永远不会有人动，界面却什么都没说。
+         * 现在接口默认只返回 ACTIVE，需要历史记录时才带 {@code includeDisabled=true}，
+         * 并且无论哪种情况都把状态带出去。
+         */
+        private String status;
     }
 }

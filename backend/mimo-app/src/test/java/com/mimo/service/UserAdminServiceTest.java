@@ -18,6 +18,7 @@ import com.mimo.mapper.TeamMemberMapper;
 import com.mimo.mapper.UserEmailAccountMapper;
 import com.mimo.mapper.UserLevelMapper;
 import com.mimo.mapper.UserMapper;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -65,6 +66,27 @@ class UserAdminServiceTest {
     @Mock private NotificationService notificationService;
     @Mock private AccessControlService accessControlService;
     @Mock private PasswordEncoder passwordEncoder;
+
+    /**
+     * v2.22.39 补的：MyBatis-Plus 的 lambda 缓存（{@code TableInfoHelper}）是**静态**的，
+     * 而本类里 `userMapper.update(null, new LambdaUpdateWrapper<User>()...)` 这类写法要用到它。
+     * 以前全量跑时是别的测试类顺手把 TableInfo 初始化了，于是
+     * `mvn test -Dtest=UserAdminServiceTest` **单独跑这一类会红**
+     * （`MybatisPlus can not find lambda cache for this entity`）——
+     * 一个"必须和别人一起跑才绿"的用例本身就是条坏尺子（改一行代码时你只会跑这一类）。
+     * 这里显式初始化，让这一类单跑也绿。
+     */
+    @BeforeAll
+    static void initTableInfo() {
+        org.apache.ibatis.session.Configuration configuration =
+                new org.apache.ibatis.session.Configuration();
+        for (Class<?> type : List.of(com.mimo.entity.User.class, com.mimo.entity.Team.class,
+                com.mimo.entity.TeamMember.class, com.mimo.entity.Project.class,
+                com.mimo.entity.ProjectMember.class, com.mimo.entity.Notification.class)) {
+            com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
+                    new org.apache.ibatis.builder.MapperBuilderAssistant(configuration, ""), type);
+        }
+    }
 
     private UserAdminService service() {
         return new UserAdminService(userMapper, teamMapper, teamMemberMapper, projectMapper,
@@ -335,5 +357,91 @@ class UserAdminServiceTest {
         assertThatThrownBy(() -> service().list(null, null, 1, 20, OPERATOR))
                 .isInstanceOf(BusinessException.class)
                 .hasMessageContaining("只有系统管理员或团队管理员");
+    }
+
+    // ══════════════ 离职交接（v2.22.39 / BUG-233） ══════════════
+
+    private static final Long HEIR = 8L;
+
+    @Test
+    void 交接不能交给自己() {
+        base();
+        assertThatThrownBy(() -> service().handover(TARGET, TARGET, true, false, OPERATOR))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("不能把活交接给自己");
+        verify(issueMapper, never()).reassignOpenIssuesGlobal(anyLong(), anyLong());
+    }
+
+    @Test
+    void 不能把活交接给一个已停用的账号() {
+        base();
+        when(userMapper.selectById(HEIR)).thenReturn(user(HEIR, "李四", "DISABLED"));
+
+        assertThatThrownBy(() -> service().handover(TARGET, HEIR, true, false, OPERATOR))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("已被停用，不能接手工作项");
+        verify(issueMapper, never()).reassignOpenIssuesGlobal(anyLong(), anyLong());
+    }
+
+    @Test
+    void 交接会把未完成工作项转过去_并把接手人补进项目_两边各一条通知() {
+        base();
+        when(userMapper.selectById(HEIR)).thenReturn(user(HEIR, "李四", "ACTIVE"));
+        when(issueMapper.openProjectIdsOfAssignee(TARGET)).thenReturn(List.of(50L));
+        Project project = new Project();
+        project.setId(50L);
+        project.setName("移动端改版");
+        when(projectMapper.selectById(50L)).thenReturn(project);
+        when(projectMemberMapper.exists(any())).thenReturn(false);
+        when(issueMapper.reassignOpenIssuesGlobal(TARGET, HEIR)).thenReturn(3);
+
+        com.mimo.dto.UserAdminDTO.HandoverResult r =
+                service().handover(TARGET, HEIR, true, false, OPERATOR);
+
+        assertThat(r.getMovedIssueCount()).isEqualTo(3);
+        assertThat(r.getAddedProjectCount()).isEqualTo(1);
+        assertThat(r.getProjectNames()).containsExactly("移动端改版");
+        // 接手人必须真的被加进项目，否则他连那些卡都看不到（v2.22.37 起按成员表放行）
+        verify(projectMemberMapper).insert(any(com.mimo.entity.ProjectMember.class));
+        // 交接这件事必须留痕：谁、交给谁、多少个
+        verify(activityLogMapper).insert(any(com.mimo.entity.ActivityLog.class));
+        // 双方各一条通知（交接不通知，等于让原负责人继续以为活还在自己手上）
+        ArgumentCaptor<Notification> n = ArgumentCaptor.forClass(Notification.class);
+        verify(notificationService, org.mockito.Mockito.times(3)).create(n.capture());
+        assertThat(n.getAllValues()).extracting(Notification::getType)
+                .contains("HANDOVER_GIVEN", "HANDOVER_RECEIVED", "PROJECT_MEMBER_ADDED");
+    }
+
+    @Test
+    void 交接时接手人已经在项目里就不再重复加_也不重复通知() {
+        base();
+        when(userMapper.selectById(HEIR)).thenReturn(user(HEIR, "李四", "ACTIVE"));
+        when(issueMapper.openProjectIdsOfAssignee(TARGET)).thenReturn(List.of(50L));
+        Project project = new Project();
+        project.setId(50L);
+        project.setName("移动端改版");
+        when(projectMapper.selectById(50L)).thenReturn(project);
+        when(projectMemberMapper.exists(any())).thenReturn(true);
+        when(issueMapper.reassignOpenIssuesGlobal(TARGET, HEIR)).thenReturn(2);
+
+        com.mimo.dto.UserAdminDTO.HandoverResult r =
+                service().handover(TARGET, HEIR, true, false, OPERATOR);
+
+        assertThat(r.getAddedProjectCount()).isZero();
+        verify(projectMemberMapper, never()).insert(any(com.mimo.entity.ProjectMember.class));
+        ArgumentCaptor<Notification> n = ArgumentCaptor.forClass(Notification.class);
+        verify(notificationService, org.mockito.Mockito.times(2)).create(n.capture());
+    }
+
+    @Test
+    void 交接范围外的人不许动() {
+        base();
+        when(accessControlService.isSystemAdmin(OPERATOR)).thenReturn(false);
+        when(teamMemberMapper.selectList(any())).thenReturn(List.of());
+        when(userMapper.selectById(HEIR)).thenReturn(user(HEIR, "李四", "ACTIVE"));
+
+        assertThatThrownBy(() -> service().handover(TARGET, HEIR, true, false, OPERATOR))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("只有系统管理员或团队管理员能管理账号");
     }
 }

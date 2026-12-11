@@ -72,6 +72,33 @@ export function deleteMyAccount(password: string, force = false) {
   return request.delete("/user/account", { data: { password, force } })
 }
 
+/** 离职交接的结果（v2.22.39）：界面要如实说出"转了几个、补进几个项目" */
+export interface HandoverResult {
+  fromUserId: number
+  toUserId: number
+  fromUsername: string
+  toUsername: string
+  movedIssueCount: number
+  /** 为了让接手人看得见那些活，额外加进去的项目数 */
+  addedProjectCount: number
+  movedProjectMemberCount: number
+  movedTeamMemberCount: number
+  projectNames: string[]
+}
+
+/**
+ * 离职交接（v2.22.39）：把他名下**所有项目里**未完成的工作项一次性转给接手人。
+ *
+ * 接手人不在那些项目里时后端会**自动把他加进项目成员** —— 从 v2.22.37 起
+ * "能不能进项目"看的就是成员表，不加进去他连卡都看不到，交接就成了空转。
+ */
+export function handoverUser(
+  id: number,
+  body: { toUserId: number; moveIssues?: boolean; moveMemberships?: boolean }
+) {
+  return request.post(`/admin/users/${id}/handover`, body)
+}
+
 /**
  * 转交项目负责人（v2.22.38）。删除账号时"他还是项目负责人"是拒绝的理由，
  * 所以必须给出这条路，否则账号就被钉死在"删不掉"。

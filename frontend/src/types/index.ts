@@ -50,6 +50,8 @@ export interface IssueCard {
   status: IssueStatus
   assigneeId?: number
   assigneeName?: string
+  /** 指派人的账号状态（v2.22.39）：DISABLED 时卡片要标出来，否则看板看起来一切正常 */
+  assigneeStatus?: string
   assigneeAvatar?: string
   storyPoints?: number
   labels: IssueLabel[]

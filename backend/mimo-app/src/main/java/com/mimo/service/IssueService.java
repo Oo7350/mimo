@@ -467,6 +467,22 @@ public class IssueService {
         if (assigneeId == null) return;
         Project project = projectMapper.selectById(projectId);
         if (project == null) throw new BusinessException(ResultCode.PROJECT_NOT_FOUND);
+
+        // v2.22.39（BUG-233）：账号被停用 / 已删除的人**不能再接新活**。
+        // 这一条以前不存在 —— 实测把新工作项指派给一个已停用的账号返回 200，
+        // 那张卡此后永远不会有人动，而界面上一句提示都没有。判据和认证层同一个（status），
+        // 但**不**因为"他是项目负责人"而跳过：负责人被停用一样接不了活。
+        User candidate = userMapper.selectById(assigneeId);
+        if (candidate == null) {
+            throw new BusinessException(ResultCode.USER_NOT_FOUND,
+                    "要指派的人不存在（账号可能已被删除），请换一个人");
+        }
+        if (candidate.getStatus() != null && !"ACTIVE".equals(candidate.getStatus())) {
+            throw new BusinessException(ResultCode.USER_DISABLED,
+                    "「" + candidate.getUsername() + "」的账号已被停用，不能接新工作项。"
+                            + "请先恢复他的账号，或者把他名下的活通过「账号管理 → 交接」转给别人。");
+        }
+
         if (java.util.Objects.equals(project.getOwnerId(), assigneeId)) return; // 负责人天然算
         boolean member = projectMemberMapper.exists(new LambdaQueryWrapper<ProjectMember>()
                 .eq(ProjectMember::getProjectId, projectId)
@@ -802,6 +818,9 @@ public class IssueService {
             User u = ctx.userMap.get(issue.getAssigneeId());
             vo.setAssigneeName(u != null ? u.getUsername() : "");
             vo.setAssigneeAvatar(u != null ? u.getAvatar() : null);
+            // v2.22.39：同上，列表与详情都要能说出"这个指派人已经进不来了"
+            vo.setAssigneeStatus(u == null ? null
+                    : (u.getStatus() == null ? "ACTIVE" : u.getStatus()));
             vo.setAssigneeId(issue.getAssigneeId());
         }
         if (issue.getReporterId() != null) {

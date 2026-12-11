@@ -326,6 +326,144 @@ public class UserAdminService {
     }
 
     // ═══════════════════════════════════════════════════════════════
+    // 离职交接（v2.22.39）
+    // ═══════════════════════════════════════════════════════════════
+
+    /**
+     * 把 {@code fromUserId} 名下的活交给 {@code toUserId}。
+     *
+     * <p>为什么这是必需的一步，而不是锦上添花：停用/删除只是"关掉登录门"，
+     * 他手上那堆未完成工作项不会自己长脚。上一轮给的兜底是"改成未指派" ——
+     * 那等于把一堆卡丢掉，项目负责人得一张一张手动认领。现实里的离职是"**交接给谁**"，
+     * 所以这一轮把这句话做成一个动作：一次转完，并且**保证接手人看得见**（不在项目里就先加进去）。
+     *
+     * <p>三条约束（都是为了"交接完真的有人能动"）：
+     * <ol>
+     *   <li>接手人必须存在且账号 {@code ACTIVE} —— 交给一个同样进不来的人，等于没交接。</li>
+     *   <li>接手人不在那些项目里时，**自动加进项目成员**并通知他（v2.22.37 起"能不能进项目"看成员表，
+     *       不加进去他连卡都看不到）。</li>
+     *   <li>可选把项目成员/团队身份也交过去；但**不交"群主/负责人"** —— 那是需要单独转交的事，
+     *       顺手带过去会让原负责人以为自己还留着权力。</li>
+     * </ol>
+     */
+    @Transactional
+    public com.mimo.dto.UserAdminDTO.HandoverResult handover(Long fromUserId, Long toUserId,
+                                                             boolean moveIssues, boolean moveMemberships,
+                                                             Long operatorId) {
+        if (fromUserId == null || toUserId == null) {
+            throw new BusinessException(ResultCode.BAD_REQUEST, "要交接给谁？请选择接手人");
+        }
+        if (fromUserId.equals(toUserId)) {
+            throw new BusinessException(ResultCode.BAD_REQUEST, "不能把活交接给自己");
+        }
+        User from = requireUser(fromUserId);
+        User to = requireUser(toUserId);
+        boolean systemAdmin = accessControlService.isSystemAdmin(operatorId);
+        requireManageable(fromUserId, operatorId, systemAdmin);
+
+        User next = to;
+        if (next.getStatus() != null && !STATUS_ACTIVE.equals(next.getStatus())) {
+            throw new BusinessException(ResultCode.CONFLICT,
+                    "「" + next.getUsername() + "」的账号已被停用，不能接手工作项。请先恢复他的账号，或换一个人");
+        }
+
+        int movedIssues = 0;
+        int addedProjects = 0;
+        List<String> projectNames = new ArrayList<>();
+
+        if (moveIssues) {
+            List<Long> projectIds = issueMapper.openProjectIdsOfAssignee(fromUserId);
+            for (Long projectId : projectIds) {
+                Project project = projectMapper.selectById(projectId);
+                if (project == null) continue;
+                // 接手人必须在这个项目里，否则他看不到这些活 —— 交接就变成了"换了个看不见的人"
+                boolean member = projectMemberMapper.exists(new LambdaQueryWrapper<ProjectMember>()
+                        .eq(ProjectMember::getProjectId, projectId)
+                        .eq(ProjectMember::getUserId, toUserId));
+                if (!member) {
+                    ProjectMember pm = new ProjectMember();
+                    pm.setProjectId(projectId);
+                    pm.setUserId(toUserId);
+                    pm.setRole("ROLE_MEMBER");
+                    pm.setJoinedAt(LocalDateTime.now());
+                    projectMemberMapper.insert(pm);
+                    addedProjects++;
+                    notify(toUserId, "PROJECT_MEMBER_ADDED", "你被加入了项目「" + project.getName() + "」",
+                            "因为「" + from.getUsername() + "」的工作要交接给你，你现在可以在「项目成员」里看到这个项目。");
+                }
+                if (projectNames.size() < 3) projectNames.add(project.getName());
+            }
+            if (!projectIds.isEmpty()) {
+                movedIssues = issueMapper.reassignOpenIssuesGlobal(fromUserId, toUserId);
+            }
+        }
+
+        int movedProjectMembers = 0;
+        int movedTeamMembers = 0;
+        if (moveMemberships) {
+            for (ProjectMember pm : projectMemberMapper.selectList(
+                    new LambdaQueryWrapper<ProjectMember>().eq(ProjectMember::getUserId, fromUserId))) {
+                boolean has = projectMemberMapper.exists(new LambdaQueryWrapper<ProjectMember>()
+                        .eq(ProjectMember::getProjectId, pm.getProjectId())
+                        .eq(ProjectMember::getUserId, toUserId));
+                if (!has) {
+                    ProjectMember copy = new ProjectMember();
+                    copy.setProjectId(pm.getProjectId());
+                    copy.setUserId(toUserId);
+                    copy.setRole("ROLE_MEMBER");
+                    copy.setJoinedAt(LocalDateTime.now());
+                    projectMemberMapper.insert(copy);
+                    movedProjectMembers++;
+                }
+            }
+            for (TeamMember tm : teamMemberMapper.selectList(
+                    new LambdaQueryWrapper<TeamMember>().eq(TeamMember::getUserId, fromUserId))) {
+                boolean has = teamMemberMapper.exists(new LambdaQueryWrapper<TeamMember>()
+                        .eq(TeamMember::getTeamId, tm.getTeamId())
+                        .eq(TeamMember::getUserId, toUserId));
+                if (!has) {
+                    TeamMember copy = new TeamMember();
+                    copy.setTeamId(tm.getTeamId());
+                    copy.setUserId(toUserId);
+                    copy.setRole("ROLE_MEMBER");
+                    copy.setJoinedAt(LocalDateTime.now());
+                    teamMemberMapper.insert(copy);
+                    movedTeamMembers++;
+                }
+            }
+        }
+
+        String detail = "把「" + from.getUsername() + "」的工作交接给「" + to.getUsername() + "」："
+                + "工作项 " + movedIssues + " 个，补进项目 " + addedProjects + " 个，"
+                + "项目关系 " + movedProjectMembers + " 条、团队关系 " + movedTeamMembers + " 条";
+        writeAudit(operatorId, fromUserId, "HANDOVER", detail);
+
+        notify(fromUserId, "HANDOVER_GIVEN", "你的工作已经交接给「" + to.getUsername() + "」",
+                movedIssues > 0
+                        ? "你名下 " + movedIssues + " 个未完成工作项已经转给「" + to.getUsername() + "」，你不用再处理它们。"
+                        : "没有需要交接的未完成工作项。" + detail);
+        notify(toUserId, "HANDOVER_RECEIVED", "「" + from.getUsername() + "」的工作交接给你了",
+                movedIssues > 0
+                        ? "你名下新增 " + movedIssues + " 个未完成工作项"
+                          + (projectNames.isEmpty() ? "" : "（来自项目：" + String.join("、", projectNames) + "）") + "。"
+                        : "这次交接没有带来新的工作项。");
+
+        com.mimo.dto.UserAdminDTO.HandoverResult result = new com.mimo.dto.UserAdminDTO.HandoverResult();
+        result.setFromUserId(fromUserId);
+        result.setToUserId(toUserId);
+        result.setFromUsername(from.getUsername());
+        result.setToUsername(to.getUsername());
+        result.setMovedIssueCount(movedIssues);
+        result.setAddedProjectCount(addedProjects);
+        result.setMovedProjectMemberCount(movedProjectMembers);
+        result.setMovedTeamMemberCount(movedTeamMembers);
+        result.setProjectNames(projectNames);
+        log.info("离职交接: from={} to={} issues={} addedProjects={} pm={} tm={} operator={}",
+                fromUserId, toUserId, movedIssues, addedProjects, movedProjectMembers, movedTeamMembers, operatorId);
+        return result;
+    }
+
+    // ═══════════════════════════════════════════════════════════════
     // 规则与工具
     // ═══════════════════════════════════════════════════════════════
 

@@ -144,6 +144,29 @@ public interface IssueMapper extends BaseMapper<Issue> {
     """)
     Long countOpenByAssigneeGlobal(@Param("userId") Long userId);
 
+    /** 他名下**有未完成工作项**的项目 id 集合（交接时要知道把接手人加进哪些项目）。 */
+    @Select("""
+        SELECT DISTINCT i.project_id
+        FROM issues i
+        LEFT JOIN board_columns c ON c.id = i.column_id
+        WHERE i.deleted = 0
+          AND i.assignee_id = #{userId}
+          AND (c.is_terminal IS NULL OR c.is_terminal = 0)
+    """)
+    List<Long> openProjectIdsOfAssignee(@Param("userId") Long userId);
+
+    /** 把他在**所有项目里**未完成的工作项**转给另一个人**（离职交接，返回改了行数）。 */
+    @Update("""
+        UPDATE issues i
+        LEFT JOIN board_columns c ON c.id = i.column_id
+        SET i.assignee_id = #{toUserId}
+        WHERE i.deleted = 0
+          AND i.assignee_id = #{fromUserId}
+          AND (c.is_terminal IS NULL OR c.is_terminal = 0)
+    """)
+    int reassignOpenIssuesGlobal(@Param("fromUserId") Long fromUserId,
+                                 @Param("toUserId") Long toUserId);
+
     /** 把他在**所有项目里**未完成的工作项改成「未指派」（删除账号时用，返回改了行数）。 */
     @Update("""
         UPDATE issues i

@@ -111,6 +111,7 @@ const SUITES = [
   { file: "sprint-delete-my-requests.mjs", name: "迭代删除 + 我的申请", arg: BASE, kind: "probe" },
   { file: "project-visibility.mjs", name: "项目级可见性", arg: BASE, kind: "probe" },
   { file: "account-lifecycle.mjs", name: "账号生命周期", arg: BASE, kind: "probe" },
+  { file: "handover.mjs", name: "离职交接", arg: BASE, kind: "probe" },
 ];
 
 const selected = SUITES.filter((s) => {

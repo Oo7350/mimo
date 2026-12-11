@@ -7,6 +7,7 @@ import com.mimo.common.ResultCode;
 import com.mimo.dto.UserAdminDTO.DeleteUserResult;
 import com.mimo.dto.UserAdminDTO.DisableRequest;
 import com.mimo.dto.UserAdminDTO.DeleteSelfRequest;
+import com.mimo.dto.UserAdminDTO.HandoverRequest;
 import com.mimo.dto.UserAdminDTO.UserAdminVO;
 import com.mimo.service.UserAdminService;
 import lombok.RequiredArgsConstructor;
@@ -75,6 +76,26 @@ public class UserAdminController {
         DeleteUserResult r = userAdminService.delete(id, force, userId(auth));
         return Result.success("已删除账号「" + r.getUsername() + "」，" + r.getUnassignedIssueCount()
                 + " 个工作项改为未指派", r);
+    }
+
+    /**
+     * 离职交接（v2.22.39）：把他名下的未完成工作项一次性转给某个人。
+     * 接手人不在那些项目里时会**自动加进项目成员**（不然他连卡都看不到）。
+     */
+    @PostMapping("/{id}/handover")
+    public Result<com.mimo.dto.UserAdminDTO.HandoverResult> handover(
+            @PathVariable Long id,
+            @RequestBody HandoverRequest request,
+            Authentication auth) {
+        if (request == null || request.getToUserId() == null) {
+            throw new BusinessException(ResultCode.BAD_REQUEST, "要交接给谁？请选择接手人");
+        }
+        boolean moveIssues = request.getMoveIssues() == null || request.getMoveIssues();
+        boolean moveMembers = Boolean.TRUE.equals(request.getMoveMemberships());
+        com.mimo.dto.UserAdminDTO.HandoverResult r = userAdminService.handover(
+                id, request.getToUserId(), moveIssues, moveMembers, userId(auth));
+        return Result.success("已把 " + r.getMovedIssueCount() + " 个工作项交接给「"
+                + r.getToUsername() + "」", r);
     }
 
     private Long userId(Authentication auth) {

@@ -55,6 +55,41 @@ public class UserAdminDTO {
         private boolean force;
     }
 
+    /**
+     * 离职交接（v2.22.39）：把某人名下的活**交给另一个人**。
+     *
+     * <p>为什么不用「删除」自动改派：停用/删除只是"关掉登录门"，而活要不要交给谁、
+     * 交给谁合适，是人的决定。上一轮把"自动改派为未指派"写进了删除流程（那是兜底），
+     * 这一轮补的是"有人接手"这条路 —— 不然一停用，他那一堆卡就全变成没人认领的孤儿，
+     * 项目负责人只能一张一张手动改。
+     */
+    @Data
+    public static class HandoverRequest {
+        /** 接手人 */
+        private Long toUserId;
+        /** 把他名下未完成的工作项转给接手人（默认 true） */
+        private Boolean moveIssues;
+        /** 把他所在的**项目成员**身份也交给接手人（接手人不在那个项目里就加进去） */
+        private Boolean moveMemberships;
+    }
+
+    @Data
+    public static class HandoverResult {
+        private Long fromUserId;
+        private Long toUserId;
+        private String fromUsername;
+        private String toUsername;
+        /** 真正转过去的工作项条数 */
+        private int movedIssueCount;
+        /** 为了让接手人看得见那些活，额外加进去的项目数 */
+        private int addedProjectCount;
+        /** 跟着交接过去的项目成员关系 / 团队关系条数 */
+        private int movedProjectMemberCount;
+        private int movedTeamMemberCount;
+        /** 涉及的活所在的项目名（最多列 3 个，界面上要能说清"交的是哪些项目里的活"） */
+        private List<String> projectNames;
+    }
+
     /** 删除的结果：让界面能说清"改了哪些东西"，而不是只回一句"成功" */
     @Data
     public static class DeleteUserResult {

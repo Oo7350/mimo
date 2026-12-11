@@ -76,7 +76,7 @@
           <template #default="{ row }">{{ formatTime(row.createdAt) }}</template>
         </el-table-column>
 
-        <el-table-column label="操作" width="220" fixed="right">
+        <el-table-column label="操作" width="300" fixed="right">
           <template #default="{ row }">
             <template v-if="row.manageable">
               <el-button
@@ -92,6 +92,19 @@
                 :loading="busyId === row.id"
                 @click="onEnable(row)"
               >恢复</el-button>
+
+              <el-button
+                size="small"
+                type="warning"
+                plain
+                :disabled="row.openIssueCount === 0"
+                :title="
+                  row.openIssueCount === 0
+                    ? '他名下没有未完成的工作项，不需要交接'
+                    : '把他名下的活转给别人'
+                "
+                @click="openHandover(row)"
+              >交接</el-button>
 
               <el-tooltip
                 :disabled="canDelete(row)"
@@ -133,6 +146,42 @@
         @current-change="load"
       />
     </el-card>
+
+    <!-- 离职交接（v2.22.39）：停用/删除只是关掉登录门，他名下的活得有人接 -->
+    <el-dialog v-model="showHandover" title="交接工作" width="520px">
+      <div v-if="handoverTarget" class="handover">
+        <p class="handover__lead">
+          把「<b>{{ handoverTarget.username }}</b>」名下
+          <b>{{ handoverTarget.openIssueCount }}</b> 个未完成工作项交给：
+        </p>
+        <el-select
+          v-model="handoverToId"
+          filterable
+          placeholder="选一个接手人（只列出还能登录的账号）"
+          style="width: 100%"
+        >
+          <el-option
+            v-for="u in handoverCandidates"
+            :key="u.id"
+            :label="`${u.username}（${u.email}）`"
+            :value="u.id"
+          />
+        </el-select>
+        <el-checkbox v-model="handoverMembers" class="handover__check">
+          连同他的项目成员 / 团队身份一起交给接手人
+        </el-checkbox>
+        <p class="handover__tip">
+          接手人如果还不在那些项目里，系统会自动把他加进项目成员并通知他 ——
+          否则他连这些工作项都看不到。群主 / 项目负责人<strong>不会</strong>跟着交接，那两件请走「转交」。
+        </p>
+      </div>
+      <template #footer>
+        <el-button @click="showHandover = false">取消</el-button>
+        <el-button type="primary" :loading="handoverBusy" @click="confirmHandover">
+          确认交接
+        </el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -146,6 +195,7 @@ import {
   disableUser,
   enableUser,
   deleteUser,
+  handoverUser,
   type AdminUserVO,
 } from '@/api/user-admin'
 
@@ -273,6 +323,68 @@ async function onDelete(row: AdminUserVO) {
   }
 }
 
+// ── 离职交接（v2.22.39） ──────────────────────────────────────────
+const showHandover = ref(false)
+const handoverTarget = ref<AdminUserVO | null>(null)
+const handoverToId = ref<number | null>(null)
+const handoverMembers = ref(false)
+const handoverBusy = ref(false)
+const handoverCandidates = ref<AdminUserVO[]>([])
+
+async function openHandover(row: AdminUserVO) {
+  handoverTarget.value = row
+  handoverToId.value = null
+  handoverMembers.value = false
+  showHandover.value = true
+  // 接手人候选：只列还能登录的账号（后端默认就排除已停用），并去掉他自己
+  try {
+    const res = await listUsers({ status: 'ACTIVE', page: 1, size: 100 })
+    handoverCandidates.value = (res.data.records || []).filter(
+      (u: AdminUserVO) => u.id !== row.id
+    )
+  } catch {
+    handoverCandidates.value = []
+  }
+}
+
+async function confirmHandover() {
+  const target = handoverTarget.value
+  if (!target) return
+  if (!handoverToId.value) {
+    ElMessage.warning('先选一个接手人')
+    return
+  }
+  const to = handoverCandidates.value.find((u) => u.id === handoverToId.value)
+  try {
+    await ElMessageBox.confirm(
+      `确定把「${target.username}」名下 ${target.openIssueCount} 个未完成工作项交给「${to?.username || ''}」吗？交接后会通知双方，并在审计里留一条记录。`,
+      '确认交接',
+      { confirmButtonText: '交接', cancelButtonText: '取消' }
+    )
+  } catch {
+    return
+  }
+  handoverBusy.value = true
+  try {
+    const res = await handoverUser(target.id, {
+      toUserId: handoverToId.value,
+      moveIssues: true,
+      moveMemberships: handoverMembers.value,
+    })
+    const r = (res as any).data || {}
+    const extra = r.addedProjectCount
+      ? `，并把他补进了 ${r.addedProjectCount} 个项目的成员`
+      : ''
+    ElMessage.success(
+      ((res as any).message || '已交接') + extra
+    )
+    showHandover.value = false
+    await load()
+  } finally {
+    handoverBusy.value = false
+  }
+}
+
 onMounted(load)
 </script>
 
@@ -283,5 +395,13 @@ onMounted(load)
 .row-main { display: flex; align-items: center; gap: 6px; color: var(--el-text-color-primary); }
 .row-sub { font-size: 12px; color: var(--el-text-color-secondary); line-height: 1.6; }
 .mini-tag { transform: scale(0.9); }
+.handover__lead { margin: 0 0 12px; font-size: 14px; line-height: 1.7; }
+.handover__check { margin-top: 14px; }
+.handover__tip {
+  margin: 10px 0 0;
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--el-text-color-secondary);
+}
 .flag-danger { color: var(--el-color-danger); }
 </style>
