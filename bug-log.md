@@ -2,6 +2,73 @@
 
 记录 Mimo 项目自开发以来遇到并修复的所有 Bug，按版本倒序排列。
 
+## v2.22.43 — 变更申请提完之后，没有任何人知道（BUG-241~242）(2026-12-12)
+
+> 上一轮做完回收站与保留期，这一轮回到"协作闭环"本身：变更申请这一整条链，
+> 提交之后**没有通知**、卡住之后**没有出路**、人走了之后**没人收拾**、界面上**对所有人显示所有按钮**。
+> 四条问题都先量再修（`measure-2243.py` / `measure-2243b.py`，全部在开发库上复现过）。
+
+### BUG-241 变更申请是一条断链：提交没人知道、卡住没出路、人走了没人收 [High]
+
+- **文件**: `service/IssueChangeRequestService.java`（提交时通知、`can*` 判定、`voidRequest`、`listMine(status)`）、
+  `service/ChangeRequestCleanupService.java`（新增：作废 + 离职联动 + "谁能审"名单）、
+  `service/UserAdminService.java`（停用/删号时联动作废）、`controller/IssueGovernanceController.java`
+  （`PUT /issue-change-requests/{id}/void`、`GET .../my?status=`）、`dto/IssueGovernanceDTO.java`
+  （`ChangeRequestVO` 五个新字段 + `VoidRequest`）、
+  `frontend/src/{types/governance.ts,api/issue-governance.ts,views/MyRequests.vue,components/issue/governance/IssueVersionPanel.vue}`、
+  `test/.../service/{ChangeRequestCleanupServiceTest,IssueChangeRequestLoopTest}.java`（新增 20 条）、
+  `e2e/change-request-loop.mjs`（新增 51 条）
+- **现象（修前，全部实测）**：
+  1. `POST /issues/{id}/change-requests` 返回 200，但**申请人和管理员各收到 0 条通知** ——
+     审批人只有主动去翻「审批」页才可能看到，申请人则以为"提交了就有人在管"。
+  2. 同一条卡再提一次 → `409 该工作项已有待处理的变更申请`。这张卡从此**焊死**：谁都改不了。
+  3. 申请人被停用（离职）之后，那条 PENDING **一直留着**。`withdraw` 只允许申请人本人
+     （`403 只能撤回自己提交的变更申请`），而他登不进来了；管理员唯一能做的是"替他批了"
+     （等于**在申请人不在场的情况下把变更应用到卡上**）或"替他驳了"（等于**替他做了不该做的判断**）。
+     中间那条最中性的路 —— 作废 —— 根本不存在。
+  4. 工作项「版本与变更」里那张卡片，对**所有人**都摆着「撤回 / 通过 / 驳回」。
+     点下去才知道 403。界面在撒谎：它不是描述"你能做什么"，而是描述"这个功能存在"。
+- **根因**: 这条链当初只做到"能提交、能审"这两头，中间**交接**的部分从来没写：
+  谁该知道（通知）、谁配做（判定下沉到后端）、做不了怎么办（中性收尾）、人没了怎么办（联动）。
+  四个缺口指向同一个设计缺陷：**"能做什么"这件事只有前端在猜**。
+- **修法**:
+  1. **提交就通知**：`notifyReviewers` 给"现在该管这条申请的人"（项目负责人 + 报告人 + 团队里带
+     `team.manage` 的人，去重、排除申请人自己）各发一条 `ISSUE_CHANGE_REQUESTED`，
+     正文写清"改了什么字段、从什么改成什么、理由是什么"。
+  2. **"能做什么"由后端算**：`ChangeRequestVO` 新增 `canApprove` / `canWithdraw` / `canVoid` /
+     `applicantActive` / `reviewerHint`。判定和 `approve` / `withdraw` 用的是同一份代码，
+     界面照抄 —— 不再出现"给了按钮再 403"。
+  3. **明说谁在管**：`reviewerHint` 写「会收到通知的审批人：A、B」；一个都没有时**明说没有**
+     （「报告人和项目负责人都是申请人本人，团队里也没有其他管理员…要么让管理员作废它，
+     要么把项目负责人换成别人」）。让人干等是另一种撒谎。
+  4. **作废（VOIDED）**：`PUT /api/issue-change-requests/{id}/void`，必须写原因。
+     能作废的是管得着这个项目的人（系统管理员 / 项目负责人 / 团队管理员），
+     申请人自己不行（那叫撤回，报错会指路）。作废**不通过也不驳回**，只把被它焊住的那张卡解开；
+     留审计 `CHANGE_VOIDED`，通知申请人「这条不算通过也不算驳回，那张卡现在可以重新提交」。
+  5. **人走了自动收尾**：`UserAdminService.disable` / `doDelete` 调用
+     `ChangeRequestCleanupService.voidPendingOfUser`，把他名下所有 PENDING 作废，
+     审计里写清"并作废了他名下 N 条待审变更申请"。
+  6. **界面**：卡片按钮改成 `v-if="item.canWithdraw / canApprove / canVoid"`，
+     一个都没有时写「这条申请由 X 提交，你没有处理它的权限」；补「作废」按钮（要填原因）；
+     待审时显示 `reviewerHint`，申请人是停用状态时打「申请人已停用」标签。
+- **验证**: `ChangeRequestCleanupServiceTest`(8) + `IssueChangeRequestLoopTest`(12) 全绿（后端 425 → 445）；
+  `e2e/change-request-loop.mjs` 51/51，其中 6 条是浏览器里真的点开那张卡比的：
+  负责人看得到「通过 / 作废」看不到「撤回」，申请人看得到「撤回」看不到「通过 / 驳回 / 作废」。
+
+### BUG-242 「我的申请」把待审、通过、作废混成一条越用越长的列表 [Low]
+
+- **文件**: `controller/IssueGovernanceController.java`（`my?status=`）、`service/IssueChangeRequestService.java`
+  （`listMine(userId, status)`）、`frontend/src/{api/issue-governance.ts,views/MyRequests.vue}`
+- **现象（修前）**：页面把所有自己的申请按时间倒序一铺到底，没有状态筛选。
+  "我还有几条在等人处理"这个问题只能靠眼睛数，一旦有几十条历史就没法用了。
+  作废这一新状态也需要自己的一栏（否则它只能混在"全部"里）。
+- **根因**: 列表接口只有"全部"一种视图，页面照抄，没人问过"用户来这里到底想解决什么"。
+- **修法**: 后端 `status` 参数（大小写不敏感，空 = 全部），前端加状态筛选条
+  （全部 / 待处理 / 已通过 / 已驳回 / 已撤回 / 已作废），「审批人」一列待审时显示
+  `reviewerHint` 而不是笼统的"还没人处理"。
+- **验证**: 探针里三条断言（带状态返回全部 / VOIDED 只有作废 / PENDING 只有待审）+
+  浏览器里筛「待处理」看得到刚提那条、筛「已作废」时它不再出现。
+
 ## v2.22.42 — 「还剩 30 天」这句话没有任何东西在管（BUG-238~240）(2026-12-12)
 
 > 上一轮的回收站只在界面上写「还剩 N 天 · 不自动清理」，因为**确实没有清理**。
@@ -7796,15 +7863,16 @@ KNOWN-024 剩下的唯一风险是"Windows 上绿、Linux runner 上红"。既�
 | 严重程度 | 数量 |
 |---------|------|
 | Critical | 6 |
-| High | 79 |
+| High | 80 |
 | Medium | 93 |
-| Low | 62 |
-| **已修复（BUG 条目）** | **240** |
+| Low | 63 |
+| **已修复（BUG 条目）** | **242** |
 | **已知未修复（KNOWN 条目）** | **0** |
-| **总计** | **240** |
+| **总计** | **242** |
 
 | 版本段 | BUG 条数 |
 |--------|---------|
+| v2.22.43 — 变更申请提完之后没人知道 + 卡住没出路 + 人走了没人收（BUG-241~242） (2026-12-12) | 2 |
 | v2.22.42 — 「还剩 30 天」没人管 + 校验注解是死代码 + 探针关引导是假的（BUG-238~240） (2026-12-12) | 3 |
 | v2.22.41 — 删除之后没有退路 + 同秒删两次会误复活（BUG-236~237） (2026-12-11) | 2 |
 | v2.22.40 — 完成迭代 = 什么都没做 + 「已完成」被当成没做完（BUG-234~235） (2026-12-11) | 2 |

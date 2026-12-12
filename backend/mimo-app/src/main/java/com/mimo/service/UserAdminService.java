@@ -82,6 +82,8 @@ public class UserAdminService {
     private final ActivityLogMapper activityLogMapper;
     private final NotificationService notificationService;
     private final AccessControlService accessControlService;
+    /** v2.22.43：人走了，他名下的待审变更申请必须一起收尾 —— 否则它们会一直焊着别人的卡 */
+    private final ChangeRequestCleanupService changeRequestCleanupService;
     private final PasswordEncoder passwordEncoder;
 
     public UserAdminService(UserMapper userMapper, TeamMapper teamMapper, TeamMemberMapper teamMemberMapper,
@@ -89,7 +91,9 @@ public class UserAdminService {
                             IssueMapper issueMapper, UserLevelMapper userLevelMapper,
                             UserEmailAccountMapper userEmailAccountMapper, NotificationMapper notificationMapper,
                             ActivityLogMapper activityLogMapper, NotificationService notificationService,
-                            AccessControlService accessControlService, PasswordEncoder passwordEncoder) {
+                            AccessControlService accessControlService,
+                            ChangeRequestCleanupService changeRequestCleanupService,
+                            PasswordEncoder passwordEncoder) {
         this.userMapper = userMapper;
         this.teamMapper = teamMapper;
         this.teamMemberMapper = teamMemberMapper;
@@ -102,6 +106,7 @@ public class UserAdminService {
         this.activityLogMapper = activityLogMapper;
         this.notificationService = notificationService;
         this.accessControlService = accessControlService;
+        this.changeRequestCleanupService = changeRequestCleanupService;
         this.passwordEncoder = passwordEncoder;
     }
 
@@ -177,7 +182,13 @@ public class UserAdminService {
                 .set(User::getDisabledReason, why));
         RowCaches.invalidateAll();
 
-        String detail = "停用了账号「" + target.getUsername() + "」" + (why == null ? "" : "，原因：" + why);
+        // v2.22.43：他名下的待审变更申请跟着一起作废。
+        // 不这么做的话，这个人登不进来之后那些申请永远没人能撤回，而被它们锁住的卡谁都改不了。
+        int voided = changeRequestCleanupService.voidPendingOfUser(targetId,
+                "申请人已被停用" + (why == null ? "" : "（" + why + "）") + "，申请自动作废", operatorId);
+
+        String detail = "停用了账号「" + target.getUsername() + "」" + (why == null ? "" : "，原因：" + why)
+                + (voided > 0 ? "；并作废了他名下 " + voided + " 条待审变更申请" : "");
         writeAudit(operatorId, targetId, "DISABLE", detail);
         notify(targetId, NOTIFY_DISABLED, "你的账号已被停用",
                 "管理员停用了你的账号" + (why == null ? "" : "，原因：" + why)
@@ -292,6 +303,10 @@ public class UserAdminService {
         // RBAC 授权（user_roles）也一起清：不清的话这个 id 日后被复用就会继承别人的权限
         clearRbacRoles(target.getId());
 
+        // v2.22.43：删号之前先收尾（打完墓碑这个人就查不出来了，他那些申请再也没人收）
+        int voided = changeRequestCleanupService.voidPendingOfUser(target.getId(),
+                "申请人账号已被删除，申请自动作废", operatorId);
+
         userMapper.update(null, new LambdaUpdateWrapper<User>()
                 .eq(User::getId, target.getId())
                 .set(User::getDeleted, 1)
@@ -300,7 +315,8 @@ public class UserAdminService {
         RowCaches.invalidateAll();
 
         String detail = "删除了账号「" + target.getUsername() + "」：未完成工作项 " + unassigned
-                + " 个改为未指派，清掉团队关系 " + removedTeam + " 条、项目关系 " + removedProject + " 条";
+                + " 个改为未指派，清掉团队关系 " + removedTeam + " 条、项目关系 " + removedProject + " 条"
+                + (voided > 0 ? "；并作废了他名下 " + voided + " 条待审变更申请" : "");
         writeAudit(operatorId, target.getId(), "DELETE", detail);
         log.info("账号删除: target={} operator={} unassigned={} teams={} projects={}",
                 target.getId(), operatorId, unassigned, removedTeam, removedProject);

@@ -10,6 +10,7 @@ import com.mimo.dto.IssueGovernanceDTO.FieldDiff;
 import com.mimo.dto.IssueGovernanceDTO.ImpactVO;
 import com.mimo.dto.IssueGovernanceDTO.IssueVersionVO;
 import com.mimo.dto.IssueGovernanceDTO.ReviewChangeRequest;
+import com.mimo.dto.IssueGovernanceDTO.VoidRequest;
 import com.mimo.dto.IssueGovernanceDTO.ReviewVO;
 import com.mimo.dto.IssueGovernanceDTO.SubmitReviewRequest;
 import com.mimo.entity.Issue;
@@ -97,8 +98,9 @@ public class IssueGovernanceController {
      * 这边是"我提了、在等谁"。缺了这边，普通成员提完申请就看不到进度，也撤回不了。
      */
     @GetMapping("/issue-change-requests/my")
-    public Result<List<ChangeRequestVO>> myChangeRequests(Authentication auth) {
-        return Result.success(issueChangeRequestService.listMine(userId(auth)));
+    public Result<List<ChangeRequestVO>> myChangeRequests(
+            @RequestParam(required = false) String status, Authentication auth) {
+        return Result.success(issueChangeRequestService.listMine(userId(auth), status));
     }
 
     @GetMapping("/issue-change-requests/{id}/impact")
@@ -119,6 +121,15 @@ public class IssueGovernanceController {
                                                        @RequestBody ReviewChangeRequest request,
                                                        Authentication auth) {
         return Result.success(issueChangeRequestService.reject(id, userId(auth), request.getNote()));
+    }
+
+    /** 作废一条待审的变更申请（v2.22.43）：中性收尾，把被它焊死的那张卡解开 */
+    @PutMapping("/issue-change-requests/{id}/void")
+    public Result<ChangeRequestVO> voidChangeRequest(@PathVariable Long id,
+                                                     @RequestBody(required = false) VoidRequest req,
+                                                     Authentication auth) {
+        return Result.success(issueChangeRequestService.voidRequest(
+                id, userId(auth), req == null ? null : req.getReason()));
     }
 
     @PutMapping("/issue-change-requests/{id}/withdraw")

@@ -1,4 +1,5 @@
-export type GovernanceStatus = 'PENDING' | 'APPROVED' | 'REJECTED' | 'WITHDRAWN'
+/** v2.22.43：VOIDED = 作废（既不是撤回，也不是驳回）—— 把被它焊住的那张卡解开 */
+export type GovernanceStatus = 'PENDING' | 'APPROVED' | 'REJECTED' | 'WITHDRAWN' | 'VOIDED'
 
 export interface FieldDiff {
   field: string
@@ -40,6 +41,16 @@ export interface IssueChangeRequest {
   reviewedAt?: string
   createdAt: string
   versionConflict: boolean
+
+  // ── v2.22.43：这几个字段由后端算，界面照抄 ──
+  // 以前卡片上对**所有人**都显示「撤回 / 通过 / 驳回」，点下去才知道 403 —— 界面在撒谎。
+  canApprove?: boolean
+  canWithdraw?: boolean
+  canVoid?: boolean
+  /** 申请人账号还能不能登录（停用/删除之后为 false） */
+  applicantActive?: boolean
+  /** 这条申请现在谁会管；没人能审时这里会明说 */
+  reviewerHint?: string | null
 }
 
 export interface IssueReview {

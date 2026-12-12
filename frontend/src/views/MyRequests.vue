@@ -14,6 +14,8 @@
       两条路都会走到这里：<b>变更申请</b>（改别人负责的工作项要审批）和<b>审批申请</b>（建项目 / 删项目这类管理动作）。
       以前变更申请只在那一张工作项的「版本与变更」页签里能看到 —— 提交完如果记不住是哪张卡，就等于没有进度。
       现在按状态一栏一栏列出来：谁在审、驳回了说什么、还能不能撤回。
+      如果这条申请一直没人处理（比如你离职了、或者你既是报告人又是唯一能审的人），
+      管理员可以在工作项的「版本与变更」里把它<b>作废</b> —— 作废之后那张卡才能重新提交变更。
     </PageHint>
 
     <el-tabs v-model="activeTab" class="req-tabs" @tab-change="onTabChange">
@@ -21,6 +23,18 @@
         <template #label>
           变更申请<span v-if="changes.length" class="req-tab-count">{{ changes.length }}</span>
         </template>
+
+        <!-- v2.22.43：按状态筛。以前的列表把待审/通过/作废混在一起，越用越长，"我还有几条在等人处理"只能靠眼睛数 -->
+        <div class="req-filters">
+          <el-radio-group v-model="changeStatus" size="small" @change="loadChanges">
+            <el-radio-button value="">全部</el-radio-button>
+            <el-radio-button value="PENDING">待处理</el-radio-button>
+            <el-radio-button value="APPROVED">已通过</el-radio-button>
+            <el-radio-button value="REJECTED">已驳回</el-radio-button>
+            <el-radio-button value="WITHDRAWN">已撤回</el-radio-button>
+            <el-radio-button value="VOIDED">已作废</el-radio-button>
+          </el-radio-group>
+        </div>
 
         <SkeletonLoader v-if="loadingChanges" variant="list-item" :count="3" />
 
@@ -60,17 +74,20 @@
               </el-tag>
             </template>
           </el-table-column>
-          <el-table-column label="审批人 / 意见" min-width="180">
+          <el-table-column label="审批人 / 意见" min-width="200">
             <template #default="{ row }">
               <span v-if="row.reviewerName" class="req-reviewer">{{ row.reviewerName }}</span>
-              <span v-else class="req-reviewer req-reviewer--none">还没人处理</span>
+              <span v-else-if="row.status === 'PENDING'" class="req-reviewer req-reviewer--none">
+                {{ row.reviewerHint || '还没人处理' }}
+              </span>
+              <span v-else class="req-reviewer req-reviewer--none">—</span>
               <div v-if="row.reviewNote" class="req-note">{{ row.reviewNote }}</div>
             </template>
           </el-table-column>
           <el-table-column label="操作" width="100" align="right">
             <template #default="{ row }">
               <el-button
-                v-if="row.status === 'PENDING'"
+                v-if="row.canWithdraw"
                 text
                 type="danger"
                 :loading="busyId === `c${row.id}`"
@@ -185,6 +202,8 @@ interface ApprovalRow {
 }
 
 const activeTab = ref<'changes' | 'approvals'>('changes')
+/** v2.22.43：变更申请的状态筛选（空 = 全部） */
+const changeStatus = ref('')
 const changes = ref<IssueChangeRequest[]>([])
 const approvals = ref<ApprovalRow[]>([])
 const loadingChanges = ref(false)
@@ -199,7 +218,7 @@ const busyId = ref('')
 async function loadChanges() {
   loadingChanges.value = true
   try {
-    const res: any = await listMyIssueChangeRequests()
+    const res: any = await listMyIssueChangeRequests(changeStatus.value || undefined)
     changes.value = res?.data ?? res ?? []
   } catch (e: any) {
     ElMessage.error(e?.response?.data?.message || e?.message || '变更申请加载失败')
@@ -281,6 +300,7 @@ function statusText(status: string) {
     case 'APPROVED': return '已通过'
     case 'REJECTED': return '已驳回'
     case 'WITHDRAWN': return '已撤回'
+    case 'VOIDED': return '已作废'
     default: return status || '—'
   }
 }
@@ -290,6 +310,7 @@ function statusTag(status: string): 'success' | 'warning' | 'danger' | 'info' {
     case 'PENDING': return 'warning'
     case 'APPROVED': return 'success'
     case 'REJECTED': return 'danger'
+    case 'VOIDED': return 'info'
     default: return 'info'
   }
 }
@@ -351,6 +372,9 @@ onMounted(loadAll)
   font-size: 12px;
   line-height: 18px;
   text-align: center;
+}
+.req-filters {
+  margin: 4px 0 12px;
 }
 .req-table {
   width: 100%;

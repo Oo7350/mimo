@@ -65,10 +65,27 @@
         <div v-if="item.reviewNote" class="request-card__note">
           审批说明：{{ item.reviewNote }}
         </div>
+        <!-- v2.22.43：待审时明说"这条现在谁管"；申请人已停用也要标出来 -->
+        <div v-if="item.status === 'PENDING'" class="request-card__hint">
+          <el-tag v-if="item.applicantActive === false" type="info" size="small" effect="plain">
+            申请人已停用
+          </el-tag>
+          <span v-if="item.reviewerHint" class="request-card__hint-text">{{ item.reviewerHint }}</span>
+        </div>
+        <!--
+          v2.22.43：以前对所有人一律显示「撤回 / 通过 / 驳回」，点下去才知道 403 —— 界面在撒谎。
+          现在只显示后端说"你能做"的那个：不能做就不给按钮，而不是给了再拒绝。
+        -->
         <div v-if="item.status === 'PENDING'" class="request-card__actions">
-          <el-button size="small" @click="withdraw(item)">撤回</el-button>
-          <el-button size="small" type="success" @click="approve(item)">通过</el-button>
-          <el-button size="small" type="danger" @click="reject(item)">驳回</el-button>
+          <el-button v-if="item.canWithdraw" size="small" @click="withdraw(item)">撤回</el-button>
+          <el-button v-if="item.canApprove" size="small" type="success" @click="approve(item)">通过</el-button>
+          <el-button v-if="item.canApprove" size="small" type="danger" @click="reject(item)">驳回</el-button>
+          <el-button v-if="item.canVoid" size="small" type="warning" plain @click="voidRequest(item)">
+            作废
+          </el-button>
+          <span v-if="!item.canWithdraw && !item.canApprove && !item.canVoid" class="muted">
+            这条申请由 {{ item.applicantName || '申请人' }} 提交，你没有处理它的权限
+          </span>
         </div>
       </div>
     </section>
@@ -331,6 +348,7 @@ import {
   rejectIssueChangeRequest,
   submitIssueChangeRequest,
   withdrawIssueChangeRequest,
+  voidIssueChangeRequest,
 } from '@/api/issue-governance'
 import type {
   AffectedIssue,
@@ -500,6 +518,35 @@ async function reject(item: IssueChangeRequest) {
   }
 }
 
+/**
+ * 作废（v2.22.43）：中性收尾 —— 不通过、不驳回，只把被它焊住的那张卡解开。
+ * 必须填原因：申请人收到通知后得知道"为什么没了"。
+ */
+async function voidRequest(item: IssueChangeRequest) {
+  let reason = ''
+  try {
+    const result = await ElMessageBox.prompt(
+      '作废不是驳回、也不是通过 —— 只是把这条申请收掉，让这张卡可以重新提交。申请人会看到你写的原因。',
+      '作废变更申请',
+      { confirmButtonText: '作废', cancelButtonText: '算了', inputPlaceholder: '例如：申请人已离职' },
+    )
+    reason = (result.value || '').trim()
+  } catch {
+    return
+  }
+  if (!reason) {
+    ElMessage.warning('要写原因才能作废')
+    return
+  }
+  try {
+    await voidIssueChangeRequest(item.id, reason)
+    ElMessage.success('已作废，这张卡现在可以重新提交变更')
+    await load()
+  } catch (e: any) {
+    ElMessage.error(e?.response?.data?.message || e?.message || '作废失败')
+  }
+}
+
 async function withdraw(item: IssueChangeRequest) {
   try {
     await ElMessageBox.confirm('确定撤回这条变更申请吗？', '撤回申请', {
@@ -550,6 +597,8 @@ async function loadDiff() {
 }
 
 function statusLabel(status: string) {
+  // 作废：既不是撤回（申请人主动），也不是驳回（审批人否决）—— 是"这条不作数了"
+  if (status === 'VOIDED') return '已作废'
   return { PENDING: '待审批', APPROVED: '已通过', REJECTED: '已驳回', WITHDRAWN: '已撤回' }[status] || status
 }
 
@@ -655,6 +704,18 @@ watch(() => props.issueId, load, { immediate: true })
   margin-bottom: 10px;
 }
 .request-card__top,
+.request-card__hint {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0 4px;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+  flex-wrap: wrap;
+}
+.request-card__hint-text {
+  line-height: 1.6;
+}
 .request-card__actions {
   display: flex;
   align-items: center;

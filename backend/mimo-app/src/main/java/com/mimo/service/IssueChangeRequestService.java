@@ -61,6 +61,8 @@ public class IssueChangeRequestService {
     private final IssueImpactService issueImpactService;
     private final ObjectMapper objectMapper;
     private final AccessControlService accessControlService;
+    /** v2.22.43：作废与离职联动（同一份"谁该管"的判定，避免两处各写一遍） */
+    private final ChangeRequestCleanupService changeRequestCleanupService;
 
     @Transactional
     public ChangeRequestVO submit(Long issueId, CreateChangeRequest request, Long applicantId) {
@@ -105,7 +107,47 @@ public class IssueChangeRequestService {
         entity.setStatus("PENDING");
         entity.setApplicantId(applicantId);
         issueChangeRequestMapper.insert(entity);
-        return toVO(entity, issue);
+
+        // v2.22.43：提交之后必须有人知道。
+        // 以前这里什么都不发 —— 审批人只有主动去「审批」页才看得到，而申请人以为"提交了就有人在管"。
+        notifyReviewers(issue, entity, applicantId);
+        return toVO(entity, issue, applicantId);
+    }
+
+    /**
+     * 通知"现在该管这条申请"的人（项目负责人 / 报告人 / 团队管理员），去掉申请人自己。
+     *
+     * <p>一个人都没有的时候不是"静默成功"：这条申请会在列表里带着
+     * {@code reviewerHint} 明说"没有别人能审了，需要管理员介入" —— 申请人至少知道要去找谁。
+     */
+    private void notifyReviewers(Issue issue, IssueChangeRequest request, Long applicantId) {
+        String applicant = changeRequestCleanupService.nameOf(applicantId);
+        String changed = describeChanges(request);
+        for (Long uid : changeRequestCleanupService.reviewerCandidates(issue)) {
+            if (Objects.equals(uid, applicantId)) continue;
+            Notification n = new Notification();
+            n.setUserId(uid);
+            n.setType("ISSUE_CHANGE_REQUESTED");
+            n.setTitle("「" + issue.getIssueKey() + "」有变更申请等你审");
+            n.setContent(applicant + " 申请修改：" + changed
+                    + (request.getChangeReason() == null || request.getChangeReason().isBlank()
+                        ? "" : "。理由：" + request.getChangeReason()));
+            n.setRelatedId(issue.getId());
+            n.setRelatedType("ISSUE");
+            n.setIsRead(0);
+            notificationService.create(n);
+        }
+    }
+
+    /** 把"改了哪些字段、从什么改成什么"压成一句人话 */
+    private String describeChanges(IssueChangeRequest request) {
+        Map<String, Object> proposed = readMap(request.getProposedChanges());
+        if (proposed.isEmpty()) return "（没有字段变更）";
+        return proposed.entrySet().stream()
+                .limit(3)
+                .map(e -> e.getKey() + " → " + e.getValue())
+                .collect(java.util.stream.Collectors.joining("、"))
+                + (proposed.size() > 3 ? " 等 " + proposed.size() + " 项" : "");
     }
 
     public List<ChangeRequestVO> listByIssue(Long issueId, Long userId) {
@@ -114,7 +156,7 @@ public class IssueChangeRequestService {
         return issueChangeRequestMapper.selectList(new LambdaQueryWrapper<IssueChangeRequest>()
                         .eq(IssueChangeRequest::getIssueId, issueId)
                         .orderByDesc(IssueChangeRequest::getCreatedAt))
-                .stream().map(row -> toVO(row, issue)).toList();
+                .stream().map(row -> toVO(row, issue, userId)).toList();
     }
 
     public List<ChangeRequestVO> listPendingForUser(Long userId) {
@@ -126,8 +168,8 @@ public class IssueChangeRequestService {
         for (IssueChangeRequest row : pending) {
             Issue issue = issueMapper.selectById(row.getIssueId());
             if (issue == null) continue;
-            if (isAdmin(issue, userId) || issue.getReporterId().equals(userId)) {
-                result.add(toVO(row, issue));
+            if (isAdmin(issue, userId) || Objects.equals(issue.getReporterId(), userId)) {
+                result.add(toVO(row, issue, userId));
             }
         }
         return result;
@@ -144,16 +186,30 @@ public class IssueChangeRequestService {
      * 工作项已删除的跳过（留着会点进去 404）。
      */
     public List<ChangeRequestVO> listMine(Long userId) {
+        return listMine(userId, null);
+    }
+
+    /**
+     * 「我的申请」+ 状态筛选（v2.22.43）。
+     *
+     * <p>以前只能整页看：待审的、通过三年的、作废的全混在一起，越用越长 ——
+     * 于是"我还有几条在等人处理"这个问题只能靠眼睛数。
+     *
+     * @param status PENDING / APPROVED / REJECTED / WITHDRAWN / VOIDED；空 = 全部
+     */
+    public List<ChangeRequestVO> listMine(Long userId, String status) {
         if (userId == null) return List.of();
+        String st = status == null || status.isBlank() ? null : status.trim().toUpperCase();
         List<IssueChangeRequest> rows = issueChangeRequestMapper.selectList(
                 new LambdaQueryWrapper<IssueChangeRequest>()
                         .eq(IssueChangeRequest::getApplicantId, userId)
+                        .eq(st != null, IssueChangeRequest::getStatus, st)
                         .orderByDesc(IssueChangeRequest::getCreatedAt));
         List<ChangeRequestVO> result = new ArrayList<>();
         for (IssueChangeRequest row : rows) {
             Issue issue = issueMapper.selectById(row.getIssueId());
             if (issue == null) continue; // 工作项已删：申请没有落点了，不出现在列表里
-            result.add(toVO(row, issue));
+            result.add(toVO(row, issue, userId));
         }
         return result;
     }
@@ -196,7 +252,7 @@ public class IssueChangeRequestService {
         writeActivity(issue, reviewerId, "CHANGE_APPROVED",
                 "通过了 " + issue.getIssueKey() + " 的变更申请");
         notifyApplicant(request, issue, true, note);
-        return toVO(request, requireIssue(issue.getId()));
+        return toVO(request, requireIssue(issue.getId()), reviewerId);
     }
 
     @Transactional
@@ -220,7 +276,7 @@ public class IssueChangeRequestService {
         writeActivity(issue, reviewerId, "CHANGE_REJECTED",
                 "驳回了 " + issue.getIssueKey() + " 的变更申请: " + note);
         notifyApplicant(request, issue, false, note);
-        return toVO(request, issue);
+        return toVO(request, issue, reviewerId);
     }
 
     @Transactional
@@ -233,6 +289,37 @@ public class IssueChangeRequestService {
         request.setReviewNote("申请人主动撤回");
         request.setReviewedAt(LocalDateTime.now());
         issueChangeRequestMapper.updateById(request);
+    }
+
+    /**
+     * 作废一条待审的变更申请（v2.22.43）。
+     *
+     * <p>补的是这样一条路：申请人自己提的申请，他自己不能审（免得自审自批），
+     * 但他**离职了 / 停用了 / 就是不动**，那条 PENDING 就会一直卡着这张卡 ——
+     * 谁都不能再提变更（实测 409「该工作项已有待处理的变更申请」），
+     * 而管理员唯一的出路是"替他批了"（等于在他不在场时把变更应用到卡上）或"替他驳了"。
+     * 「作废」是中性的第三条路：不通过、不驳回、不留判断，只把卡解开。
+     *
+     * <p>谁能作废：管得着这个项目的人（系统管理员 / 项目负责人 / 团队管理员）。
+     * 申请人自己不能作废（那叫撤回，走 {@link #withdraw}）。
+     */
+    @Transactional
+    public ChangeRequestVO voidRequest(Long requestId, Long operatorId, String reason) {
+        if (reason == null || reason.isBlank()) {
+            throw new BusinessException(ResultCode.BAD_REQUEST, "作废要写清原因，否则申请人不知道发生了什么");
+        }
+        IssueChangeRequest request = requirePending(requestId);
+        if (Objects.equals(request.getApplicantId(), operatorId)) {
+            throw new BusinessException(ResultCode.BAD_REQUEST,
+                    "这是你自己提的申请 —— 用「撤回」，不用「作废」");
+        }
+        Issue issue = requireIssue(request.getIssueId());
+        if (!isAdmin(issue, operatorId)) {
+            throw new BusinessException(ResultCode.FORBIDDEN,
+                    "只有系统管理员、项目负责人或团队管理员能作废别人的变更申请");
+        }
+        changeRequestCleanupService.markVoided(request, issue, reason.trim(), operatorId, "MANUAL");
+        return toVO(request, issue, operatorId);
     }
 
     private IssueChangeRequest requirePending(Long requestId) {
@@ -269,7 +356,7 @@ public class IssueChangeRequestService {
                 || teamService.isTeamAdmin(project.getTeamId(), userId));
     }
 
-    private ChangeRequestVO toVO(IssueChangeRequest request, Issue issue) {
+    private ChangeRequestVO toVO(IssueChangeRequest request, Issue issue, Long me) {
         ChangeRequestVO vo = new ChangeRequestVO();
         vo.setId(request.getId());
         vo.setIssueId(request.getIssueId());
@@ -297,7 +384,38 @@ public class IssueChangeRequestService {
         vo.setReviewNote(request.getReviewNote());
         vo.setReviewedAt(request.getReviewedAt());
         vo.setCreatedAt(request.getCreatedAt());
+
+        // v2.22.43：这条申请"我现在能做什么"由这里算一次，界面照抄（界面不再重复实现权限规则）
+        boolean pending = "PENDING".equals(request.getStatus());
+        boolean mine = Objects.equals(request.getApplicantId(), me);
+        boolean approver = pending && me != null && !mine && (isAdmin(issue, me)
+                || Objects.equals(issue.getReporterId(), me));
+        vo.setCanApprove(approver);
+        vo.setCanWithdraw(pending && mine);
+        vo.setCanVoid(pending && me != null && !mine && isAdmin(issue, me));
+        vo.setApplicantActive(changeRequestCleanupService.isActiveUser(request.getApplicantId()));
+        vo.setReviewerHint(pending ? reviewerHint(issue, request) : null);
         return vo;
+    }
+
+    /**
+     * 这条申请现在谁会管 —— 说清楚"会收到通知的人是谁"，没人能审时就明说没人。
+     *
+     * <p>不写这句话的后果是：申请人看着"待处理"干等，其实根本没有别的人能审。
+     */
+    private String reviewerHint(Issue issue, IssueChangeRequest request) {
+        List<String> names = new ArrayList<>();
+        for (Long uid : changeRequestCleanupService.reviewerCandidates(issue)) {
+            if (Objects.equals(uid, request.getApplicantId())) continue;
+            String name = changeRequestCleanupService.nameOf(uid);
+            if (!names.contains(name)) names.add(name);
+        }
+        if (names.isEmpty()) {
+            return "这条申请现在没有别人能审：报告人和项目负责人都是申请人本人，团队里也没有其他管理员。"
+                    + "要么让管理员作废它，要么把项目负责人换成别人。";
+        }
+        return "会收到通知的审批人：" + String.join("、", names.subList(0, Math.min(3, names.size())))
+                + (names.size() > 3 ? " 等 " + names.size() + " 人" : "");
     }
 
     private String username(Long userId) {

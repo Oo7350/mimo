@@ -40,12 +40,25 @@ export function submitIssueChangeRequest(
  * 和 listPendingIssueChangeRequests（待我审的）是一对：那个是"等我处理"，
  * 这个是"我提了、在等谁"。缺了这边，提完申请就只剩"回那张卡的版本页签里翻"这一条路。
  */
-export function listMyIssueChangeRequests() {
-  return request.get<IssueChangeRequest[]>('/issue-change-requests/my')
+export function listMyIssueChangeRequests(status?: string) {
+  return request.get<IssueChangeRequest[]>('/issue-change-requests/my', {
+    params: status ? { status } : undefined,
+  })
 }
 
 export function listPendingIssueChangeRequests() {
   return request.get<IssueChangeRequest[]>('/issue-change-requests/pending')
+}
+
+/**
+ * 作废一条待审的变更申请（v2.22.43）。
+ *
+ * 补的是这条中性路：申请人自己不能审自己提的申请，可他离职了/不动了，
+ * 那条 PENDING 会一直卡着这张卡（谁都再提不了变更）。作废不通过、不驳回、不留判断，只把卡解开。
+ * 必须写原因 —— 申请人得知道发生了什么。
+ */
+export function voidIssueChangeRequest(id: number, reason: string) {
+  return request.put<IssueChangeRequest>(`/issue-change-requests/${id}/void`, { reason })
 }
 
 export function getIssueChangeRequestImpact(id: number) {

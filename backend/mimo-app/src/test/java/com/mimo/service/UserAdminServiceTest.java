@@ -65,6 +65,9 @@ class UserAdminServiceTest {
     @Mock private ActivityLogMapper activityLogMapper;
     @Mock private NotificationService notificationService;
     @Mock private AccessControlService accessControlService;
+    // v2.22.43：停用/删号时会联动作废他名下的待审变更申请（这里只用到"查到 0 条"这条路径）
+    @Mock private com.mimo.mapper.IssueChangeRequestMapper issueChangeRequestMapper;
+    @Mock private com.mimo.service.RoleService roleService;
     @Mock private PasswordEncoder passwordEncoder;
 
     /**
@@ -92,6 +95,9 @@ class UserAdminServiceTest {
         return new UserAdminService(userMapper, teamMapper, teamMemberMapper, projectMapper,
                 projectMemberMapper, issueMapper, userLevelMapper, userEmailAccountMapper,
                 notificationMapper, activityLogMapper, notificationService, accessControlService,
+                new ChangeRequestCleanupService(issueChangeRequestMapper, issueMapper, projectMapper,
+                        teamMemberMapper, userMapper, roleService, notificationService,
+                        new ActivityLogService(activityLogMapper, userMapper)),
                 passwordEncoder);
     }
 

@@ -43,6 +43,12 @@ public class IssueGovernanceDTO {
         private String changeReason;
     }
 
+    /** 作废一条待审变更申请（v2.22.43）：必须写原因，否则申请人不知道发生了什么 */
+    @Data
+    public static class VoidRequest {
+        private String reason;
+    }
+
     @Data
     public static class ReviewChangeRequest {
         private String note;
@@ -71,6 +77,18 @@ public class IssueGovernanceDTO {
         private LocalDateTime reviewedAt;
         private LocalDateTime createdAt;
         private Boolean versionConflict;
+
+        // ── v2.22.43：这条申请"我现在能对它做什么"，由后端算、界面照抄 ──
+        //
+        // 以前界面只能自己猜权限（申请人？报告人？负责人？），猜错就出现"点了才 403"。
+        // 下面四个字段与后端的判定是同一份代码，界面不再重复实现一遍规则。
+        private Boolean canApprove;
+        private Boolean canWithdraw;
+        private Boolean canVoid;
+        /** 申请人账号现在还能不能登录（停用/删除之后为 false） */
+        private Boolean applicantActive;
+        /** 这条申请现在谁会管：没人的时候这里会明说"没有人能审，需要管理员介入" */
+        private String reviewerHint;
     }
 
     @Data
