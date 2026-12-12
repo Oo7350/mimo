@@ -226,7 +226,7 @@ async function main() {
     await page.goto(`${WEB}/login`, { waitUntil: 'domcontentloaded' })
     await page.evaluate(() => {
       const d = { status: 'done', v: 2, at: new Date().toISOString() }
-      localStorage.setItem('mimo_tour_state', JSON.stringify({ welcome: d, board: d, collab: d }))
+      localStorage.setItem('mimo_tour_state', JSON.stringify(Object.fromEntries(['welcome', 'board', 'collab'].map(k => [k, { status: 'done', v: 2, at: '2020-01-01T00:00:00.000Z' }]))))
     })
     await page.getByPlaceholder('请输入用户名').fill(memberName)
     await page.getByPlaceholder('请输入密码').fill('123456')

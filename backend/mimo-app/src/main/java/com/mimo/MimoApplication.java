@@ -5,6 +5,7 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.boot.autoconfigure.data.redis.RedisAutoConfiguration;
 import org.springframework.boot.autoconfigure.data.redis.RedisRepositoriesAutoConfiguration;
 import org.springframework.scheduling.annotation.EnableAsync;
+import org.springframework.scheduling.annotation.EnableScheduling;
 
 /**
  * 启动类。
@@ -26,6 +27,8 @@ import org.springframework.scheduling.annotation.EnableAsync;
         RedisRepositoriesAutoConfiguration.class
 })
 @EnableAsync
+// v2.22.42：回收站保留期清理需要定时任务（此前仓库里没有 @Scheduled）
+@EnableScheduling
 public class MimoApplication {
 
     public static void main(String[] args) {

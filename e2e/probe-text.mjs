@@ -60,7 +60,7 @@ const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } })
 // 首次引导会盖住页面，探针里统一跳过
 await ctx.addInitScript(() => {
   const done = { status: "done", v: 2, at: new Date().toISOString() };
-  localStorage.setItem("mimo_tour_state", JSON.stringify({ welcome: done, board: done, collab: done }));
+  localStorage.setItem("mimo_tour_state", JSON.stringify(Object.fromEntries(['welcome', 'board', 'collab'].map(k => [k, { status: 'done', v: 2, at: '2020-01-01T00:00:00.000Z' }]))));
 });
 const page = await ctx.newPage();
 page.setDefaultTimeout(15000);

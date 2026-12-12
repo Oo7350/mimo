@@ -233,17 +233,37 @@ public class RecycleBinService {
     @Transactional
     public RecycleBinDTO.PurgeResult purge(String type, Long id, Long me) {
         String t = normalizeType(type);
-        if (TYPE_PROJECT.equals(t)) return purgeProject(id, me);
-        if (TYPE_SPRINT.equals(t)) return purgeSprint(id, me);
-        return purgeIssue(id, me);
+        if (TYPE_PROJECT.equals(t)) return purgeProject(id, me, true);
+        if (TYPE_SPRINT.equals(t)) return purgeSprint(id, me, true);
+        return purgeIssue(id, me, true);
     }
 
-    private RecycleBinDTO.PurgeResult purgeProject(Long id, Long me) {
+    /**
+     * 以**系统身份**彻底删除（v2.22.42 保留期清理用）。
+     *
+     * <p>定时任务里没有"当前用户"，所以这里**不做权限判断** —— 权限的边界改由调用方守：
+     * 只有两条路会走进来，① 定时任务（按配置的保留期），② 管理员显式点"现在清理一次"。
+     * 审计照写，用户名记「系统」。
+     */
+    @Transactional
+    public RecycleBinDTO.PurgeResult purgeAsSystem(String type, Long id) {
+        String t = normalizeType(type);
+        if (TYPE_PROJECT.equals(t)) return purgeProject(id, null, false);
+        if (TYPE_SPRINT.equals(t)) return purgeSprint(id, null, false);
+        return purgeIssue(id, null, false);
+    }
+
+    /** 保留期（天）—— 界面上"还剩几天"与清理策略用的是同一个数 */
+    public int retentionDays() {
+        return retentionDays;
+    }
+
+    private RecycleBinDTO.PurgeResult purgeProject(Long id, Long me, boolean enforce) {
         Project p = recycleBinMapper.selectDeletedProject(id);
         if (p == null) {
             throw new BusinessException(ResultCode.NOT_FOUND, "回收站里没有这个项目了");
         }
-        requirePurgeScope(p.getTeamId(), me);
+        if (enforce) requirePurgeScope(p.getTeamId(), me);
 
         int related = 0;
         for (String table : ISSUE_CHILD_TABLES) {
@@ -277,12 +297,12 @@ public class RecycleBinService {
         return r;
     }
 
-    private RecycleBinDTO.PurgeResult purgeSprint(Long id, Long me) {
+    private RecycleBinDTO.PurgeResult purgeSprint(Long id, Long me, boolean enforce) {
         Sprint s = recycleBinMapper.selectDeletedSprint(id);
         if (s == null) {
             throw new BusinessException(ResultCode.NOT_FOUND, "回收站里没有这个迭代了");
         }
-        requirePurgeScope(projectTeamOf(s.getProjectId()), me);
+        if (enforce) requirePurgeScope(projectTeamOf(s.getProjectId()), me);
 
         int related = recycleBinMapper.hardDeleteBurndownOfSprint(id)
                 + recycleBinMapper.hardDeleteDeliveryOfSprint(id);
@@ -299,12 +319,12 @@ public class RecycleBinService {
         return r;
     }
 
-    private RecycleBinDTO.PurgeResult purgeIssue(Long id, Long me) {
+    private RecycleBinDTO.PurgeResult purgeIssue(Long id, Long me, boolean enforce) {
         Issue i = recycleBinMapper.selectDeletedIssue(id);
         if (i == null) {
             throw new BusinessException(ResultCode.NOT_FOUND, "回收站里没有这张卡了");
         }
-        requirePurgeScope(projectTeamOf(i.getProjectId()), me);
+        if (enforce) requirePurgeScope(projectTeamOf(i.getProjectId()), me);
 
         int related = 0;
         for (String table : ISSUE_CHILD_TABLES) {

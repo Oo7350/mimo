@@ -74,6 +74,91 @@ export function restoreFromRecycleBin(type: RecycleType, id: number) {
   );
 }
 
+// ══════════ 保留期策略与到期清理（v2.22.42）══════════
+
+export interface PurgePolicy {
+  autoPurgeEnabled: boolean;
+  retentionDays: number;
+  noticeDays: number;
+  cron?: string;
+  nextRunAt?: string | null;
+  overdueCount: number;
+  noticedCount: number;
+}
+
+export interface PurgePlanItem {
+  type: RecycleType;
+  id: number;
+  name: string;
+  deletedAt?: string | null;
+  overdueDays: number;
+  daysLeft: number;
+  noticed: boolean;
+}
+
+export interface PurgeRunResult {
+  trigger: string;
+  dryRun: boolean;
+  retentionDays: number;
+  cutoff?: string;
+  noticed: number;
+  purged: number;
+  skipped: number;
+  planned: number;
+  removedIssues: number;
+  removedSprints: number;
+  removedColumns: number;
+  removedMembers: number;
+  removedRelated: number;
+  items: PurgePlanItem[];
+  summary: string;
+}
+
+export interface PurgeLedgerRow {
+  id: number;
+  type: RecycleType;
+  targetId: number;
+  name: string;
+  deletedAt?: string | null;
+  noticedAt?: string | null;
+  noticeReason?: string;
+  purgedAt?: string | null;
+  triggerType?: string;
+  operatorName?: string;
+  removedIssues: number;
+  removedSprints: number;
+  removedColumns: number;
+  removedMembers: number;
+  removedRelated: number;
+}
+
+/** 策略：清理开没开、保留几天、下次什么时候跑（界面必须按它说话） */
+export function getPurgePolicy() {
+  return request.get<any, { code: number; message: string; data: PurgePolicy }>("/recycle-bin/purge-policy");
+}
+
+/** 清理计划：现在跑一次会彻底删掉哪些 */
+export function getPurgePlan(olderThanDays?: number) {
+  return request.get<any, { code: number; message: string; data: PurgePlanItem[] }>("/recycle-bin/purge-plan", {
+    params: { olderThanDays },
+  });
+}
+
+/** 现在清理一次（dryRun=true 只是预览，不删任何东西） */
+export function runPurge(dryRun: boolean, olderThanDays?: number) {
+  return request.post<any, { code: number; message: string; data: PurgeRunResult }>("/recycle-bin/run-purge", null, {
+    params: { dryRun, olderThanDays },
+  });
+}
+
+/** 台账：最近提醒 / 清理了些什么 */
+export function getPurgeLedger(page = 1, size = 10, keyword?: string, type?: RecycleType) {
+  return request.get<any, { code: number; message: string; data: { records: PurgeLedgerRow[]; total: number } }>(
+    "/recycle-bin/purge-ledger",
+    { params: { page, size, keyword, type } }
+  );
+}
+
 /** 彻底删除（不可恢复）—— 后端只给系统管理员 / 团队管理员 */
 export function purgeFromRecycleBin(type: RecycleType, id: number) {
   return request.delete<any, { code: number; message: string; data: PurgeResult }>(

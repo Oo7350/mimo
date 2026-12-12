@@ -74,7 +74,7 @@ async function login() {
   // 否则进看板会自动弹新手引导，遮罩把后续点击全拦住（引导自身的验收在 e2e/tour.mjs）。
   await page.evaluate(() => {
     const done = { status: "done", v: 2, at: new Date().toISOString() };
-    localStorage.setItem("mimo_tour_state", JSON.stringify({ welcome: done, board: done, collab: done }));
+    localStorage.setItem("mimo_tour_state", JSON.stringify(Object.fromEntries(['welcome', 'board', 'collab'].map(k => [k, { status: 'done', v: 2, at: '2020-01-01T00:00:00.000Z' }]))));
     Object.keys(sessionStorage)
       .filter((k) => k.startsWith("mimo_tour_session"))
       .forEach((k) => sessionStorage.removeItem(k));

@@ -3,6 +3,7 @@ package com.mimo.dto;
 import lombok.Data;
 
 import java.time.LocalDateTime;
+import java.util.List;
 
 /**
  * 回收站（v2.22.41）。
@@ -101,6 +102,94 @@ public final class RecycleBinDTO {
             r.setName(name);
             return r;
         }
+    }
+
+    /**
+     * 保留期策略（v2.22.42）。
+     *
+     * <p>界面必须按这份**实际生效**的配置说话：清理关着的时候写「数据不会自己消失」，
+     * 不能一边关着一边显示"到期自动清理" —— 那就是界面在撒谎。
+     */
+    @Data
+    public static class PurgePolicyVO {
+        private boolean autoPurgeEnabled;
+        private int retentionDays;
+        /** 提前几天提醒（提醒过才有"到期被删"的知情） */
+        private int noticeDays;
+        private String cron;
+        /** 下次执行时间；清理关着时为空 */
+        private String nextRunAt;
+        /** 已经过期、等着被清的条数（关着也照算，好让管理员知道"开关一开会发生什么"） */
+        private long overdueCount;
+        /** 已经提醒过、还没被清的条数 */
+        private long noticedCount;
+    }
+
+    /** 清理计划里的一条：告诉管理员"现在跑一次会删掉这些"，不猜、不省略 */
+    @Data
+    public static class PurgePlanItemVO {
+        private String type;
+        private Long id;
+        private String name;
+        private LocalDateTime deletedAt;
+        /** 已过期多少天（可以为 0 —— 正好到期那条） */
+        private long overdueDays;
+        /** 距离"到期被清理"还剩几天，负数表示已经过期 */
+        private long daysLeft;
+        /** 这一条提醒过没有（提醒是"告知"，不是"征求同意"） */
+        private boolean noticed;
+    }
+
+    /** 一次清理运行的结果：分阶段说清"提醒了几条 / 清了什么 / 跳过什么" */
+    @Data
+    public static class PurgeRunResult {
+        /** AUTO / MANUAL */
+        private String trigger;
+        private boolean dryRun;
+        private int retentionDays;
+        /** 过期判据的时间点：`deleted_at <= cutoff` 的才清 */
+        private LocalDateTime cutoff;
+        private int noticed;
+        private int purged;
+        private int skipped;
+        /** 要清的条数（dry-run 也照给） */
+        private int planned;
+        private int removedIssues;
+        private int removedSprints;
+        private int removedColumns;
+        private int removedMembers;
+        private int removedRelated;
+        /** 清理明细（dry-run 时就是"将要删什么"） */
+        private List<PurgePlanItemVO> items;
+        /** 中文摘要，直接可以放到提示条里 */
+        private String summary;
+    }
+
+    /**
+     * 台账行（v2.22.42）：自动/手动清理必须能一条条查回来。
+     *
+     * <p>「东西没了但没人说得清什么时候没的」是自动清理最坏的样子，所以这张表两段都留痕：
+     * `noticedAt` 说明"提前告诉过"，`purgedAt` + 计数说明"真的删了什么"。
+     */
+    @Data
+    public static class PurgeLedgerVO {
+        private Long id;
+        private String type;
+        private Long targetId;
+        private String name;
+        private LocalDateTime deletedAt;
+        private LocalDateTime noticedAt;
+        private String noticeReason;
+        private LocalDateTime purgedAt;
+        /** AUTO / MANUAL */
+        private String triggerType;
+        private Long operatorId;
+        private String operatorName;
+        private int removedIssues;
+        private int removedSprints;
+        private int removedColumns;
+        private int removedMembers;
+        private int removedRelated;
     }
 
     /** 彻底删除的结果：删干净了什么，逐项列出来 */

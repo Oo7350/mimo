@@ -194,7 +194,7 @@ async function main() {
     await page.evaluate((tk) => {
       localStorage.setItem("token", tk)
       const d = { status: "done", v: 2, at: new Date().toISOString() }
-      localStorage.setItem("mimo_tour_state", JSON.stringify({ welcome: d, board: d, collab: d }))
+      localStorage.setItem("mimo_tour_state", JSON.stringify(Object.fromEntries(['welcome', 'board', 'collab'].map(k => [k, { status: 'done', v: 2, at: '2020-01-01T00:00:00.000Z' }]))))
     }, login2.token)
     await page.goto(`${WEB}/projects`, { waitUntil: "load", timeout: 60000 })
     await page.waitForTimeout(1800)

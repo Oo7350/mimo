@@ -288,7 +288,7 @@ async function main() {
     await page.goto(`${WEB}/login`, { waitUntil: 'domcontentloaded' })
     await page.evaluate(([t]) => {
       localStorage.setItem('token', t)
-      localStorage.setItem('mimo_tour_state', JSON.stringify({ welcome: 'done', board: 'done', collab: 'done' }))
+      localStorage.setItem('mimo_tour_state', JSON.stringify(Object.fromEntries(['welcome', 'board', 'collab'].map(k => [k, { status: 'done', v: 2, at: '2020-01-01T00:00:00.000Z' }]))))
     }, [login.body.data.token])
     await page.goto(`${WEB}/admin/recycle-bin`, { waitUntil: 'domcontentloaded' })
     const stripOverlay = async () => {
@@ -310,7 +310,10 @@ async function main() {
     ok('页签上带真实计数（不是空壳）', Number(tabCount) >= 1, `count=${tabCount}`)
     const bodyText = await page.locator('.recycle-page').innerText()
     ok('列表里能看到刚删的那个项目', bodyText.includes(`zzrb界面${stamp}`), '没找到项目名')
-    ok('页面上写明"到期不会自动清理"', bodyText.includes('不会自动清理'))
+    // v2.22.42 起这句话是按后端配置生成的：没开自动清理时写"未开启 · 数据不会自己消失"
+    ok('页面上按实际配置写明"自动清理没开、数据不会自己消失"',
+      bodyText.includes('未开启') && bodyText.includes('数据不会自己消失'),
+      bodyText.slice(0, 160))
     ok('页面上写明彻底删除不可恢复', bodyText.includes('不可恢复'))
   } finally {
     await browser.close().catch(() => {})

@@ -114,6 +114,7 @@ const SUITES = [
   { file: "handover.mjs", name: "离职交接", arg: BASE, kind: "probe" },
   { file: "sprint-close.mjs", name: "迭代收场", arg: BASE, kind: "probe" },
   { file: "recycle-bin.mjs", name: "回收站", arg: BASE, kind: "probe" },
+  { file: "recycle-retention.mjs", name: "保留期策略", arg: BASE, kind: "probe" },
 ];
 
 const selected = SUITES.filter((s) => {

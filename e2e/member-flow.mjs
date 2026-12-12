@@ -128,7 +128,7 @@ const cleanup = async () => {
 // ---------- 浏览器 ----------
 const tourSkip = () => {
   const done = { status: "done", v: 2, at: new Date().toISOString() };
-  localStorage.setItem("mimo_tour_state", JSON.stringify({ welcome: done, board: done, collab: done }));
+  localStorage.setItem("mimo_tour_state", JSON.stringify(Object.fromEntries(['welcome', 'board', 'collab'].map(k => [k, { status: 'done', v: 2, at: '2020-01-01T00:00:00.000Z' }]))));
 };
 
 const browser = await chromium.launch({ headless: true });

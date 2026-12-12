@@ -287,7 +287,7 @@ async function main() {
       localStorage.setItem('token', t)
       // 引导（driver.js）会盖一层遮罩挡住点击；三个 key 都要标 done 才不自动起
       const d = new Date().toISOString()
-      localStorage.setItem('mimo_tour_state', JSON.stringify({ welcome: d, board: d, collab: d }))
+      localStorage.setItem('mimo_tour_state', JSON.stringify(Object.fromEntries(['welcome', 'board', 'collab'].map(k => [k, { status: 'done', v: 2, at: '2020-01-01T00:00:00.000Z' }]))))
     }, [token])
 
     // 造一个可以点「完成」的迭代（ACTIVE）

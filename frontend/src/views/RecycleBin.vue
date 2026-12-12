@@ -12,9 +12,36 @@
         删掉的项目、迭代、工作项会先落到这里 —— <b>删除是可以撤销的</b>。恢复一个项目时，
         那次删除一起带走的工作项和迭代会一并还原（按"同一次删除"认，不会把更早单独删掉的卡也翻出来）。
       </PageHint>
+      <el-alert
+        v-if="policy"
+        :type="policy.autoPurgeEnabled ? 'warning' : 'success'"
+        :closable="false"
+        show-icon
+        class="policy-alert"
+      >
+        <template #title>{{ policyText }}</template>
+        <div class="policy-body">
+          <span v-if="policy.autoPurgeEnabled">
+            到期前 {{ policy.noticeDays }} 天会给负责人发一条通知，删之前还能在回收站里恢复。
+            已经过期等着的：<b>{{ policy.overdueCount }}</b> 条。
+          </span>
+          <span v-else>
+            数据会一直留在这里，直到有人手动彻底删除 —— 后台定时任务现在不会删任何东西。
+            （已经超过 {{ policy.retentionDays }} 天的有 <b>{{ policy.overdueCount }}</b> 条，开关一打开它们就会被清掉。）
+          </span>
+          <span class="policy-actions">
+            <el-button v-if="canManage" size="small" text @click="openPlan">看清理计划</el-button>
+            <el-button v-if="canManage && policy.autoPurgeEnabled" size="small" text @click="openLedger">
+              清理台账
+            </el-button>
+            <el-button v-if="canRunPurge" size="small" type="danger" plain @click="onRunPurge">
+              现在清理一次
+            </el-button>
+          </span>
+        </div>
+      </el-alert>
       <PageHint>
-        两件要说清的事：① <b>保留期只是提示，到期不会自动清理</b> —— 数据一直在这儿，直到有人彻底删除；
-        ② <b>彻底删除是不可恢复的</b>，所以它只给系统管理员 / 团队管理员，项目负责人也不行。
+        <b>彻底删除是不可恢复的</b>，所以它只给系统管理员 / 团队管理员，项目负责人也不行。
       </PageHint>
 
       <el-tabs v-model="type" @tab-change="onTabChange">
@@ -112,6 +139,69 @@
         :reason="emptyDescription"
       />
 
+      <el-dialog v-model="planVisible" title="清理计划：现在跑一次会彻底删掉这些" width="720px" class="plan-dlg">
+        <p class="plan-tip">
+          下面是按保留期（{{ policy?.retentionDays }} 天）算出来的真实清单。
+          它们是"已经超过保留期"的墓碑 —— 一旦清理，评论、附件、版本、快照会一起没。
+        </p>
+        <el-table :data="plan" size="small" max-height="360">
+          <el-table-column label="类型" width="90">
+            <template #default="{ row }">{{ typeLabel(row.type) }}</template>
+          </el-table-column>
+          <el-table-column prop="name" label="名称" min-width="200" />
+          <el-table-column label="删除时间" width="170">
+            <template #default="{ row }">{{ formatTime(row.deletedAt) }}</template>
+          </el-table-column>
+          <el-table-column label="已过期" width="110">
+            <template #default="{ row }">{{ row.overdueDays }} 天</template>
+          </el-table-column>
+          <el-table-column label="提醒过" width="90">
+            <template #default="{ row }">{{ row.noticed ? '是' : '否' }}</template>
+          </el-table-column>
+        </el-table>
+        <EmptyGuide
+          v-if="plan.length === 0"
+          title="没有要清理的东西"
+          reason="当前没有超过保留期的墓碑 —— 跑一次也什么都不会删。"
+        />
+        <template #footer>
+          <el-button @click="planVisible = false">关掉</el-button>
+          <el-button v-if="canRunPurge && plan.length" type="danger" @click="onRunPurge">
+            现在清理这 {{ plan.length }} 条
+          </el-button>
+        </template>
+      </el-dialog>
+
+      <el-drawer v-model="ledgerVisible" title="清理台账" size="620px">
+        <p class="plan-tip">自动清理不是黑箱：什么时候提醒过、什么时候真删了、删掉多少行，都在这儿。</p>
+        <el-table :data="ledger" size="small">
+          <el-table-column label="对象" min-width="200">
+            <template #default="{ row }">
+              <div class="row-main">{{ row.name }}</div>
+              <div class="row-sub">{{ typeLabel(row.type) }} · 删除于 {{ formatTime(row.deletedAt) }}</div>
+            </template>
+          </el-table-column>
+          <el-table-column label="提醒" width="170">
+            <template #default="{ row }">
+              <div>{{ row.noticedAt ? formatTime(row.noticedAt) : '未提醒' }}</div>
+              <div class="row-sub">{{ row.noticeReason || '' }}</div>
+            </template>
+          </el-table-column>
+          <el-table-column label="清理" width="200">
+            <template #default="{ row }">
+              <div v-if="row.purgedAt">
+                {{ formatTime(row.purgedAt) }} · {{ row.triggerType === 'AUTO' ? '自动' : '手动' }}
+              </div>
+              <div v-else class="row-sub">还没清</div>
+              <div class="row-sub">
+                工作项 {{ row.removedIssues }} · 迭代 {{ row.removedSprints }} · 从属 {{ row.removedRelated }}
+              </div>
+            </template>
+          </el-table-column>
+        </el-table>
+        <EmptyGuide v-if="ledger.length === 0" title="台账是空的" reason="还没有提醒或清理记录。" />
+      </el-drawer>
+
       <el-pagination
         v-if="total > size"
         class="pager"
@@ -132,10 +222,17 @@ import PageHint from '@/components/common/PageHint.vue'
 import EmptyGuide from '@/components/common/EmptyGuide.vue'
 import { useUserStore } from '@/store/user'
 import {
+  getPurgeLedger,
+  getPurgePlan,
+  getPurgePolicy,
   getRecycleCounts,
   listRecycleBin,
   purgeFromRecycleBin,
   restoreFromRecycleBin,
+  runPurge,
+  type PurgeLedgerRow,
+  type PurgePlanItem,
+  type PurgePolicy,
   type RecycleCounts,
   type RecycleItem,
   type RecycleType,
@@ -152,6 +249,32 @@ const size = ref(20)
 const total = ref(0)
 const busyKey = ref('')
 const counts = ref<RecycleCounts>({ projects: 0, sprints: 0, issues: 0 })
+
+// ── 保留期策略（v2.22.42）：界面按后端**实际配置**说话，不自己编 ──
+const policy = ref<PurgePolicy | null>(null)
+const plan = ref<PurgePlanItem[]>([])
+const planVisible = ref(false)
+const ledgerVisible = ref(false)
+const ledger = ref<PurgeLedgerRow[]>([])
+const purgeRunning = ref(false)
+
+/** 管得着"要不要清"这件事的人：系统管理员或团队管理员 */
+const canManage = computed(() => userStore.isManager)
+/** "现在清理一次"只给系统管理员（后端也这么判，这里只是别给点不动的按钮） */
+const canRunPurge = computed(() => userStore.adminScope === 'SYSTEM')
+
+/**
+ * 提示条文案来自后端配置：
+ * 关着的时候必须写"不会删任何东西" —— 一边关着一边显示"到期自动清理"就是界面在撒谎。
+ */
+const policyText = computed(() => {
+  if (!policy.value) return '正在读取保留期策略…'
+  if (policy.value.autoPurgeEnabled) {
+    const next = policy.value.nextRunAt ? ` · 下次 ${formatTime(policy.value.nextRunAt)}` : ' · 未排期'
+    return `保留期 ${policy.value.retentionDays} 天 · 到期会自动彻底删除${next}`
+  }
+  return `保留期 ${policy.value.retentionDays} 天 · 自动清理未开启，数据不会自己消失`
+})
 
 /** 彻底删除只给管理员 / 团队管理员 —— 与后端同口径（后端还会再判一次，这里只是别给点不动的按钮） */
 const canPurge = computed(() => userStore.isManager)
@@ -195,6 +318,85 @@ async function load() {
     counts.value = c.data
   } finally {
     loading.value = false
+  }
+  // 策略单独取：普通成员没有权限看（403），那就干脆不显示提示条 —— 不猜、也不编默认值
+  if (canManage.value) {
+    try {
+      const p = await getPurgePolicy()
+      policy.value = p.data
+    } catch {
+      policy.value = null
+    }
+  }
+}
+
+function typeLabel(t: RecycleType) {
+  if (t === 'PROJECT') return '项目'
+  if (t === 'SPRINT') return '迭代'
+  return '工作项'
+}
+
+async function openPlan() {
+  try {
+    const res = await getPurgePlan()
+    plan.value = res.data || []
+    planVisible.value = true
+  } catch (e: any) {
+    ElMessage.error(e?.response?.data?.message || e?.message || '读取清理计划失败')
+  }
+}
+
+async function openLedger() {
+  try {
+    const res = await getPurgeLedger()
+    ledger.value = res.data.records || []
+    ledgerVisible.value = true
+  } catch (e: any) {
+    ElMessage.error(e?.response?.data?.message || e?.message || '读取台账失败')
+  }
+}
+
+/**
+ * 现在清理一次：先 dry-run 问后端"会删什么"，再把**后端给的原话**拿给用户确认。
+ * 真删的那一次带 dryRun=false，返回值里有逐项计数，界面照抄，不自己算。
+ */
+async function onRunPurge() {
+  let preview
+  try {
+    const res = await runPurge(true)
+    preview = res.data
+  } catch (e: any) {
+    ElMessage.error(e?.response?.data?.message || e?.message || '预览失败')
+    return
+  }
+  if (!preview.planned) {
+    ElMessage.success('没有超过保留期的记录，这次不会删任何东西')
+    return
+  }
+  try {
+    await ElMessageBox.confirm(
+      `现在会彻底删除 ${preview.planned} 条（${preview.items
+        .slice(0, 5)
+        .map((i) => i.name)
+        .join('、')}${preview.planned > 5 ? ' 等' : ''}）。\n` +
+        '这一步不可恢复：评论、附件、版本、快照会一起被物理删除。',
+      '确认彻底删除',
+      { confirmButtonText: '彻底删除', cancelButtonText: '取消', type: 'warning' }
+    )
+  } catch {
+    return
+  }
+  purgeRunning.value = true
+  try {
+    const res = await runPurge(false)
+    ElMessage.success(res.data.summary || '已清理')
+    planVisible.value = false
+    await load()
+    if (ledgerVisible.value) await openLedger()
+  } catch (e: any) {
+    ElMessage.error(e?.response?.data?.message || e?.message || '清理失败')
+  } finally {
+    purgeRunning.value = false
   }
 }
 
@@ -313,5 +515,27 @@ onMounted(load)
   margin-top: 12px;
   display: flex;
   justify-content: flex-end;
+}
+.policy-alert {
+  margin-top: 8px;
+}
+.policy-body {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  line-height: 1.7;
+}
+.policy-actions {
+  margin-left: auto;
+  display: inline-flex;
+  gap: 4px;
+}
+.plan-tip {
+  margin: 0 0 10px;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+  line-height: 1.7;
 }
 </style>

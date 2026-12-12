@@ -183,6 +183,53 @@ public interface RecycleBinMapper {
                             @Param("teamIds") List<Long> teamIds,
                             @Param("keyword") String keyword);
 
+    // ═══════════════════ ③b 过期的墓碑（保留期策略用，v2.22.42） ═══════════════════
+
+    /*
+     * 只捞"父级还活着"的那些：项目名下的迭代/工作项会跟着项目一起被清，
+     * 单独把它们列进清理计划就是重复计数（台账上的条数会虚高）。
+     */
+
+    @Select("""
+        SELECT * FROM projects
+        WHERE deleted = 1 AND deleted_at IS NOT NULL AND deleted_at <= #{before}
+        ORDER BY deleted_at ASC, id ASC LIMIT #{limit}
+        """)
+    List<Project> selectExpiredProjects(@Param("before") LocalDateTime before, @Param("limit") int limit);
+
+    @Select("""
+        SELECT s.* FROM sprints s
+        JOIN projects p ON p.id = s.project_id AND p.deleted = 0
+        WHERE s.deleted = 1 AND s.deleted_at IS NOT NULL AND s.deleted_at <= #{before}
+        ORDER BY s.deleted_at ASC, s.id ASC LIMIT #{limit}
+        """)
+    List<Sprint> selectExpiredSprints(@Param("before") LocalDateTime before, @Param("limit") int limit);
+
+    @Select("""
+        SELECT i.* FROM issues i
+        JOIN projects p ON p.id = i.project_id AND p.deleted = 0
+        WHERE i.deleted = 1 AND i.deleted_at IS NOT NULL AND i.deleted_at <= #{before}
+        ORDER BY i.deleted_at ASC, i.id ASC LIMIT #{limit}
+        """)
+    List<Issue> selectExpiredIssues(@Param("before") LocalDateTime before, @Param("limit") int limit);
+
+    @Select("SELECT COUNT(*) FROM projects WHERE deleted = 1 AND deleted_at IS NOT NULL AND deleted_at <= #{before}")
+    long countExpiredProjects(@Param("before") LocalDateTime before);
+
+    @Select("""
+        SELECT COUNT(*) FROM sprints s
+        JOIN projects p ON p.id = s.project_id AND p.deleted = 0
+        WHERE s.deleted = 1 AND s.deleted_at IS NOT NULL AND s.deleted_at <= #{before}
+        """)
+    long countExpiredSprints(@Param("before") LocalDateTime before);
+
+    @Select("""
+        SELECT COUNT(*) FROM issues i
+        JOIN projects p ON p.id = i.project_id AND p.deleted = 0
+        WHERE i.deleted = 1 AND i.deleted_at IS NOT NULL AND i.deleted_at <= #{before}
+        """)
+    long countExpiredIssues(@Param("before") LocalDateTime before);
+
     // ═══════════════════ ④ 单条墓碑（不看范围，范围由 Service 判） ═══════════════════
 
     @Select("SELECT * FROM projects WHERE id = #{id} AND deleted = 1")

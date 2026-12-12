@@ -78,6 +78,19 @@ mimo:
     # 留空则自动生成「主机名-进程号-随机4位」，多实例部署时用来区分消息来源
     instance-id: ${MIMO_INSTANCE_ID:}
 
+  # ---- 回收站保留期与到期清理（v2.22.42）----
+  recycle-bin:
+    # 保留期（天）：界面上"还剩几天"和清理判据用的是同一个数
+    retention-days: ${MIMO_RECYCLE_RETENTION_DAYS:30}
+    # 到期自动清理：**默认关**。
+    # 升级之后自己开始删数据不是特性。关着时界面必须写「数据不会自己消失」，
+    # 打开后才会按 retention-days 真的清，并且提前 notice-days 天发通知、逐条写台账。
+    auto-purge-enabled: ${MIMO_RECYCLE_AUTO_PURGE:false}
+    # 到期前多少天提醒（提醒过才有"到期被删"的知情）
+    notice-days: ${MIMO_RECYCLE_NOTICE_DAYS:3}
+    # 定时任务 cron（默认每天 03:30）
+    purge-cron: ${MIMO_RECYCLE_PURGE_CRON:0 30 3 * * *}
+
   security:
     # 单设备登录：默认关。打开后同一账号在别处登录会踢掉旧 Token。
     # 关着是因为开发调试和 e2e 会用同一账号开多个浏览器上下文，开了会互相踢。
