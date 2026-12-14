@@ -363,7 +363,12 @@ async function main() {
       try {
         await page.goto(`${BASE}/`, { waitUntil: "domcontentloaded" });
         // 工作台「待我处理」里应该有这条验收；没有就说明验收人根本没被通知到
-        const row = page.locator(".dash-row", { hasText: ISSUE.title }).first();
+        // 只在「待我处理」面板里找 —— `.dash-row` 在「我的项目 / 我的任务」面板里也有，
+        // 直接按文字找会命中"我的任务"里同一张卡（DOM 顺序随面板异步填充变化，探针会随机挑错行）
+        const row = page
+          .locator(".dash-panel", { hasText: "待我处理" })
+          .locator(".dash-row", { hasText: ISSUE.title })
+          .first();
         await row.waitFor({ state: "visible", timeout: 15000 });
         await row.click();
         await page.waitForURL(/\/board\?issue=/, { timeout: 15000 });

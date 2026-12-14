@@ -2,11 +2,15 @@ package com.mimo.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mimo.support.RowCaches;
 import com.mimo.common.BusinessException;
 import com.mimo.common.ResultCode;
 import com.mimo.dto.IssueGovernanceDTO.ChangeRequestVO;
+import com.mimo.dto.IssueGovernanceDTO.FieldDrift;
+import com.mimo.dto.IssueGovernanceDTO.ResubmitDraftVO;
 import com.mimo.dto.IssueGovernanceDTO.CreateChangeRequest;
 import com.mimo.dto.IssueGovernanceDTO.FieldDiff;
 import com.mimo.dto.IssueGovernanceDTO.ImpactVO;
@@ -320,6 +324,131 @@ public class IssueChangeRequestService {
         }
         changeRequestCleanupService.markVoided(request, issue, reason.trim(), operatorId, "MANUAL");
         return toVO(request, issue, operatorId);
+    }
+
+    /**
+     * 「基于这条重提」的草稿（v2.22.44）。
+     *
+     * <p>修前实测：一条申请被驳回之后，列表里 {@code canApprove/canWithdraw/canVoid} 全是 false、
+     * {@code reviewerHint} 是 null —— 界面上一片空白，连"重提"这个动作都不存在（探过三个可能的草稿端点，
+     * 全是 404）。想再提一次只能自己记住当初要改哪几项，再回那张卡手打一遍；而这期间别人可能已经
+     * 改过同样的字段，于是重提不是重复劳动，就是拿一份过时的心智提交上去。
+     *
+     * <p>草稿说三件事：**原样带回**要改的字段、**逐项说清现在是什么值**（被人改过没有）、
+     * 以及**能不能提**（已经有别的待审申请 / 要改的都已经生效 → 不给点不动的按钮，直接说原因）。
+     */
+    public ResubmitDraftVO resubmitDraft(Long requestId, Long me) {
+        IssueChangeRequest request = issueChangeRequestMapper.selectById(requestId);
+        if (request == null) {
+            // 实测：删卡片时 `IssueService#delete` 会把这张卡的变更申请一起物理删掉，
+            // 连它进了回收站都救不回来 —— 所以这里只能如实说"没了"，别让人以为是"暂时拿不到"。
+            throw new BusinessException(ResultCode.NOT_FOUND,
+                    "这条变更申请已经不存在了 —— 如果它对应的那张工作项被删过，申请会跟着一起删掉。"
+                            + "要接着改就直接在那张卡上重新提一条。");
+        }
+        if ("PENDING".equals(request.getStatus())) {
+            throw new BusinessException(ResultCode.BAD_REQUEST, "这条申请还在等审批，不用重提 —— 等它处理完再说");
+        }
+        if ("APPROVED".equals(request.getStatus())) {
+            throw new BusinessException(ResultCode.BAD_REQUEST, "这条申请已经通过了，不需要重提");
+        }
+        Issue issue = issueMapper.selectById(request.getIssueId());
+        if (issue == null) {
+            throw new BusinessException(ResultCode.NOT_FOUND,
+                    "这张工作项已经被删除了，没法基于它重提；如果是误删，先去「回收站」把那张卡恢复");
+        }
+        assertProjectMember(issue, me);
+
+        int currentVersion = issueVersionService.latestVersionNo(issue.getId());
+        Map<String, Object> proposed = readMap(request.getProposedChanges());
+        Map<String, Object> atBase = snapshotMap(request.getIssueId(), request.getBaseVersion());
+        Map<String, Object> atNow = snapshotMap(issue.getId(), currentVersion);
+
+        Map<String, Object> resubmitFields = new LinkedHashMap<>();
+        List<FieldDrift> fields = new ArrayList<>();
+        int drifted = 0;
+        for (Map.Entry<String, Object> entry : proposed.entrySet()) {
+            String field = entry.getKey();
+            Object want = entry.getValue();
+            Object now = atNow.get(field);
+            Object base = atBase.get(field);
+            FieldDrift drift = new FieldDrift();
+            drift.setField(field);
+            drift.setProposed(want);
+            drift.setAtBase(base);
+            drift.setAtNow(now);
+            String status;
+            if (sameValue(now, want)) {
+                // 已经是要的值了：再提一次只会被 submit 判成"提交内容与当前版本一致"
+                status = "ALREADY_APPLIED";
+            } else if (atBase.isEmpty()) {
+                // 当初那个版本的行查不到了（被清理）：不能替用户断言"没人动过"
+                status = "BASELINE_UNKNOWN";
+                resubmitFields.put(field, want);
+            } else if (!sameValue(now, base)) {
+                status = "DRIFTED";
+                resubmitFields.put(field, want);
+                drifted++;
+            } else {
+                status = "UNCHANGED";
+                resubmitFields.put(field, want);
+            }
+            drift.setStatus(status);
+            fields.add(drift);
+        }
+
+        boolean pendingExists = issueChangeRequestMapper.exists(new LambdaQueryWrapper<IssueChangeRequest>()
+                .eq(IssueChangeRequest::getIssueId, issue.getId())
+                .eq(IssueChangeRequest::getStatus, "PENDING"));
+
+        ResubmitDraftVO vo = new ResubmitDraftVO();
+        vo.setRequestId(request.getId());
+        vo.setIssueId(issue.getId());
+        vo.setIssueKey(issue.getIssueKey());
+        vo.setIssueTitle(issue.getTitle());
+        Project project = RowCaches.project(projectMapper, issue.getProjectId());
+        vo.setProjectName(project == null ? null : project.getName());
+        vo.setOriginalStatus(request.getStatus());
+        vo.setOriginalBaseVersion(request.getBaseVersion());
+        vo.setBaseVersion(currentVersion);
+        vo.setChangeReason(request.getChangeReason());
+        vo.setPreviousReviewNote(request.getReviewNote());
+        vo.setProposedChanges(proposed);
+        vo.setResubmitFields(resubmitFields);
+        vo.setFields(fields);
+
+        if (pendingExists) {
+            vo.setCanResubmit(false);
+            vo.setWhy("这张卡现在又有一条待审批的变更申请 —— 等那条处理完再提，免得两条互相打架");
+        } else if (resubmitFields.isEmpty()) {
+            vo.setCanResubmit(false);
+            vo.setWhy("这条申请要改的字段现在已经是那个值了 —— 不用再提，直接看这张卡就行");
+        } else {
+            vo.setCanResubmit(true);
+            if (drifted > 0) {
+                vo.setWhy("其中 " + drifted + " 项在你提交之后已经被人改过 —— 下面写的是**现在**的值，提交前核对一眼");
+            } else if (atBase.isEmpty()) {
+                vo.setWhy("这条申请当时基于的版本已经查不到了，看不出这期间有没有人改过 —— 提交前请核对一眼");
+            }
+        }
+        return vo;
+    }
+
+    /** 取某个版本的快照成 Map；版本行不在（被清理）时返回空 Map，由调用方决定怎么说 */
+    private Map<String, Object> snapshotMap(Long issueId, Integer versionNo) {
+        if (versionNo == null) return Collections.emptyMap();
+        JsonNode node = issueVersionService.snapshot(issueId, versionNo);
+        if (node == null || node.isNull()) return Collections.emptyMap();
+        Map<String, Object> map = objectMapper.convertValue(node, new TypeReference<Map<String, Object>>() {});
+        map.values().removeIf(Objects::isNull);
+        return map;
+    }
+
+    /** 值比一比：JSON 那侧可能是数字也可能是字符串，别让 "3" 和 3 被当成"变了" */
+    private boolean sameValue(Object a, Object b) {
+        if (a == null && b == null) return true;
+        if (a == null || b == null) return false;
+        return String.valueOf(a).equals(String.valueOf(b));
     }
 
     private IssueChangeRequest requirePending(Long requestId) {

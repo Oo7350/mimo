@@ -76,6 +76,12 @@
           v2.22.43：以前对所有人一律显示「撤回 / 通过 / 驳回」，点下去才知道 403 —— 界面在撒谎。
           现在只显示后端说"你能做"的那个：不能做就不给按钮，而不是给了再拒绝。
         -->
+        <!-- v2.22.44：被驳回 / 撤回 / 作废之后，以前这里一个操作都没有 —— 想再提只能自己重打一遍 -->
+        <div v-if="canResubmit(item)" class="request-card__actions">
+          <el-button size="small" type="primary" plain @click="openResubmit(item.id)">
+            基于这条重提
+          </el-button>
+        </div>
         <div v-if="item.status === 'PENDING'" class="request-card__actions">
           <el-button v-if="item.canWithdraw" size="small" @click="withdraw(item)">撤回</el-button>
           <el-button v-if="item.canApprove" size="small" type="success" @click="approve(item)">通过</el-button>
@@ -145,6 +151,47 @@
     </section>
 
     <el-dialog v-model="changeDialogVisible" title="提交需求变更" width="620px" append-to-body>
+      <!-- v2.22.44：基于某条被驳回/撤回/作废的申请重提时，先说清"上次为什么没过"和"这几项现在是什么值" -->
+      <el-alert
+        v-if="resubmitDraft"
+        :closable="false"
+        :type="resubmitDraft.canResubmit ? 'info' : 'warning'"
+        show-icon
+        style="margin-bottom: 12px"
+      >
+        <template #title>
+          基于「{{ resubmitDraft.issueKey }}」那条{{ statusText(resubmitDraft.originalStatus) }}的申请重提
+        </template>
+        <div class="resubmit-note">
+          <div v-if="resubmitDraft.previousReviewNote">
+            上次的说明：{{ resubmitDraft.previousReviewNote }}
+          </div>
+          <div v-if="resubmitDraft.why">{{ resubmitDraft.why }}</div>
+        </div>
+      </el-alert>
+      <el-table
+        v-if="resubmitDraft && resubmitDraft.fields.length"
+        :data="resubmitDraft.fields"
+        size="small"
+        class="resubmit-table"
+      >
+        <el-table-column label="字段" width="110">
+          <template #default="{ row }">{{ fieldLabel(row.field) }}</template>
+        </el-table-column>
+        <el-table-column label="现在是什么值" min-width="150">
+          <template #default="{ row }">{{ displayValue(row.atNow) }}</template>
+        </el-table-column>
+        <el-table-column label="这条申请想改成" min-width="150">
+          <template #default="{ row }">{{ displayValue(row.proposed) }}</template>
+        </el-table-column>
+        <el-table-column label="情况" width="150">
+          <template #default="{ row }">
+            <el-tag :type="driftType(row.status)" size="small" effect="plain">
+              {{ driftLabel(row.status) }}
+            </el-tag>
+          </template>
+        </el-table-column>
+      </el-table>
       <el-form label-position="top">
         <el-form-item label="变更理由" required>
           <el-input
@@ -337,7 +384,7 @@
 
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   approveIssueChangeRequest,
@@ -349,6 +396,7 @@ import {
   submitIssueChangeRequest,
   withdrawIssueChangeRequest,
   voidIssueChangeRequest,
+  getIssueChangeRequestDraft,
 } from '@/api/issue-governance'
 import type {
   AffectedIssue,
@@ -356,10 +404,12 @@ import type {
   IssueChangeRequest,
   IssueImpact,
   IssueVersion,
+  ResubmitDraft,
 } from '@/types/governance'
 
 const props = defineProps<{ issueId: number; projectId?: number; issue: any }>()
 const emit = defineEmits(['updated'])
+const route = useRoute()
 const router = useRouter()
 
 const versions = ref<IssueVersion[]>([])
@@ -376,6 +426,9 @@ const impact = ref<IssueImpact>()
 const latestVersion = computed(() => versions.value[0])
 const currentVersion = computed(() => latestVersion.value?.versionNo || 0)
 
+/** v2.22.44：基于某条旧申请重提时的草稿（后端算好"现在是什么值"） */
+const resubmitDraft = ref<ResubmitDraft | null>(null)
+
 const changeForm = reactive({
   title: '',
   description: '',
@@ -385,6 +438,15 @@ const changeForm = reactive({
   acceptanceText: '',
   changeReason: '',
 })
+
+/** 从「我的申请」点"重提"跳过来时，地址上带着 ?resubmit=<id> */
+async function applyResubmitFromRoute() {
+  const raw = route.query.resubmit
+  const id = Number(Array.isArray(raw) ? raw[0] : raw)
+  if (!id || !props.issueId) return
+  if (!versions.value.length) await load()
+  await openResubmit(id)
+}
 
 async function load() {
   if (!props.issueId) return
@@ -403,7 +465,66 @@ async function load() {
   }
 }
 
+/** 只有"死了"的申请才谈得上重提：待审的等结果，通过的没必要 */
+function canResubmit(item: IssueChangeRequest) {
+  return ['REJECTED', 'WITHDRAWN', 'VOIDED'].includes(item.status)
+}
+
+function driftLabel(status: string) {
+  return {
+    ALREADY_APPLIED: '现在已经是这个值',
+    DRIFTED: '之后被人改过',
+    UNCHANGED: '没动过',
+    BASELINE_UNKNOWN: '查不到当时的版本',
+  }[status] || status
+}
+
+function driftType(status: string) {
+  if (status === 'ALREADY_APPLIED') return 'success'
+  if (status === 'DRIFTED') return 'warning'
+  return 'info'
+}
+
+function statusText(status: string) {
+  return { REJECTED: '被驳回', WITHDRAWN: '已撤回', VOIDED: '被作废' }[status] || status
+}
+
+/**
+ * 「基于这条重提」：把那条申请要改的字段原样带回来，**并按现在的值重算**。
+ *
+ * 不这么做的话，重提就是"凭记忆重打一遍"，而且这期间别人改过的字段会被当成"没变"。
+ */
+async function openResubmit(requestId: number) {
+  try {
+    const { data } = await getIssueChangeRequestDraft(requestId)
+    resubmitDraft.value = data
+    if (!data.canResubmit) {
+      // 不能提也得把话说清（要改的都生效了 / 又有一条在审），而不是给个点不动的按钮
+      changeDialogVisible.value = true
+      return
+    }
+    const now = latestVersion.value?.snapshot || {}
+    const want = data.resubmitFields || {}
+    const pick = (field: string) => (field in want ? want[field] : (now as any)[field])
+    Object.assign(changeForm, {
+      title: pick('title') ?? (props.issue?.title || ''),
+      description: pick('description') ?? (props.issue?.description || ''),
+      priority: pick('priority') || (props.issue?.priority || 'MEDIUM'),
+      dueDate: pick('dueDate') || '',
+      storyPoints: pick('storyPoints') ?? undefined,
+      acceptanceText: Array.isArray(pick('acceptanceCriteria'))
+        ? (pick('acceptanceCriteria') as any[]).map((x) => x?.text || '').filter(Boolean).join('\n')
+        : '',
+      changeReason: data.changeReason || '',
+    })
+    changeDialogVisible.value = true
+  } catch (e: any) {
+    ElMessage.error(e?.response?.data?.message || e?.message || '拿不到这条申请的原始内容')
+  }
+}
+
 function openChangeDialog() {
+  resubmitDraft.value = null
   Object.assign(changeForm, {
     title: props.issue?.title || '',
     description: props.issue?.description || '',
@@ -475,6 +596,7 @@ async function submitChange() {
     })
     ElMessage.success('变更申请已提交')
     changeDialogVisible.value = false
+    resubmitDraft.value = null
     await load()
     emit('updated')
   } catch (error: any) {
@@ -669,7 +791,12 @@ function formatTime(value?: string) {
   return value.replace('T', ' ').slice(0, 19)
 }
 
-watch(() => props.issueId, load, { immediate: true })
+// 先按正常流程加载，再看地址上有没有 ?resubmit=（从「我的申请」点"重提"跳过来）
+watch(() => props.issueId, async (id) => {
+  if (!id) return
+  await load()
+  await applyResubmitFromRoute()
+}, { immediate: true })
 </script>
 
 <style scoped>
@@ -704,6 +831,12 @@ watch(() => props.issueId, load, { immediate: true })
   margin-bottom: 10px;
 }
 .request-card__top,
+.resubmit-note {
+  line-height: 1.7;
+}
+.resubmit-table {
+  margin-bottom: 14px;
+}
 .request-card__hint {
   display: flex;
   align-items: center;

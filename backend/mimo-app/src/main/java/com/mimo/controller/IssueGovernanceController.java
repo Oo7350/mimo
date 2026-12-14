@@ -9,6 +9,7 @@ import com.mimo.dto.IssueGovernanceDTO.CreateChangeRequest;
 import com.mimo.dto.IssueGovernanceDTO.FieldDiff;
 import com.mimo.dto.IssueGovernanceDTO.ImpactVO;
 import com.mimo.dto.IssueGovernanceDTO.IssueVersionVO;
+import com.mimo.dto.IssueGovernanceDTO.ResubmitDraftVO;
 import com.mimo.dto.IssueGovernanceDTO.ReviewChangeRequest;
 import com.mimo.dto.IssueGovernanceDTO.VoidRequest;
 import com.mimo.dto.IssueGovernanceDTO.ReviewVO;
@@ -121,6 +122,12 @@ public class IssueGovernanceController {
                                                        @RequestBody ReviewChangeRequest request,
                                                        Authentication auth) {
         return Result.success(issueChangeRequestService.reject(id, userId(auth), request.getNote()));
+    }
+
+    /** 「基于这条重提」的草稿（v2.22.44）：带回原字段，并逐项说清现在是什么值 */
+    @GetMapping("/issue-change-requests/{id}/resubmit-draft")
+    public Result<ResubmitDraftVO> resubmitDraft(@PathVariable Long id, Authentication auth) {
+        return Result.success(issueChangeRequestService.resubmitDraft(id, userId(auth)));
     }
 
     /** 作废一条待审的变更申请（v2.22.43）：中性收尾，把被它焊死的那张卡解开 */

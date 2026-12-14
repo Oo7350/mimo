@@ -84,7 +84,7 @@
               <div v-if="row.reviewNote" class="req-note">{{ row.reviewNote }}</div>
             </template>
           </el-table-column>
-          <el-table-column label="操作" width="100" align="right">
+          <el-table-column label="操作" width="150" align="right">
             <template #default="{ row }">
               <el-button
                 v-if="row.canWithdraw"
@@ -94,6 +94,15 @@
                 @click="withdrawChange(row)"
               >
                 撤回
+              </el-button>
+              <!-- v2.22.44：被驳回 / 撤回 / 作废之后，这里以前是空的 —— 只能自己记住当初改哪几项 -->
+              <el-button
+                v-if="canResubmit(row)"
+                text
+                type="primary"
+                @click="resubmit(row)"
+              >
+                重提
               </el-button>
               <span v-else class="req-muted">—</span>
             </template>
@@ -175,6 +184,7 @@
 
 <script setup lang="ts">
 import { ref, onMounted } from 'vue'
+import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Refresh, EditPen, Files } from '@element-plus/icons-vue'
 import PageHint from '@/components/common/PageHint.vue'
@@ -209,6 +219,7 @@ const approvals = ref<ApprovalRow[]>([])
 const loadingChanges = ref(false)
 const loadingApprovals = ref(false)
 const loading = ref(false)
+const router = useRouter()
 const busyId = ref('')
 
 /**
@@ -252,6 +263,26 @@ async function loadAll() {
 
 function onTabChange() {
   // 页签切换不重新拉：数据是同一批，重复请求只会让"刷新"这个按钮失去意义
+}
+
+/** 只有"死了"的申请才谈得上重提：待审的等结果、通过的没必要 */
+function canResubmit(row: IssueChangeRequest) {
+  return ['REJECTED', 'WITHDRAWN', 'VOIDED'].includes(row.status)
+}
+
+/**
+ * 「基于这条重提」：跳回那张卡，并把原字段带过去（草稿由后端算，含"现在是什么值"）。
+ * 之前这里什么都没有 —— 用户只能自己记住当初要改哪几项，再手打一遍。
+ */
+function resubmit(row: IssueChangeRequest) {
+  // 有 projectId 就直接去看板（`?issue=` 是打开详情的那条约定），少走一次中转；
+  // 没有就落到 `/issues/:id` 落地页（它会把 query 一起带过去，v2.22.44）
+  const query = { resubmit: String(row.id) }
+  if (row.projectId) {
+    router.push({ path: `/projects/${row.projectId}/board`, query: { ...query, issue: String(row.issueId) } })
+  } else {
+    router.push({ path: `/issues/${row.issueId}`, query })
+  }
 }
 
 async function withdrawChange(row: IssueChangeRequest) {

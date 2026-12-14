@@ -302,6 +302,136 @@ class IssueChangeRequestLoopTest {
 
     // ═══════════ 我的申请：状态筛选 ═══════════
 
+    // ═══════════ 基于这条重提（v2.22.44）═══════════
+
+    private com.fasterxml.jackson.databind.JsonNode tree(Object value) {
+        return objectMapper.valueToTree(value);
+    }
+
+    private IssueChangeRequest rejected() {
+        IssueChangeRequest r = request("REJECTED", 8L);
+        r.setReviewNote("先别改，等这个迭代结束");
+        return r;
+    }
+
+    @Test
+    void 被驳回的申请能拿回一份草稿_并说明现在该基于哪个版本() {
+        Issue issue = issue();
+        when(issueChangeRequestMapper.selectById(55L)).thenReturn(rejected());
+        when(issueMapper.selectById(11L)).thenReturn(issue);
+        when(issueVersionService.latestVersionNo(11L)).thenReturn(3);
+        // 基线 v1：优先级 LOW；现在 v3：优先级还是 LOW（没人动过）
+        when(issueVersionService.snapshot(11L, 1)).thenReturn(tree(Map.of("priority", "LOW", "title", "那张卡")));
+        when(issueVersionService.snapshot(11L, 3)).thenReturn(tree(Map.of("priority", "LOW", "title", "那张卡")));
+        when(issueChangeRequestMapper.exists(any())).thenReturn(false);
+
+        var draft = service.resubmitDraft(55L, 8L);
+
+        assertThat(draft.getBaseVersion()).isEqualTo(3);
+        assertThat(draft.getOriginalBaseVersion()).isEqualTo(1);
+        assertThat(draft.getCanResubmit()).isTrue();
+        assertThat(draft.getResubmitFields()).containsKey("priority");
+        assertThat(draft.getFields()).hasSize(1);
+        assertThat(draft.getFields().get(0).getStatus()).isEqualTo("UNCHANGED");
+        assertThat(draft.getPreviousReviewNote()).isEqualTo("先别改，等这个迭代结束");
+        assertThat(draft.getWhy()).isNull();
+    }
+
+    @Test
+    void 要改的字段现在已经是目标值就明说不用重提() {
+        Issue issue = issue();
+        when(issueChangeRequestMapper.selectById(55L)).thenReturn(rejected());
+        when(issueMapper.selectById(11L)).thenReturn(issue);
+        when(issueVersionService.latestVersionNo(11L)).thenReturn(2);
+        when(issueVersionService.snapshot(11L, 1)).thenReturn(tree(Map.of("priority", "LOW")));
+        // 别人后来已经把它改成 HIGH —— 正是这条申请当初想改的
+        when(issueVersionService.snapshot(11L, 2)).thenReturn(tree(Map.of("priority", "HIGH")));
+        when(issueChangeRequestMapper.exists(any())).thenReturn(false);
+
+        var draft = service.resubmitDraft(55L, 8L);
+
+        assertThat(draft.getCanResubmit()).isFalse();
+        assertThat(draft.getResubmitFields()).isEmpty();
+        assertThat(draft.getFields().get(0).getStatus()).isEqualTo("ALREADY_APPLIED");
+        assertThat(draft.getWhy()).contains("已经是那个值");
+    }
+
+    @Test
+    void 提交之后被人改过就逐项标出来并说清现在的值() {
+        Issue issue = issue();
+        when(issueChangeRequestMapper.selectById(55L)).thenReturn(rejected());
+        when(issueMapper.selectById(11L)).thenReturn(issue);
+        when(issueVersionService.latestVersionNo(11L)).thenReturn(2);
+        when(issueVersionService.snapshot(11L, 1)).thenReturn(tree(Map.of("priority", "LOW")));
+        when(issueVersionService.snapshot(11L, 2)).thenReturn(tree(Map.of("priority", "LOWEST")));
+        when(issueChangeRequestMapper.exists(any())).thenReturn(false);
+
+        var draft = service.resubmitDraft(55L, 8L);
+
+        var drift = draft.getFields().get(0);
+        assertThat(drift.getStatus()).isEqualTo("DRIFTED");
+        assertThat(String.valueOf(drift.getAtBase())).isEqualTo("LOW");
+        assertThat(String.valueOf(drift.getAtNow())).isEqualTo("LOWEST");
+        assertThat(String.valueOf(drift.getProposed())).isEqualTo("HIGH");
+        assertThat(draft.getCanResubmit()).isTrue();
+        assertThat(draft.getWhy()).contains("改过").contains("现在");
+    }
+
+    @Test
+    void 当时那个版本查不到时不替用户断言没人动过() {
+        Issue issue = issue();
+        when(issueChangeRequestMapper.selectById(55L)).thenReturn(rejected());
+        when(issueMapper.selectById(11L)).thenReturn(issue);
+        when(issueVersionService.latestVersionNo(11L)).thenReturn(4);
+        when(issueVersionService.snapshot(11L, 1)).thenReturn(null);
+        when(issueVersionService.snapshot(11L, 4)).thenReturn(tree(Map.of("priority", "LOW")));
+        when(issueChangeRequestMapper.exists(any())).thenReturn(false);
+
+        var draft = service.resubmitDraft(55L, 8L);
+
+        assertThat(draft.getFields().get(0).getStatus()).isEqualTo("BASELINE_UNKNOWN");
+        assertThat(draft.getCanResubmit()).isTrue();
+        assertThat(draft.getWhy()).contains("查不到").contains("核对");
+    }
+
+    @Test
+    void 这张卡又有待审申请时不给点不动的按钮() {
+        Issue issue = issue();
+        when(issueChangeRequestMapper.selectById(55L)).thenReturn(rejected());
+        when(issueMapper.selectById(11L)).thenReturn(issue);
+        when(issueVersionService.latestVersionNo(11L)).thenReturn(1);
+        when(issueVersionService.snapshot(11L, 1)).thenReturn(tree(Map.of("priority", "LOW")));
+        when(issueChangeRequestMapper.exists(any())).thenReturn(true);
+
+        var draft = service.resubmitDraft(55L, 8L);
+
+        assertThat(draft.getCanResubmit()).isFalse();
+        assertThat(draft.getWhy()).contains("待审批");
+    }
+
+    @Test
+    void 还在等审批或已经通过的申请不谈重提() {
+        when(issueChangeRequestMapper.selectById(55L)).thenReturn(request("PENDING", 8L));
+        assertThatThrownBy(() -> service.resubmitDraft(55L, 8L))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("还在等审批");
+
+        when(issueChangeRequestMapper.selectById(55L)).thenReturn(request("APPROVED", 8L));
+        assertThatThrownBy(() -> service.resubmitDraft(55L, 8L))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("已经通过了");
+    }
+
+    @Test
+    void 工作项已被删除时指路回收站() {
+        when(issueChangeRequestMapper.selectById(55L)).thenReturn(rejected());
+        when(issueMapper.selectById(11L)).thenReturn(null);
+
+        assertThatThrownBy(() -> service.resubmitDraft(55L, 8L))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("回收站");
+    }
+
     @Test
     void 我的申请可以按状态筛_工作项已删的跳过() {
         IssueChangeRequest kept = request("PENDING", 8L);

@@ -54,7 +54,15 @@ onMounted(async () => {
       message.value = '这个工作项没有关联项目，可能已被删除'
       return
     }
-    await router.replace(`/projects/${projectId}/board?issue=${id}`)
+    // v2.22.44：把**其它**查询参数一起带过去。
+    // 这个中转页以前只认 `issue`，于是"带着别的意图进来"的深链（例如「我的申请 → 重提」带的
+    // `?resubmit=`）会在跳转这一步被静默吞掉 —— 用户看着自己点了按钮，什么事都没发生。
+    const extra = { ...route.query }
+    delete extra.issue
+    await router.replace({
+      path: `/projects/${projectId}/board`,
+      query: { ...extra, issue: String(id) },
+    })
   } catch (e: any) {
     state.value = 'error'
     // 后端对"无权访问"返回 403，对不存在返回 404 —— 都给出可执行的下一步，而不是白屏

@@ -260,6 +260,11 @@ async function main() {
       `count=${await tabs.count()}`)
 
     // 3e 变更申请页签里能看到刚才那条（撤回后仍在，状态已撤回）
+    // 先等行渲染出来再读文本：`.req-page` 出现不等于数据到了（异步拉列表 + 骨架屏），
+    // 直接读 innerText 会在"表格还是空的"那一刻拿到标题和提示语 —— 这不是产品问题，是探针没同步。
+    await page
+      .waitForSelector('.req-page .el-table__row', { timeout: 15000 })
+      .catch(() => {})
     const tableText = await page.locator('.req-page').innerText()
     ok('3e 列表里能看到自己提交过的记录', tableText.includes(`zzsd${stamp}`) || tableText.includes('被申请变更'),
       tableText.slice(0, 120).replace(/\n/g, ' '))

@@ -1,6 +1,7 @@
 import request from './request'
 import type {
   FieldDiff,
+  ResubmitDraft,
   IssueChangeRequest,
   IssueImpact,
   IssueReview,
@@ -57,6 +58,16 @@ export function listPendingIssueChangeRequests() {
  * 那条 PENDING 会一直卡着这张卡（谁都再提不了变更）。作废不通过、不驳回、不留判断，只把卡解开。
  * 必须写原因 —— 申请人得知道发生了什么。
  */
+/**
+ * 「基于这条重提」的草稿（v2.22.44）。
+ *
+ * 驳回 / 撤回 / 作废之后用它把原字段带回来，并看清"这几项现在是什么值、有没有被人改过"。
+ * 已经有别的待审申请、或者要改的字段现在都是目标值了，后端会直接说 canResubmit=false + 原因。
+ */
+export function getIssueChangeRequestDraft(id: number) {
+  return request.get<ResubmitDraft>(`/issue-change-requests/${id}/resubmit-draft`)
+}
+
 export function voidIssueChangeRequest(id: number, reason: string) {
   return request.put<IssueChangeRequest>(`/issue-change-requests/${id}/void`, { reason })
 }

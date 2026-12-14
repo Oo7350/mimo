@@ -53,6 +53,44 @@ export interface IssueChangeRequest {
   reviewerHint?: string | null
 }
 
+/**
+ * 「基于这条重提」的草稿（v2.22.44）。
+ *
+ * 驳回 / 撤回 / 作废之后，界面以前一个按钮都没有 —— 想再提一次只能靠自己记住当初改哪几项。
+ * 现在后端把原字段原样带回来，并逐项说清"现在这个字段是什么值、被别人改过没有"。
+ */
+export interface ResubmitDraft {
+  requestId: number
+  issueId: number
+  issueKey: string
+  issueTitle: string
+  projectName?: string
+  /** 原申请状态：REJECTED / WITHDRAWN / VOIDED */
+  originalStatus: GovernanceStatus
+  originalBaseVersion: number
+  /** 现在该基于的版本（拿它提交不会 409） */
+  baseVersion: number
+  changeReason: string
+  /** 上次的驳回/作废说明 */
+  previousReviewNote?: string | null
+  proposedChanges: Record<string, unknown>
+  /** 建议这次真提交的字段（去掉"现在已经是目标值"的那些） */
+  resubmitFields: Record<string, unknown>
+  fields: FieldDrift[]
+  canResubmit: boolean
+  /** canResubmit=false 时说清为什么 */
+  why?: string | null
+}
+
+export interface FieldDrift {
+  field: string
+  proposed: unknown
+  atBase: unknown
+  atNow: unknown
+  /** ALREADY_APPLIED / DRIFTED / UNCHANGED / BASELINE_UNKNOWN */
+  status: 'ALREADY_APPLIED' | 'DRIFTED' | 'UNCHANGED' | 'BASELINE_UNKNOWN'
+}
+
 export interface IssueReview {
   id: number
   issueId: number
