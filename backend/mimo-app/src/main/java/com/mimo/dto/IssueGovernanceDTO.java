@@ -218,4 +218,21 @@ public class IssueGovernanceDTO {
         private String status;
         private Boolean active;
     }
+
+    /**
+     * 「我的申请」各状态各几条（v2.22.46 / BUG-250）。
+     *
+     * <p>分页之后界面上的页签数字原来是列表长度 —— 一页 20 条就写 20，
+     * 那不是"我提过几条"，是"这一页有几条"。这里由后端一次 GROUP BY 算清，前端照抄。
+     */
+    @Data
+    public static class MyRequestCountsVO {
+        /** 全部（各状态相加） */
+        private long all;
+        private long pending;
+        private long approved;
+        private long rejected;
+        private long withdrawn;
+        private long voided;
+    }
 }

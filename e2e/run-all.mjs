@@ -118,6 +118,7 @@ const SUITES = [
   { file: "change-request-loop.mjs", name: "变更申请闭环", arg: BASE, kind: "probe" },
   { file: "change-request-resubmit.mjs", name: "基于这条重提", arg: BASE, kind: "probe" },
   { file: "delete-restore-history.mjs", name: "删卡恢复历史", arg: BASE, kind: "probe" },
+  { file: "my-requests-paging.mjs", name: "我的申请分页", arg: BASE, kind: "probe" },
 ];
 
 const selected = SUITES.filter((s) => {

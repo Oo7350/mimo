@@ -1,9 +1,11 @@
 package com.mimo.controller;
 
+import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.mimo.common.Result;
 import com.mimo.common.BusinessException;
 import com.mimo.common.ResultCode;
 import com.mimo.common.AuditLog;
+import com.mimo.dto.ApprovalCountsVO;
 import com.mimo.dto.ApprovalRequestDTO;
 import com.mimo.dto.ApprovalRequestVO;
 import com.mimo.entity.User;
@@ -13,13 +15,18 @@ import com.mimo.service.TeamService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.core.Authentication;
+import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
 
 import javax.validation.Valid;
+import javax.validation.constraints.Max;
+import javax.validation.constraints.Min;
 import java.util.List;
 
+// @Validated 不能省：没有它，下面参数上的 @Min/@Max 是死代码（v2.22.42 的教训）
 @RestController
 @RequestMapping("/api/approvals")
+@Validated
 @RequiredArgsConstructor
 public class ApprovalController {
 
@@ -59,10 +66,26 @@ public class ApprovalController {
         return Result.success(approvalService.listPendingByTeam(teamId));
     }
 
+    /**
+     * 我提过的审批申请（v2.22.46 起真分页）。
+     *
+     * <p>BUG-250：`page` / `size` 以前收了就丢（实测 `?page=2&size=2` 照样 25 条）。
+     * 现在分页 + 参数校验；页签数字改由 {@code /my/counts} 给，别再拿本页条数当"我提过几条"。
+     */
     @GetMapping("/my")
-    public Result<List<ApprovalRequestVO>> myRequests(Authentication auth) {
+    public Result<IPage<ApprovalRequestVO>> myRequests(
+            @RequestParam(defaultValue = "1") @Min(value = 1, message = "page 从 1 开始") int page,
+            @RequestParam(defaultValue = "20") @Min(value = 1, message = "size 至少 1")
+            @Max(value = 100, message = "「我的申请」一次最多看 100 条") int size,
+            Authentication auth) {
         Long userId = getLongPrincipal(auth);
-        return Result.success(approvalService.listMyRequests(userId));
+        return Result.success(approvalService.listMyRequests(userId, page, size));
+    }
+
+    /** 「我的审批申请」各状态各几条（v2.22.46）—— 分页之后页签数字只能由后端算。 */
+    @GetMapping("/my/counts")
+    public Result<ApprovalCountsVO> myRequestCounts(Authentication auth) {
+        return Result.success(approvalService.countsMy(getLongPrincipal(auth)));
     }
 
     /**

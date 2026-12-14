@@ -114,6 +114,19 @@
             <template #default="{ row }">{{ formatTime(row.createdAt) }}</template>
           </el-table-column>
         </el-table>
+
+        <!-- v2.22.46：真分页（以前 page/size 收下就丢，这一页永远等于"全部"） -->
+        <el-pagination
+          v-if="myTotal > 0"
+          v-model:current-page="myPage"
+          v-model:page-size="mySize"
+          class="approval-page__pager"
+          :total="myTotal"
+          :page-sizes="[10, 20, 50]"
+          layout="total, sizes, prev, pager, next"
+          @size-change="onMySizeChange"
+          @current-change="fetchMine"
+        />
       </el-tab-pane>
     </el-tabs>
   </div>
@@ -145,6 +158,10 @@ const pendingLoading = ref(false)
 const myLoading = ref(false)
 const pendingList = ref<any[]>([])
 const myList = ref<any[]>([])
+// v2.22.46：我的申请分页（total 由后端算，别拿列表长度当"我提过几条"）
+const myPage = ref(1)
+const mySize = ref(20)
+const myTotal = ref(0)
 /** 「读取失败」与「真的没有」必须分开：前者要能重试并说明原因，后者才是空状态 */
 const pendingError = ref('')
 const myError = ref('')
@@ -231,14 +248,26 @@ async function fetchMine() {
   myLoading.value = true
   myError.value = ''
   try {
-    const r = await getMyApprovals()
-    myList.value = r.data || []
+    const r = await getMyApprovals({ page: myPage.value, size: mySize.value })
+    myList.value = r.data?.records || []
+    myTotal.value = r.data?.total || 0
+    // 最后一页被移空（撤回一条之后）：退回最后一页，别留个空表格
+    if (myList.value.length === 0 && myTotal.value > 0 && myPage.value > 1) {
+      myPage.value = Math.max(1, Math.ceil(myTotal.value / mySize.value))
+      return fetchMine()
+    }
   } catch (e: any) {
     myError.value = describeError(e)
     myList.value = []
+    myTotal.value = 0
   } finally {
     myLoading.value = false
   }
+}
+
+function onMySizeChange() {
+  myPage.value = 1
+  fetchMine()
 }
 
 function onTabChange(name: string | number) {
@@ -286,6 +315,13 @@ watch(isManager, (yes) => {
 <style scoped>
 .approval-page__from-notif {
   margin-bottom: 12px;
+}
+
+/* v2.22.46：我的申请分页条 */
+.approval-page__pager {
+  margin-top: 16px;
+  display: flex;
+  justify-content: flex-end;
 }
 
 .approval-page__error {

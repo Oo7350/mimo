@@ -1,9 +1,11 @@
 package com.mimo.controller;
 
+import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.mimo.common.BusinessException;
 import com.mimo.common.Result;
 import com.mimo.common.ResultCode;
+import com.mimo.dto.IssueGovernanceDTO.MyRequestCountsVO;
 import com.mimo.dto.IssueGovernanceDTO.ChangeRequestVO;
 import com.mimo.dto.IssueGovernanceDTO.CreateChangeRequest;
 import com.mimo.dto.IssueGovernanceDTO.FieldDiff;
@@ -25,6 +27,7 @@ import com.mimo.service.ProjectAccessService;
 import com.mimo.service.TeamService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.core.Authentication;
+import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -35,10 +38,14 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import javax.validation.Valid;
+import javax.validation.constraints.Max;
+import javax.validation.constraints.Min;
 import java.util.List;
 
+// @Validated 必须加：没有它，参数上的 @Min/@Max 就是死代码（消息永远不触发）—— v2.22.42 踩过一次
 @RestController
 @RequestMapping("/api")
+@Validated
 @RequiredArgsConstructor
 public class IssueGovernanceController {
 
@@ -93,15 +100,33 @@ public class IssueGovernanceController {
     }
 
     /**
-     * 我提交的变更申请（v2.22.36）。
+     * 我提交的变更申请（v2.22.36 建入口 / v2.22.46 真分页）。
      *
      * <p>和 `GET /issue-change-requests/pending`（待我审的）是一对：那边是"等我处理"，
      * 这边是"我提了、在等谁"。缺了这边，普通成员提完申请就看不到进度，也撤回不了。
+     *
+     * <p>v2.22.46（BUG-250）：`page` / `size` 以前**收了但没用** —— 实测 `?page=2&size=2`
+     * 照样吐 25 条 / 13 KB。现在真的分页，参数还有校验（`size=0` 或 `size>100` → 400），
+     * 不再"静默忽略"。
      */
     @GetMapping("/issue-change-requests/my")
-    public Result<List<ChangeRequestVO>> myChangeRequests(
-            @RequestParam(required = false) String status, Authentication auth) {
-        return Result.success(issueChangeRequestService.listMine(userId(auth), status));
+    public Result<IPage<ChangeRequestVO>> myChangeRequests(
+            @RequestParam(required = false) String status,
+            @RequestParam(defaultValue = "1") @Min(value = 1, message = "page 从 1 开始") int page,
+            @RequestParam(defaultValue = "20") @Min(value = 1, message = "size 至少 1")
+            @Max(value = 100, message = "「我的申请」一次最多看 100 条") int size,
+            Authentication auth) {
+        return Result.success(issueChangeRequestService.listMine(userId(auth), status, page, size));
+    }
+
+    /**
+     * 「我的申请」各状态各几条（v2.22.46）。
+     *
+     * <p>分页之后页签数字不能再是列表长度 —— 这里一次算清全部 / 待处理 / 已通过 / 已驳回 / 已撤回 / 已作废。
+     */
+    @GetMapping("/issue-change-requests/my/counts")
+    public Result<MyRequestCountsVO> myChangeRequestCounts(Authentication auth) {
+        return Result.success(issueChangeRequestService.countsMine(userId(auth)));
     }
 
     @GetMapping("/issue-change-requests/{id}/impact")

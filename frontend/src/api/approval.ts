@@ -12,8 +12,30 @@ export function getAllPendingApprovals() {
   return request.get(`/approvals/pending`)
 }
 
-export function getMyApprovals() {
-  return request.get('/approvals/my')
+/** 「我的申请」一页（v2.22.46）：分页由后端算 —— 以前 page/size 收下就丢（BUG-250） */
+export interface MyApprovalPage {
+  code: number
+  message: string
+  data: { records: any[]; total: number; current: number; size: number; pages: number }
+}
+
+export interface MyApprovalCounts {
+  all: number
+  pending: number
+  approved: number
+  rejected: number
+}
+
+export function getMyApprovals(params: { page?: number; size?: number } = {}) {
+  const query: Record<string, unknown> = {}
+  if (params.page) query.page = params.page
+  if (params.size) query.size = params.size
+  return request.get<any, MyApprovalPage>('/approvals/my', { params: query })
+}
+
+/** 「我的审批申请」各状态各几条（v2.22.46） */
+export function getMyApprovalCounts() {
+  return request.get<any, { code: number; message: string; data: MyApprovalCounts }>('/approvals/my/counts')
 }
 
 export function approveRequest(id: number) {

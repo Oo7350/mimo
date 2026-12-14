@@ -2,6 +2,85 @@
 
 记录 Mimo 项目自开发以来遇到并修复的所有 Bug，按版本倒序排列。
 
+## v2.22.46 — 「我的申请」从来不是"我的"：一页永远等于全部（BUG-250）(2026-12-14)
+
+> 上一轮把"删除能不能撤销"钉住了。这一轮回到一个更小、但天天被点的地方：
+> 「我的申请」两个页签（变更申请 / 审批申请）。它们的接口**一直收 `page`/`size`**，
+> 但两个参数**从来没被用过** —— 每次都是整份吐出来。分页是"有参数、没行为"的摆设，
+> 而界面上「变更申请 25」这个角标，其实是"这一页有几条"。
+
+### BUG-250 「我的申请」分页参数收下就丢；页签数字是"本页条数" [Medium]
+
+- **文件**: `service/IssueChangeRequestService.java`（`listMine` → 分页 + `countsMine`）、
+  `service/ApprovalService.java`（`listMyRequests` → 分页 + `countsMy`）、
+  `mapper/IssueChangeRequestMapper.java`（`pageMine/countMine/countMineByStatus`）、
+  `mapper/ApprovalRequestMapper.java`（`countByStatusForRequester`）、`dto/ApprovalCountsVO.java`（新增）、
+  `dto/IssueGovernanceDTO.java`（`MyRequestCountsVO`）、`controller/IssueGovernanceController.java` +
+  `controller/ApprovalController.java`（`@Validated` + `@Min/@Max` + `/my/counts`）、
+  `frontend/src/{api/issue-governance.ts,api/approval.ts,views/MyRequests.vue,views/ApprovalList.vue}`、
+  `test/.../service/{IssueChangeRequestLoopTest,ApprovalServiceTest}.java`（+1 改写、+7 新增）、
+  `e2e/my-requests-paging.mjs`（新增 50 条）
+- **现象（修前实测 `measure-2246.py`，一个人提 25 条变更申请、25 条审批申请）**：
+  ```
+  GET /issue-change-requests/my?page=1&size=2   → 25 条 / 13094 字节
+  GET /issue-change-requests/my?page=2&size=2   → 25 条 / 13094 字节   ← 和第 1 页一模一样
+  GET /issue-change-requests/my?page=99&size=2  → 25 条 / 13094 字节
+  GET /issue-change-requests/my?page=0&size=0   → 200（没有任何校验）
+  GET /approvals/my?page=2&size=2               → 25 条
+  GET /issue-change-requests/my/counts          → 404
+  GET /approvals/my/counts                      → 404
+  ```
+  耗时 0.5~1.1s/次。界面上：`<el-table :data="changes">` 直接渲染全量，
+  页签角标 `{{ changes.length }}` —— 一页永远是全部，所以这个数字"碰巧"看着对；
+  一旦分页（或者只是想想"我到底提过几条"），它就是错的。
+  另外 `Vue` 里翻页、页大小、总数一个状态都没有，连"要不要分页"这个问题都没被提出来过。
+- **根因**: 两个 `list*` 方法就是 `mapper.selectList(wrapper)` 全量 + 循环转 VO：
+  分页从来没有下推到 SQL。控制器也确实声明了 `@RequestParam`（`/my` 系列在早期版本里就带上了），
+  但方法体里没有一处读它们 —— 参数"存在"不等于"被使用"，所以既没有报错、也没有人会注意到。
+  更隐蔽的是"申请的工作项已删就跳过"这条规则：它在 Java 里用 `continue` 过滤。
+  只要分页下了推，`total` 与"这一页几条"就必须用**同一套过滤**，否则第 2 页会莫名少几条、
+  而 total 仍是未过滤的数 —— 分页器与列表互相打脸。
+- **修法（四件一起）**:
+  1. **分页下推到 SQL**：`IssueChangeRequestMapper#pageMine` / `countMine` 用**同一句 JOIN**
+     （`JOIN issues i ON i.id = r.issue_id AND i.deleted = 0`）——「卡还活着」这个条件在 SQL 里，
+     count 与 page 不可能不一致；`ApprovalService#listMyRequests` 走 `selectPage` + 稳定排序
+     （`created_at DESC, id DESC`，同一秒提交的两条不会跨页跳）。
+  2. **越界页给空页、但 total 照给**：页码翻过头返回 `records: []` + `total: 25`。
+     不能因为"这页没有"就说"你没提过"—— 界面还要能翻回去；空表格与"没有申请"是两件事。
+  3. **参数校验真的生效**：两个控制器加 `@Validated`（没有它，`@Min/@Max` 就是死代码 ——
+     v2.22.42 在保留期接口上踩过一次），于是 `size=0` / `size=101` / `page=0` 都是 **400**
+     带中文说明，不再是"静默忽略、永远 200"。
+  4. **计数由后端算**：新增 `GET /issue-change-requests/my/counts`、`GET /approvals/my/counts`
+     （各自一句 `GROUP BY status`），返回 全部 / 待处理 / 已通过 / 已驳回 / 已撤回 / 已作废。
+     界面上的页签角标、状态栏上的「待处理 N」全部改用它 —— 数字只有一个来源。
+  顺带把 N+1 收掉：一页申请原来要一行一次 `selectById(issueId)`，现在 `selectBatchIds` 一次取齐。
+- **修后实测（同一套造数，`measure-2246d.py`）**：
+  ```
+  /issue-change-requests/my                     → 本页 20 / total 25 / pages 2
+  ?page=1&size=10 → 10 条   ?page=2&size=10 → 10 条（与第 1 页无交集）   ?page=3&size=10 → 5 条
+  ?page=4&size=10 → 0 条，total 仍是 25
+  ?page=13&size=2 → 1 条
+  ?size=0 → 400「size 至少 1」  ?size=101 → 400「一次最多看 100 条」  ?page=0 → 400「page 从 1 开始」
+  /my/counts → {all:25, pending:25, approved:0, rejected:0, withdrawn:0, voided:0}
+  撤回一条之后 → {all:25, pending:24, withdrawn:1}（总数不动，两个格子各走一步）
+  /approvals/my → 本页 20 / total 25；?page=3&size=10 → 5 条；?size=0 → 400
+  一页 10 条：5378 字节 / 204ms（全量 size=100：13233 字节 / 455ms）
+  ```
+- **验证**: 单元测试 8 条（第 2 页从第 11 条开始 / 越界空页 total 照给 / 0 条时不查列表 /
+  各状态一次算清且脏状态只进总数 / 卡已删的从统计里消失）；探针 `my-requests-paging.mjs` 50 条，
+  **连跑两次都 50/50**：接口侧逐页对账（10/10/5、无交集、并集 25），界面侧在真实浏览器里翻页
+  （第 2 页只剩 5 行、内容与第 1 页不重复、分页器「共 25 条」不跟着页走、筛「已撤回」时「共 1 条」），
+  并用 API 给的 total 去对账「审批管理 → 我的申请」那个入口的分页器。
+- **连带影响（改返回形状的现场）**: `/issue-change-requests/my` 从裸数组变成分页对象，
+  两个 e2e 消费方一个坏一个没坏 —— `change-request-loop.mjs` 有 `listOf()` 兼容两种形状（51/51 照过），
+  `sprint-delete-my-requests.mjs` 直接 `mine.body?.data || []` 再 `.find(...)`，崩在
+  `mineRows.find is not a function`。已按**新契约**改读 `data.records`（并在注释里写明"接口变了、断言跟着改"）。
+  同时 `project-members.mjs` 在全套里挂了一次 `login?expired=1` 抢跳转，单独跑 34/34 复现不了 ——
+  记在这里，不当"修好了"。
+- **一条顺带的纪律**: 探针的清理改到 `finally` 里，并且**不再 `.catch(() => {})` 吞掉团队删除的返回码**。
+  这次就是被吞掉的返回码变成"库里怎么多了三个团队"—— 团队是软删（打墓碑），接口 200 就算清干净，
+  物理残留交给 `e2e/cleanup-residue.sql`；但"成功与否"必须真的断言一次。
+
 ## v2.22.45 — 删一张卡，把它身上的历史一起删了（BUG-245~249）(2026-12-14)
 
 > 上一轮补的是"被驳回之后能做什么"。这一轮回到更基础的一件事：**删除**。
@@ -8041,14 +8120,15 @@ KNOWN-024 剩下的唯一风险是"Windows 上绿、Linux runner 上红"。既�
 |---------|------|
 | Critical | 6 |
 | High | 82 |
-| Medium | 95 |
+| Medium | 96 |
 | Low | 66 |
-| **已修复（BUG 条目）** | **249** |
+| **已修复（BUG 条目）** | **250** |
 | **已知未修复（KNOWN 条目）** | **0** |
-| **总计** | **249** |
+| **总计** | **250** |
 
 | 版本段 | BUG 条数 |
 |--------|---------|
+| v2.22.46 — 「我的申请」分页参数收下就丢 + 页签数字是本页条数（BUG-250） (2026-12-14) | 1 |
 | v2.22.45 — 删卡把历史一起物理删了 + 彻底删除不删文件 + 台账漏手动删除（BUG-245~249） (2026-12-14) | 5 |
 | v2.22.44 — 被驳回之后就成死路 + 落地页吞参数（BUG-243~244） (2026-12-14) | 2 |
 | v2.22.43 — 变更申请提完之后没人知道 + 卡住没出路 + 人走了没人收（BUG-241~242） (2026-12-12) | 2 |

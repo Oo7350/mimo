@@ -434,18 +434,90 @@ class IssueChangeRequestLoopTest {
 
     @Test
     void 我的申请可以按状态筛_工作项已删的跳过() {
+        // v2.22.46：分页下推到了 SQL（count 与 page 共用同一句 JOIN），所以"卡还活着"这个条件
+        // 不再靠 Java 过滤 —— 这里挡的是"刚好在 count 之后被删"的那一条：列不出来，但不会崩。
         IssueChangeRequest kept = request("PENDING", 8L);
         IssueChangeRequest orphan = request("PENDING", 8L);
         orphan.setIssueId(12L);
-        when(issueChangeRequestMapper.selectList(any())).thenReturn(List.of(kept, orphan));
+        when(issueChangeRequestMapper.countMine(8L, "PENDING")).thenReturn(2L);
+        when(issueChangeRequestMapper.pageMine(8L, "PENDING", 0L, 20)).thenReturn(List.of(kept, orphan));
+        when(issueMapper.selectBatchIds(any())).thenReturn(List.of(issue()));
         when(issueMapper.selectById(11L)).thenReturn(issue());
-        when(issueMapper.selectById(12L)).thenReturn(null);
         when(changeRequestCleanupService.isActiveUser(8L)).thenReturn(true);
         when(changeRequestCleanupService.reviewerCandidates(any())).thenReturn(List.of());
 
-        List<ChangeRequestVO> rows = service.listMine(8L, "pending");
+        var page = service.listMine(8L, "pending", 1, 20);
 
-        assertThat(rows).hasSize(1);
-        assertThat(rows.get(0).getIssueId()).isEqualTo(11L);
+        assertThat(page.getTotal()).isEqualTo(2);
+        assertThat(page.getRecords()).hasSize(1);
+        assertThat(page.getRecords().get(0).getIssueId()).isEqualTo(11L);
+        // 状态筛选真的下推了：不是查全部再在内存里挑
+        verify(issueChangeRequestMapper).countMine(8L, "PENDING");
+        verify(issueChangeRequestMapper).pageMine(8L, "PENDING", 0L, 20);
+    }
+
+    @Test
+    void 第2页要的是第11到20条_而不是又给第一页() {
+        IssueChangeRequest row = request("PENDING", 8L);
+        when(issueChangeRequestMapper.countMine(8L, null)).thenReturn(25L);
+        when(issueChangeRequestMapper.pageMine(8L, null, 10L, 10)).thenReturn(List.of(row));
+        when(issueMapper.selectBatchIds(any())).thenReturn(List.of(issue()));
+        when(changeRequestCleanupService.isActiveUser(8L)).thenReturn(true);
+        when(changeRequestCleanupService.reviewerCandidates(any())).thenReturn(List.of());
+
+        var page = service.listMine(8L, null, 2, 10);
+
+        assertThat(page.getCurrent()).isEqualTo(2);
+        assertThat(page.getSize()).isEqualTo(10);
+        assertThat(page.getTotal()).isEqualTo(25);
+        assertThat(page.getPages()).isEqualTo(3);
+        assertThat(page.getRecords()).hasSize(1);
+        // offset 是按"第几页 × 每页几条"算出来的，不是 0
+        verify(issueChangeRequestMapper).pageMine(8L, null, 10L, 10);
+    }
+
+    @Test
+    void 页码越界给空页但总数照给() {
+        when(issueChangeRequestMapper.countMine(8L, null)).thenReturn(25L);
+
+        var page = service.listMine(8L, null, 9, 10);
+
+        assertThat(page.getRecords()).isEmpty();
+        // 关键：不能因为"这页没有"就说"你没有申请"—— 界面上要还能翻回去
+        assertThat(page.getTotal()).isEqualTo(25);
+        assertThat(page.getPages()).isEqualTo(3);
+        verify(issueChangeRequestMapper, never()).pageMine(any(), any(), anyLong(), anyInt());
+    }
+
+    @Test
+    void 一条申请都没有时不查列表页() {
+        when(issueChangeRequestMapper.countMine(8L, "REJECTED")).thenReturn(0L);
+
+        var page = service.listMine(8L, "rejected", 1, 20);
+
+        assertThat(page.getRecords()).isEmpty();
+        assertThat(page.getTotal()).isZero();
+        verify(issueChangeRequestMapper, never()).pageMine(any(), any(), anyLong(), anyInt());
+    }
+
+    @Test
+    void 各状态各几条一次算清_未知状态只进总数() {
+        when(issueChangeRequestMapper.countMineByStatus(8L)).thenReturn(List.of(
+                Map.of("status", "PENDING", "total", 3L),
+                Map.of("status", "APPROVED", "total", 2L),
+                Map.of("status", "REJECTED", "total", 1L),
+                Map.of("status", "WITHDRAWN", "total", 4L),
+                Map.of("status", "VOIDED", "total", 2L),
+                Map.of("status", "GARBAGE", "total", 5L)));
+
+        var counts = service.countsMine(8L);
+
+        assertThat(counts.getPending()).isEqualTo(3);
+        assertThat(counts.getApproved()).isEqualTo(2);
+        assertThat(counts.getRejected()).isEqualTo(1);
+        assertThat(counts.getWithdrawn()).isEqualTo(4);
+        assertThat(counts.getVoided()).isEqualTo(2);
+        // 17 = 3+2+1+4+2+5：脏状态不编格子，但也不能从"全部"里消失
+        assertThat(counts.getAll()).isEqualTo(17);
     }
 }

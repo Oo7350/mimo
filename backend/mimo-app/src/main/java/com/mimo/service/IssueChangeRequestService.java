@@ -1,6 +1,8 @@
 package com.mimo.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.metadata.IPage;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -9,6 +11,7 @@ import com.mimo.support.RowCaches;
 import com.mimo.common.BusinessException;
 import com.mimo.common.ResultCode;
 import com.mimo.dto.IssueGovernanceDTO.ChangeRequestVO;
+import com.mimo.dto.IssueGovernanceDTO.MyRequestCountsVO;
 import com.mimo.dto.IssueGovernanceDTO.FieldDrift;
 import com.mimo.dto.IssueGovernanceDTO.ResubmitDraftVO;
 import com.mimo.dto.IssueGovernanceDTO.CreateChangeRequest;
@@ -180,40 +183,81 @@ public class IssueChangeRequestService {
     }
 
     /**
-     * 「我提交的变更申请」（v2.22.36）。
+     * 「我提交的变更申请」+ 状态筛选 + 分页（v2.22.36 建入口 / v2.22.43 加筛选 / v2.22.46 加分页）。
      *
      * <p>以前这条数据只挂在**单张工作项**的「版本与变更」页签里：用户提交完申请之后，
-     * 只要不记得是哪张卡，就再也找不到自己的申请进度 —— 界面上没有任何"我的申请"入口。
-     * 审批申请那边早就有 {@code GET /approvals/my}，变更申请这一半一直没有，于是闭环断在这里。
+     * 只要不记得是哪张卡，就再也找不到自己的申请进度。审批申请那边早就有
+     * {@code GET /approvals/my}，变更申请这一半一直没有 —— 于是闭环断在这里。
      *
-     * <p>返回全部状态的申请（待审 / 通过 / 驳回 / 已撤回），按提交时间倒序；
-     * 工作项已删除的跳过（留着会点进去 404）。
+     * <p><b>v2.22.46（BUG-250）</b>：接口虽然一直收 {@code page}/{@code size}，但**两个都没被用过**
+     * （实测 {@code ?page=2&size=2} 照样吐 25 条 / 13 KB，每次 0.5~1.1s）。现在真的分页：
+     * total 与当前页用**同一句 SQL 的同一套 JOIN**（"卡还活着"这个条件在里面），
+     * 所以不会出现"第 2 页只剩 3 条、而 total 按没过滤的数算"。
+     *
+     * @param status PENDING / APPROVED / REJECTED / WITHDRAWN / VOIDED；空 = 全部
+     * @param page   从 1 开始（越界时给空页，但 total 照给 —— 别假装"你没有申请"）
+     * @param size   每页条数（上限由控制器校验）
      */
-    public List<ChangeRequestVO> listMine(Long userId) {
-        return listMine(userId, null);
+    public IPage<ChangeRequestVO> listMine(Long userId, String status, int page, int size) {
+        Page<ChangeRequestVO> out = new Page<>(page, size);
+        if (userId == null) {
+            out.setTotal(0);
+            out.setRecords(List.of());
+            return out;
+        }
+        String st = status == null || status.isBlank() ? null : status.trim().toUpperCase();
+        long total = issueChangeRequestMapper.countMine(userId, st);
+        out.setTotal(total);
+        long offset = (long) (page - 1) * size;
+        if (total == 0 || offset >= total) {
+            out.setRecords(List.of());
+            return out;
+        }
+        List<IssueChangeRequest> rows = issueChangeRequestMapper.pageMine(userId, st, offset, size);
+        out.setRecords(toVOs(rows, userId));
+        return out;
     }
 
     /**
-     * 「我的申请」+ 状态筛选（v2.22.43）。
+     * 「我的申请」各状态各几条（v2.22.46）。
      *
-     * <p>以前只能整页看：待审的、通过三年的、作废的全混在一起，越用越长 ——
-     * 于是"我还有几条在等人处理"这个问题只能靠眼睛数。
-     *
-     * @param status PENDING / APPROVED / REJECTED / WITHDRAWN / VOIDED；空 = 全部
+     * <p>为什么要有：分页之后界面上的页签数字原来是**列表长度** —— 一页 20 条就写 20，
+     * 那不是"我提过几条"，是"这一页有几条"。数字只能说真话，所以由后端一次 GROUP BY 算清。
      */
-    public List<ChangeRequestVO> listMine(Long userId, String status) {
-        if (userId == null) return List.of();
-        String st = status == null || status.isBlank() ? null : status.trim().toUpperCase();
-        List<IssueChangeRequest> rows = issueChangeRequestMapper.selectList(
-                new LambdaQueryWrapper<IssueChangeRequest>()
-                        .eq(IssueChangeRequest::getApplicantId, userId)
-                        .eq(st != null, IssueChangeRequest::getStatus, st)
-                        .orderByDesc(IssueChangeRequest::getCreatedAt));
+    public MyRequestCountsVO countsMine(Long userId) {
+        MyRequestCountsVO vo = new MyRequestCountsVO();
+        if (userId == null) return vo;
+        for (Map<String, Object> row : issueChangeRequestMapper.countMineByStatus(userId)) {
+            String st = row.get("status") == null ? "" : String.valueOf(row.get("status"));
+            long n = row.get("total") == null ? 0L : ((Number) row.get("total")).longValue();
+            vo.setAll(vo.getAll() + n);
+            switch (st) {
+                case "PENDING": vo.setPending(n); break;
+                case "APPROVED": vo.setApproved(n); break;
+                case "REJECTED": vo.setRejected(n); break;
+                case "WITHDRAWN": vo.setWithdrawn(n); break;
+                case "VOIDED": vo.setVoided(n); break;
+                default: break; // 历史脏状态：只计进 all，不编个格子出来
+            }
+        }
+        return vo;
+    }
+
+    /** 一页申请转 VO：工作项**一次批量取**，不再一行一次 selectById（v2.22.46）。 */
+    private List<ChangeRequestVO> toVOs(List<IssueChangeRequest> rows, Long me) {
+        if (rows == null || rows.isEmpty()) return List.of();
+        Set<Long> issueIds = rows.stream().map(IssueChangeRequest::getIssueId)
+                .filter(Objects::nonNull).collect(Collectors.toSet());
+        Map<Long, Issue> issues = issueIds.isEmpty() ? Map.of()
+                : issueMapper.selectBatchIds(issueIds).stream()
+                        .collect(Collectors.toMap(Issue::getId, i -> i, (a, b) -> a));
         List<ChangeRequestVO> result = new ArrayList<>();
         for (IssueChangeRequest row : rows) {
-            Issue issue = issueMapper.selectById(row.getIssueId());
-            if (issue == null) continue; // 工作项已删：申请没有落点了，不出现在列表里
-            result.add(toVO(row, issue, userId));
+            Issue issue = issues.get(row.getIssueId());
+            // 工作项已删（含刚好在这次查询之后被删）：申请没有落点了，不出现在列表里。
+            // count 的 SQL 已经过滤掉它们，所以这里"少一条"只会是极小概率的并发删除。
+            if (issue == null) continue;
+            result.add(toVO(row, issue, me));
         }
         return result;
     }

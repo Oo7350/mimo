@@ -1,5 +1,6 @@
 package com.mimo.service;
 
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.mimo.common.BusinessException;
 import com.mimo.common.ResultCode;
 import com.mimo.entity.ApprovalRequest;
@@ -11,8 +12,12 @@ import com.mimo.mapper.TeamMemberMapper;
 import com.mimo.mapper.UserMapper;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+
+import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -163,5 +168,59 @@ class ApprovalServiceTest {
                 .hasMessageContaining("只有管理员");
 
         verify(approvalExecutionService, never()).execute(any());
+    }
+
+    // ═══════════ v2.22.46：「我的申请」真分页 + 页签计数（BUG-250） ═══════════
+
+    @Test
+    void 我的审批申请第2页从第11条开始() {
+        Page<ApprovalRequest> empty = new Page<>(2, 10);
+        empty.setTotal(25);
+        when(approvalRequestMapper.selectPage(any(), any())).thenReturn(empty);
+
+        var page = service().listMyRequests(3L, 2, 10);
+
+        assertThat(page.getCurrent()).isEqualTo(2);
+        assertThat(page.getSize()).isEqualTo(10);
+        assertThat(page.getTotal()).isEqualTo(25);
+        assertThat(page.getPages()).isEqualTo(3);
+        assertThat(page.getRecords()).isEmpty();
+
+        // 页码/页大小真的传给了分页插件（以前这两个参数收下就丢，永远吐全量）
+        ArgumentCaptor<Page<ApprovalRequest>> captor = ArgumentCaptor.forClass(Page.class);
+        verify(approvalRequestMapper).selectPage(captor.capture(), any());
+        assertThat(captor.getValue().getCurrent()).isEqualTo(2);
+        assertThat(captor.getValue().getSize()).isEqualTo(10);
+    }
+
+    @Test
+    void 我的审批申请页码越界给空页但总数照给() {
+        Page<ApprovalRequest> empty = new Page<>(9, 10);
+        empty.setTotal(25);
+        when(approvalRequestMapper.selectPage(any(), any())).thenReturn(empty);
+
+        var page = service().listMyRequests(3L, 9, 10);
+
+        assertThat(page.getRecords()).isEmpty();
+        // 不能因为"这页没有"就说"你没提过"—— 界面还要能翻回去
+        assertThat(page.getTotal()).isEqualTo(25);
+    }
+
+    @Test
+    void 各状态各几条一次算清() {
+        when(approvalRequestMapper.countByStatusForRequester(3L)).thenReturn(List.of(
+                Map.of("status", "PENDING", "total", 2L),
+                Map.of("status", "APPROVED", "total", 5L),
+                Map.of("status", "REJECTED", "total", 1L),
+                Map.of("status", "EXPIRED", "total", 3L)));
+
+        var counts = service().countsMy(3L);
+
+        assertThat(counts.getPending()).isEqualTo(2);
+        assertThat(counts.getApproved()).isEqualTo(5);
+        assertThat(counts.getRejected()).isEqualTo(1);
+        // 11 = 2+5+1+3：未知状态只进"全部"，不编格子也不能消失
+        assertThat(counts.getAll()).isEqualTo(11);
+        verify(approvalRequestMapper, never()).selectList(any());
     }
 }

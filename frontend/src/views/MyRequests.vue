@@ -21,25 +21,28 @@
     <el-tabs v-model="activeTab" class="req-tabs" @tab-change="onTabChange">
       <el-tab-pane name="changes">
         <template #label>
-          变更申请<span v-if="changes.length" class="req-tab-count">{{ changes.length }}</span>
+          变更申请
+          <span v-if="changeCounts.all" class="req-tab-count">{{ changeCounts.all }}</span>
         </template>
 
         <!-- v2.22.43：按状态筛。以前的列表把待审/通过/作废混在一起，越用越长，"我还有几条在等人处理"只能靠眼睛数 -->
         <div class="req-filters">
-          <el-radio-group v-model="changeStatus" size="small" @change="loadChanges">
-            <el-radio-button value="">全部</el-radio-button>
-            <el-radio-button value="PENDING">待处理</el-radio-button>
-            <el-radio-button value="APPROVED">已通过</el-radio-button>
-            <el-radio-button value="REJECTED">已驳回</el-radio-button>
-            <el-radio-button value="WITHDRAWN">已撤回</el-radio-button>
-            <el-radio-button value="VOIDED">已作废</el-radio-button>
+          <!-- v2.22.46：栏上带条数（后端 GROUP BY 算的）。分页之后"本页条数"回答不了
+               "我还有几条在等人处理" —— 那正是这排按钮存在的理由 -->
+          <el-radio-group v-model="changeStatus" size="small" @change="onStatusChange">
+            <el-radio-button value="">全部 {{ changeCounts.all || '' }}</el-radio-button>
+            <el-radio-button value="PENDING">待处理 {{ changeCounts.pending || '' }}</el-radio-button>
+            <el-radio-button value="APPROVED">已通过 {{ changeCounts.approved || '' }}</el-radio-button>
+            <el-radio-button value="REJECTED">已驳回 {{ changeCounts.rejected || '' }}</el-radio-button>
+            <el-radio-button value="WITHDRAWN">已撤回 {{ changeCounts.withdrawn || '' }}</el-radio-button>
+            <el-radio-button value="VOIDED">已作废 {{ changeCounts.voided || '' }}</el-radio-button>
           </el-radio-group>
         </div>
 
         <SkeletonLoader v-if="loadingChanges" variant="list-item" :count="3" />
 
         <EmptyGuide
-          v-else-if="changes.length === 0"
+          v-else-if="changeTotal === 0"
           :icon="EditPen"
           title="还没有提交过变更申请"
           reason="在工作项详情 →「版本与变更」里改别人负责的卡，会生成一条变更申请，提交后就会出现在这里。"
@@ -108,17 +111,31 @@
             </template>
           </el-table-column>
         </el-table>
+
+        <!-- v2.22.46：真分页。以前 page/size 收下就丢，一页永远等于"全部" -->
+        <el-pagination
+          v-if="changeTotal > 0"
+          v-model:current-page="changePage"
+          v-model:page-size="changeSize"
+          class="req-pager"
+          :total="changeTotal"
+          :page-sizes="[10, 20, 50]"
+          layout="total, sizes, prev, pager, next"
+          @size-change="onChangeSizeChange"
+          @current-change="loadChanges"
+        />
       </el-tab-pane>
 
       <el-tab-pane name="approvals">
         <template #label>
-          审批申请<span v-if="approvals.length" class="req-tab-count">{{ approvals.length }}</span>
+          审批申请
+          <span v-if="approvalCounts.all" class="req-tab-count">{{ approvalCounts.all }}</span>
         </template>
 
         <SkeletonLoader v-if="loadingApprovals" variant="list-item" :count="3" />
 
         <EmptyGuide
-          v-else-if="approvals.length === 0"
+          v-else-if="approvalTotal === 0"
           :icon="Files"
           title="还没有提交过审批申请"
           reason="普通成员建项目、删项目这类动作要先走审批：在工作台或项目列表触发后会生成一条申请，进度会出现在这里。"
@@ -177,6 +194,18 @@
             </template>
           </el-table-column>
         </el-table>
+
+        <el-pagination
+          v-if="approvalTotal > 0"
+          v-model:current-page="approvalPage"
+          v-model:page-size="approvalSize"
+          class="req-pager"
+          :total="approvalTotal"
+          :page-sizes="[10, 20, 50]"
+          layout="total, sizes, prev, pager, next"
+          @size-change="onApprovalSizeChange"
+          @current-change="loadApprovals"
+        />
       </el-tab-pane>
     </el-tabs>
   </div>
@@ -190,8 +219,12 @@ import { Refresh, EditPen, Files } from '@element-plus/icons-vue'
 import PageHint from '@/components/common/PageHint.vue'
 import EmptyGuide from '@/components/common/EmptyGuide.vue'
 import SkeletonLoader from '@/components/common/SkeletonLoader.vue'
-import { listMyIssueChangeRequests, withdrawIssueChangeRequest } from '@/api/issue-governance'
-import { getMyApprovals, withdrawApproval } from '@/api/approval'
+import {
+  getMyChangeRequestCounts,
+  listMyIssueChangeRequests,
+  withdrawIssueChangeRequest,
+} from '@/api/issue-governance'
+import { getMyApprovalCounts, getMyApprovals, withdrawApproval } from '@/api/approval'
 import type { IssueChangeRequest } from '@/types/governance'
 
 interface ApprovalRow {
@@ -223,39 +256,104 @@ const router = useRouter()
 const busyId = ref('')
 
 /**
+ * v2.22.46：两个页签各自分页 + 各自计数。
+ *
+ * 以前这两块都是「一次拉全部」：接口收了 page/size 也不理（BUG-250），
+ * 所以页签上的数字其实是「这一页有几条」。现在 total / 每栏条数都由后端算，前端只显示。
+ */
+const changePage = ref(1)
+const changeSize = ref(20)
+const changeTotal = ref(0)
+const changeCounts = ref({ all: 0, pending: 0, approved: 0, rejected: 0, withdrawn: 0, voided: 0 })
+const approvalPage = ref(1)
+const approvalSize = ref(20)
+const approvalTotal = ref(0)
+const approvalCounts = ref({ all: 0, pending: 0, approved: 0, rejected: 0 })
+
+/**
  * 两个页签分开加载：审批申请是所有人的常态数据，变更申请只有提过的人才有 ——
  * 一次拉两份会让"空"和"慢"看起来一样，用户分不清是没数据还是没加载完。
  */
 async function loadChanges() {
   loadingChanges.value = true
   try {
-    const res: any = await listMyIssueChangeRequests(changeStatus.value || undefined)
-    changes.value = res?.data ?? res ?? []
+    const res: any = await listMyIssueChangeRequests({
+      status: changeStatus.value || undefined,
+      page: changePage.value,
+      size: changeSize.value,
+    })
+    changes.value = res?.data?.records ?? []
+    changeTotal.value = res?.data?.total ?? 0
+    // 当前页可能是"最后一页被移空"（撤回一条之后）：退回上一页，别留个空表格说不出话
+    if (changes.value.length === 0 && changeTotal.value > 0 && changePage.value > 1) {
+      changePage.value = Math.max(1, Math.ceil(changeTotal.value / changeSize.value))
+      return loadChanges()
+    }
   } catch (e: any) {
     ElMessage.error(e?.response?.data?.message || e?.message || '变更申请加载失败')
     changes.value = []
+    changeTotal.value = 0
   } finally {
     loadingChanges.value = false
   }
 }
 
+async function loadChangeCounts() {
+  try {
+    const res: any = await getMyChangeRequestCounts()
+    if (res?.data) changeCounts.value = { ...changeCounts.value, ...res.data }
+  } catch {
+    // 计数失败不该让整页报错：列表与总数仍然是准的，这里只是少几个角标
+  }
+}
+
+function onStatusChange() {
+  changePage.value = 1
+  loadChanges()
+}
+
+function onChangeSizeChange() {
+  changePage.value = 1
+  loadChanges()
+}
+
 async function loadApprovals() {
   loadingApprovals.value = true
   try {
-    const res: any = await getMyApprovals()
-    approvals.value = res?.data ?? res ?? []
+    const res: any = await getMyApprovals({ page: approvalPage.value, size: approvalSize.value })
+    approvals.value = res?.data?.records ?? []
+    approvalTotal.value = res?.data?.total ?? 0
+    if (approvals.value.length === 0 && approvalTotal.value > 0 && approvalPage.value > 1) {
+      approvalPage.value = Math.max(1, Math.ceil(approvalTotal.value / approvalSize.value))
+      return loadApprovals()
+    }
   } catch (e: any) {
     ElMessage.error(e?.response?.data?.message || e?.message || '审批申请加载失败')
     approvals.value = []
+    approvalTotal.value = 0
   } finally {
     loadingApprovals.value = false
   }
 }
 
+async function loadApprovalCounts() {
+  try {
+    const res: any = await getMyApprovalCounts()
+    if (res?.data) approvalCounts.value = { ...approvalCounts.value, ...res.data }
+  } catch {
+    // 同上：计数是锦上添花，坏了也不能连累列表
+  }
+}
+
+function onApprovalSizeChange() {
+  approvalPage.value = 1
+  loadApprovals()
+}
+
 async function loadAll() {
   loading.value = true
   try {
-    await Promise.all([loadChanges(), loadApprovals()])
+    await Promise.all([loadChanges(), loadApprovals(), loadChangeCounts(), loadApprovalCounts()])
   } finally {
     loading.value = false
   }
@@ -297,7 +395,7 @@ async function withdrawChange(row: IssueChangeRequest) {
   try {
     await withdrawIssueChangeRequest(row.id)
     ElMessage.success('已撤回')
-    await loadChanges()
+    await Promise.all([loadChanges(), loadChangeCounts()])
   } catch (e: any) {
     ElMessage.error(e?.response?.data?.message || e?.message || '撤回失败')
   } finally {
@@ -317,7 +415,7 @@ async function withdrawApprovalReq(row: ApprovalRow) {
   try {
     await withdrawApproval(row.id)
     ElMessage.success('已撤回')
-    await loadApprovals()
+    await Promise.all([loadApprovals(), loadApprovalCounts()])
   } catch (e: any) {
     ElMessage.error(e?.response?.data?.message || e?.message || '撤回失败')
   } finally {
@@ -407,6 +505,13 @@ onMounted(loadAll)
 .req-filters {
   margin: 4px 0 12px;
 }
+/* v2.22.46：分页条（两个页签共用） */
+.req-pager {
+  margin-top: 16px;
+  display: flex;
+  justify-content: flex-end;
+}
+
 .req-table {
   width: 100%;
 }

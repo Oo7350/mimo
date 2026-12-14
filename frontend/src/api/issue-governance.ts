@@ -35,16 +35,44 @@ export function submitIssueChangeRequest(
   return request.post<IssueChangeRequest>(`/issues/${issueId}/change-requests`, data)
 }
 
+/** 「我的申请」一页（v2.22.46）：分页由后端算，total 与列表出自同一句 SQL 的同一套过滤 */
+export interface MyPage<T> {
+  code: number
+  message: string
+  data: { records: T[]; total: number; current: number; size: number; pages: number }
+}
+
+/** 「我的申请」各状态各几条（v2.22.46）—— 页签上的数字不能再拿"本页条数"顶替 */
+export interface MyChangeRequestCounts {
+  all: number
+  pending: number
+  approved: number
+  rejected: number
+  withdrawn: number
+  voided: number
+}
+
 /**
- * 我提交的变更申请（v2.22.36）。
+ * 我提交的变更申请（v2.22.36 建入口 / v2.22.43 加筛选 / v2.22.46 真分页）。
  *
  * 和 listPendingIssueChangeRequests（待我审的）是一对：那个是"等我处理"，
  * 这个是"我提了、在等谁"。缺了这边，提完申请就只剩"回那张卡的版本页签里翻"这一条路。
+ *
+ * 以前 page/size 是"收了不用"：`?page=2&size=2` 照样吐 25 条（BUG-250）。
  */
-export function listMyIssueChangeRequests(status?: string) {
-  return request.get<IssueChangeRequest[]>('/issue-change-requests/my', {
-    params: status ? { status } : undefined,
-  })
+export function listMyIssueChangeRequests(params: { status?: string; page?: number; size?: number }) {
+  const query: Record<string, unknown> = {}
+  if (params.status) query.status = params.status
+  if (params.page) query.page = params.page
+  if (params.size) query.size = params.size
+  return request.get<any, MyPage<IssueChangeRequest>>('/issue-change-requests/my', { params: query })
+}
+
+/** 「我的申请」各状态各几条（v2.22.46） */
+export function getMyChangeRequestCounts() {
+  return request.get<any, { code: number; message: string; data: MyChangeRequestCounts }>(
+    '/issue-change-requests/my/counts',
+  )
 }
 
 export function listPendingIssueChangeRequests() {

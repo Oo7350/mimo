@@ -1,8 +1,11 @@
 package com.mimo.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.metadata.IPage;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.mimo.common.BusinessException;
 import com.mimo.common.ResultCode;
+import com.mimo.dto.ApprovalCountsVO;
 import com.mimo.dto.ApprovalRequestDTO;
 import com.mimo.dto.ApprovalRequestVO;
 import com.mimo.entity.*;
@@ -119,14 +122,52 @@ public class ApprovalService {
     }
 
     /**
-     * 获取我的审批请求
+     * 获取我提过的审批申请（v2.22.46 起真分页）。
+     *
+     * <p>BUG-250：这个接口以前把 {@code page}/{@code size} 收下就丢 —— 实测
+     * {@code /approvals/my?page=2&size=2} 照样吐 25 条。一个人的申请只会越来越多
+     * （离职、换团队、历史项目），全量吐一遍既慢又让界面只能整页渲染。
+     *
+     * @param page 从 1 开始
+     * @param size 每页条数（上限由控制器校验）
      */
-    public List<ApprovalRequestVO> listMyRequests(Long userId) {
-        List<ApprovalRequest> requests = approvalRequestMapper.selectList(
-                        new LambdaQueryWrapper<ApprovalRequest>()
-                                .eq(ApprovalRequest::getRequesterId, userId)
-                                .orderByDesc(ApprovalRequest::getCreatedAt));
-        return toVOList(requests);
+    public IPage<ApprovalRequestVO> listMyRequests(Long userId, int page, int size) {
+        Page<ApprovalRequestVO> out = new Page<>(page, size);
+        if (userId == null) {
+            out.setTotal(0);
+            out.setRecords(List.of());
+            return out;
+        }
+        IPage<ApprovalRequest> rows = approvalRequestMapper.selectPage(new Page<>(page, size),
+                new LambdaQueryWrapper<ApprovalRequest>()
+                        .eq(ApprovalRequest::getRequesterId, userId)
+                        .orderByDesc(ApprovalRequest::getCreatedAt)
+                        .orderByDesc(ApprovalRequest::getId));
+        out.setTotal(rows.getTotal());
+        out.setRecords(toVOList(rows.getRecords()));
+        return out;
+    }
+
+    /**
+     * 「我的审批申请」各状态各几条（v2.22.46）。
+     *
+     * <p>分页之后页签上的数字不能再是列表长度 —— 那回答的是"这一页有几条"。
+     */
+    public ApprovalCountsVO countsMy(Long userId) {
+        ApprovalCountsVO vo = new ApprovalCountsVO();
+        if (userId == null) return vo;
+        for (Map<String, Object> row : approvalRequestMapper.countByStatusForRequester(userId)) {
+            String st = row.get("status") == null ? "" : String.valueOf(row.get("status"));
+            long n = row.get("total") == null ? 0L : ((Number) row.get("total")).longValue();
+            vo.setAll(vo.getAll() + n);
+            switch (st) {
+                case "PENDING": vo.setPending(n); break;
+                case "APPROVED": vo.setApproved(n); break;
+                case "REJECTED": vo.setRejected(n); break;
+                default: break; // 历史脏状态：只计进 all
+            }
+        }
+        return vo;
     }
 
     /**

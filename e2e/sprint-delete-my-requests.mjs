@@ -193,7 +193,9 @@ async function main() {
 
   const mine = await api(lisi, 'GET', '/api/issue-change-requests/my')
   ok('2c GET /issue-change-requests/my 可用', mine.status === 200, `status=${mine.status}`)
-  const mineRows = mine.body?.data || []
+  // v2.22.46：/my 改成**分页对象**（records / total / current / size / pages）——以前是裸数组，
+  // 参数收下就丢、一页永远等于全部（BUG-250）。这里按新契约读，不是"改断言让 bug 过"。
+  const mineRows = mine.body?.data?.records || []
   const mineRow = mineRows.find(r => r.id === changeId)
   ok('2d 列表里能看到刚提交的那一条', !!mineRow, `条数=${mineRows.length}`)
   ok('2e 带着工作项标识与标题', !!mineRow?.issueKey && !!mineRow?.issueTitle,
@@ -204,14 +206,14 @@ async function main() {
 
   const mineAdmin = await api(admin, 'GET', '/api/issue-change-requests/my')
   ok('2i 别人的申请不会混进我的列表',
-    !(mineAdmin.body?.data || []).some(r => r.id === changeId),
-    `admin 条数=${(mineAdmin.body?.data || []).length}`)
+    !(mineAdmin.body?.data?.records || []).some(r => r.id === changeId),
+    `admin 条数=${(mineAdmin.body?.data?.records || []).length}`)
 
   // 2j 撤回
   const withdraw = await api(lisi, 'PUT', `/api/issue-change-requests/${changeId}/withdraw`)
   ok('2j 撤回变更申请', withdraw.status === 200, `status=${withdraw.status} ${withdraw.text.slice(0, 120)}`)
   const mineAfter = await api(lisi, 'GET', '/api/issue-change-requests/my')
-  const withdrawn = (mineAfter.body?.data || []).find(r => r.id === changeId)
+  const withdrawn = (mineAfter.body?.data?.records || []).find(r => r.id === changeId)
   ok('2k 撤回后状态变 WITHDRAWN（不是消失）', withdrawn?.status === 'WITHDRAWN', `status=${withdrawn?.status}`)
 
   // 2l 审批申请我的列表（这条早就存在，但菜单里够不着 —— 这里守住接口本身）
