@@ -33,6 +33,9 @@ public class AttachmentService {
     @Value("${mimo.upload.dir:./uploads}")
     private String uploadDir;
 
+    /** 定成绝对路径之后缓存下来（见 {@link #uploadRoot()}） */
+    private volatile java.nio.file.Path uploadRoot;
+
     public AttachmentVO upload(Long issueId, Long uploaderId, MultipartFile file) throws IOException {
         Path dir = Paths.get(uploadDir);
         if (!Files.exists(dir)) Files.createDirectories(dir);
@@ -72,6 +75,42 @@ public class AttachmentService {
     }
 
     /**
+     * 把库里存的 {@code file_path} 还原成磁盘上的真实路径（v2.22.45 / BUG-248）。
+     *
+     * <p>为什么必须有这一步：库里存的是 `Paths.get(uploadDir).resolve(name).toString()`，
+     * 默认 {@code ./uploads} 时**存进去的就是相对路径**（实测：`file_path = ./uploads/3cc8….txt`）。
+     * 后续所有读文件的地方（下载 / 单删 / 按工作项清文件）都是裸的 `Paths.get(filePath)`，
+     * 于是"这条相对路径相对谁"完全取决于**当时的进程工作目录**：
+     * <ul>
+     *   <li>从仓库根启动 jar，文件落在 {@code <repo>/uploads/}；从 {@code backend/} 启动一次，
+     *       文件又会落到 {@code <repo>/backend/uploads/}（这台机器上两个目录都在）。</li>
+     *   <li>换目录启动之后，老附件在下载时找不到、在"彻底删除"时也删不掉 —— 表现为
+     *       "文件下载 404 / 磁盘上留了个删除不掉的文件"，而没人知道该去哪找。</li>
+     * </ul>
+     *
+     * <p>现在的口径：**相对路径一律按上传根目录还原**（只取文件名），绝对路径原样使用；
+     * 根目录本身在第一次使用时定成**绝对路径**（{@code mimo.upload.dir}，默认 {@code ./uploads}，
+     * 想彻底摆脱"跟着启动目录走"就配成绝对路径 —— 这一条写在操作手册里）。
+     * 这样老数据（`./uploads/xxx`）和新数据都能落在同一个根上。
+     */
+    public java.nio.file.Path resolvePath(String filePath) {
+        if (filePath == null || filePath.isBlank()) return null;
+        java.nio.file.Path raw = Paths.get(filePath);
+        if (raw.isAbsolute()) return raw;
+        String name = Paths.get(filePath.replace('\\', '/')).getFileName().toString();
+        return uploadRoot().resolve(name);
+    }
+
+    /** 上传根目录（第一次用的时候定成绝对路径，一个进程里不会变） */
+    private java.nio.file.Path uploadRoot() {
+        if (uploadRoot == null) {
+            uploadRoot = Paths.get(uploadDir).toAbsolutePath().normalize();
+            log.info("附件上传根目录 = {}", uploadRoot);
+        }
+        return uploadRoot;
+    }
+
+    /**
      * 删掉这些工作项的附件**文件**（只动磁盘，不动行）—— v2.22.34 / BUG-225。
      *
      * <p>来历：`IssueService#delete` 一直只删 `attachments` 的行。行没了、文件全留在
@@ -89,7 +128,7 @@ public class AttachmentService {
         for (Attachment a : list) {
             if (a.getFilePath() == null || a.getFilePath().isBlank()) continue;
             try {
-                if (Files.deleteIfExists(Paths.get(a.getFilePath()))) deleted++;
+                if (Files.deleteIfExists(resolvePath(a.getFilePath()))) deleted++;
             } catch (IOException e) {
                 log.warn("删附件文件失败 issueId={} path={}", a.getIssueId(), a.getFilePath(), e);
             }
@@ -101,7 +140,7 @@ public class AttachmentService {
         Attachment attachment = attachmentMapper.selectById(id);
         if (attachment == null) throw new BusinessException(ResultCode.NOT_FOUND);
         try {
-            Files.deleteIfExists(Paths.get(attachment.getFilePath()));
+            Files.deleteIfExists(resolvePath(attachment.getFilePath()));
         } catch (IOException e) { log.error("删除附件文件失败, path={}", attachment.getFilePath(), e); }
         attachmentMapper.deleteById(id);
     }

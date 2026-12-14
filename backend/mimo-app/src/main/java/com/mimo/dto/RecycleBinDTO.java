@@ -70,6 +70,13 @@ public final class RecycleBinDTO {
         /** 一起被还原的工作项 / 迭代数（删项目时被带走的那些） */
         private int restoredIssues;
         private int restoredSprints;
+        /**
+         * 跟着一起回来的从属记录条数（评论 / 附件 / 版本 / 变更申请 / 验收 / 标签 / 工时，v2.22.45）。
+         *
+         * <p>为什么要有：删卡以前会把子表物理删掉，于是"恢复"出来的是空壳 —— 界面得能说出
+         * "连同 N 条记录一起回来"，而不是只报一句"恢复成功"让人以为讨论和附件都还在。
+         */
+        private int restoredRelated;
     }
 
     /** 便捷构造：让 Service 那边一眼能读出"恢复的是什么" */
@@ -159,6 +166,8 @@ public final class RecycleBinDTO {
         private int removedColumns;
         private int removedMembers;
         private int removedRelated;
+        /** 从磁盘上删掉的附件文件个数（v2.22.45 / BUG-246）：以前只删行，文件永远留在 uploads/ */
+        private int removedFiles;
         /** 清理明细（dry-run 时就是"将要删什么"） */
         private List<PurgePlanItemVO> items;
         /** 中文摘要，直接可以放到提示条里 */
@@ -190,6 +199,8 @@ public final class RecycleBinDTO {
         private int removedColumns;
         private int removedMembers;
         private int removedRelated;
+        /** 从磁盘上删掉的附件文件个数（v2.22.45 / BUG-246）：以前只删行，文件永远留在 uploads/ */
+        private int removedFiles;
     }
 
     /** 彻底删除的结果：删干净了什么，逐项列出来 */
@@ -203,5 +214,7 @@ public final class RecycleBinDTO {
         private int removedColumns;
         private int removedMembers;
         private int removedRelated;
+        /** 从磁盘上删掉的附件文件个数（v2.22.45 / BUG-246）：以前只删行，文件永远留在 uploads/ */
+        private int removedFiles;
     }
 }

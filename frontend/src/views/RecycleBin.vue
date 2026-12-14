@@ -31,7 +31,9 @@
           </span>
           <span class="policy-actions">
             <el-button v-if="canManage" size="small" text @click="openPlan">看清理计划</el-button>
-            <el-button v-if="canManage && policy.autoPurgeEnabled" size="small" text @click="openLedger">
+            <!-- v2.22.45（BUG-249）：手动彻底删除现在也会写一行台账，所以入口不能只在"自动清理开着"时出现，
+                 否则用户手动删掉的东西在台账里永远看不到（而这一页写着"什么时候真删了都在这儿"） -->
+            <el-button v-if="canManage" size="small" text @click="openLedger">
               清理台账
             </el-button>
             <el-button v-if="canRunPurge" size="small" type="danger" plain @click="onRunPurge">
@@ -194,7 +196,8 @@
               </div>
               <div v-else class="row-sub">还没清</div>
               <div class="row-sub">
-                工作项 {{ row.removedIssues }} · 迭代 {{ row.removedSprints }} · 从属 {{ row.removedRelated }}
+                工作项 {{ row.removedIssues }} · 迭代 {{ row.removedSprints }} · 从属 {{ row.removedRelated }} ·
+          文件 {{ row.removedFiles }}
               </div>
             </template>
           </el-table-column>
@@ -443,6 +446,9 @@ async function onRestore(row: RecycleItem) {
     const parts = [`已恢复「${res.data.name}」`]
     if (res.data.restoredIssues) parts.push(`工作项 ${res.data.restoredIssues} 个`)
     if (res.data.restoredSprints) parts.push(`迭代 ${res.data.restoredSprints} 个`)
+    // v2.22.45：删卡不再把评论/附件/版本/变更申请/验收记录物理删掉，所以恢复时要说清
+    // "连同 N 条记录一起回来" —— 只报一句"恢复成功"会让人以为讨论和附件早就没了
+    if (res.data.restoredRelated) parts.push(`连同从属记录 ${res.data.restoredRelated} 条一起回来`)
     ElMessage.success(parts.join('，'))
     await load()
   } finally {
@@ -454,7 +460,7 @@ async function onPurge(row: RecycleItem) {
   try {
     await ElMessageBox.confirm(
       `彻底删除「${row.name}」？\n这一步不可恢复：它的从属数据（评论、附件、版本、快照等）会一起被物理删除，` +
-        '数据库里不会再有这条记录。',
+        '附件文件也会从磁盘上删掉，数据库和磁盘上都不会再有这条记录。',
       '彻底删除',
       { confirmButtonText: '彻底删除', cancelButtonText: '取消', type: 'warning' }
     )
@@ -471,6 +477,8 @@ async function onPurge(row: RecycleItem) {
     if (d.removedColumns) parts.push(`看板列 ${d.removedColumns} 个`)
     if (d.removedMembers) parts.push(`成员 ${d.removedMembers} 条`)
     if (d.removedRelated) parts.push(`从属记录 ${d.removedRelated} 条`)
+    // v2.22.45（BUG-246）：以前这里只删行不删文件 —— 数字里必须能看到磁盘上到底清没清
+    if (d.removedFiles) parts.push(`磁盘文件 ${d.removedFiles} 个`)
     ElMessage.success(parts.join('，'))
     await load()
   } finally {

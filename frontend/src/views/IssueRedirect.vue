@@ -11,6 +11,7 @@
       <p class="issue-redirect__text">{{ message }}</p>
       <div class="issue-redirect__actions">
         <el-button type="primary" @click="router.push('/')">回工作台</el-button>
+        <el-button v-if="mayBeInRecycleBin" @click="router.push('/recycle-bin')">去回收站看看</el-button>
         <el-button @click="router.push('/projects')">去项目列表</el-button>
       </div>
     </div>
@@ -37,6 +38,11 @@ const route = useRoute()
 const router = useRouter()
 
 const state = ref<'loading' | 'error'>('loading')
+/**
+ * v2.22.45：404 不等于"从来没存在过" —— 删卡只是打墓碑，它可能正躺在回收站里。
+ * 以前这里只说"工作项不存在，或者已经被删除"，从通知/收藏点进来的人就走到死路了。
+ */
+const mayBeInRecycleBin = ref(false)
 const message = ref('')
 
 onMounted(async () => {
@@ -66,9 +72,13 @@ onMounted(async () => {
   } catch (e: any) {
     state.value = 'error'
     // 后端对"无权访问"返回 403，对不存在返回 404 —— 都给出可执行的下一步，而不是白屏
-    message.value = e?.response?.status === 403
-      ? '你没有这个工作项的访问权限，请联系项目管理员'
-      : '工作项不存在，或者已经被删除'
+    if (e?.response?.status === 403) {
+      message.value = '你没有这个工作项的访问权限，请联系项目管理员'
+      return
+    }
+    // 404 有两种：真的没有这张卡 / 它被删进了回收站（可恢复）。别把两种都说成"不存在"。
+    mayBeInRecycleBin.value = true
+    message.value = '找不到这张工作项。如果它刚被删过，可能还在「回收站」里 —— 那里可以把它恢复回来'
   }
 })
 </script>

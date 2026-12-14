@@ -176,6 +176,7 @@ public class RecycleBinPurgeService {
             vo.setRemovedColumns(nz(l.getRemovedColumns()));
             vo.setRemovedMembers(nz(l.getRemovedMembers()));
             vo.setRemovedRelated(nz(l.getRemovedRelated()));
+            vo.setRemovedFiles(nz(l.getRemovedFiles()));
             vos.add(vo);
         }
         Page<RecycleBinDTO.PurgeLedgerVO> out = new Page<>(page, size);
@@ -236,6 +237,7 @@ public class RecycleBinPurgeService {
         int columns = 0;
         int members = 0;
         int related = 0;
+        int files = 0;
 
         // ── 阶段一：提醒（到期前 noticeDays 天内、还没提醒过的）──
         for (Item it : itemsToNotice(now, days)) {
@@ -283,6 +285,7 @@ public class RecycleBinPurgeService {
             ledger.setRemovedColumns(r.getRemovedColumns());
             ledger.setRemovedMembers(r.getRemovedMembers());
             ledger.setRemovedRelated(r.getRemovedRelated());
+            ledger.setRemovedFiles(r.getRemovedFiles());
             if (ledger.getNoticedAt() == null) {
                 ledger.setNoticedAt(now);
                 ledger.setNoticeReason("清理时才知道要删（补记，未提前通知）");
@@ -294,6 +297,7 @@ public class RecycleBinPurgeService {
             columns += r.getRemovedColumns();
             members += r.getRemovedMembers();
             related += r.getRemovedRelated();
+            files += r.getRemovedFiles();
             notifyOwner(it, "RECYCLE_PURGED",
                     "「" + it.name + "」已被彻底删除",
                     "它在回收站里放满了 " + days + " 天，已经按保留期策略彻底删除，数据不可恢复。"
@@ -308,6 +312,7 @@ public class RecycleBinPurgeService {
         result.setRemovedColumns(columns);
         result.setRemovedMembers(members);
         result.setRemovedRelated(related);
+        result.setRemovedFiles(files);
         result.setItems(plan);
         result.setSummary(summaryOf(result, days));
 
@@ -327,7 +332,8 @@ public class RecycleBinPurgeService {
         return who + "完成（保留 " + days + " 天）：提醒 " + r.getNoticed() + " 条、彻底删除 " + r.getPurged()
                 + " 条、跳过 " + r.getSkipped() + " 条；连带删掉工作项 " + r.getRemovedIssues()
                 + " 个、迭代 " + r.getRemovedSprints() + " 个、看板列 " + r.getRemovedColumns()
-                + " 个、成员 " + r.getRemovedMembers() + " 条、从属记录 " + r.getRemovedRelated() + " 条";
+                + " 个、成员 " + r.getRemovedMembers() + " 条、从属记录 " + r.getRemovedRelated()
+                + " 条、磁盘文件 " + r.getRemovedFiles() + " 个";
     }
 
     // ══════════════════════════ 内部 ══════════════════════════

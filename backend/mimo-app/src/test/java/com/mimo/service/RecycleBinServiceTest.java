@@ -15,6 +15,7 @@ import com.mimo.mapper.UserMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -51,13 +52,17 @@ class RecycleBinServiceTest {
     @Mock private AccessControlService accessControlService;
     @Mock private ActivityLogService activityLogService;
     @Mock private NotificationService notificationService;
+    @Mock private AttachmentService attachmentService;
+    @Mock private com.mimo.mapper.NotificationMapper notificationMapper;
+    @Mock private com.mimo.mapper.RecyclePurgeLedgerMapper ledgerMapper;
 
     private RecycleBinService service;
 
     @BeforeEach
     void setUp() {
         service = new RecycleBinService(recycleBinMapper, projectMapper, teamMapper, userMapper,
-                accessControlService, activityLogService, notificationService);
+                accessControlService, activityLogService, notificationService,
+                attachmentService, notificationMapper, ledgerMapper);
         ReflectionTestUtils.setField(service, "retentionDays", 30);
     }
 
@@ -99,6 +104,95 @@ class RecycleBinServiceTest {
     }
 
     // ═════════════════ 列表 ═════════════════
+
+    // ═══════════ 彻底删除 / 恢复的"连带关系"（v2.22.45 / BUG-245~246）═══════════
+
+    private Issue deletedIssue(Long id, String title) {
+        Issue i = new Issue();
+        i.setId(id);
+        i.setTitle(title);
+        i.setIssueKey("DD-" + id);
+        i.setProjectId(806L);
+        i.setDeleted(1);
+        i.setDeletedAt(LocalDateTime.now());
+        return i;
+    }
+
+    @Test
+    void 彻底删除一张卡会连磁盘文件一起清_并把个数报出来() {
+        when(recycleBinMapper.selectDeletedIssue(13362L)).thenReturn(deletedIssue(13362L, "带附件的卡"));
+        // 项目负责人（自己项目的东西）
+        when(projectMapper.selectById(806L)).thenReturn(project(806L, "老项目", "OLD806", 101L, 7L));
+        when(accessControlService.isSystemAdmin(7L)).thenReturn(true);
+        when(attachmentService.deleteFilesByIssues(List.of(13362L))).thenReturn(2);
+
+        RecycleBinDTO.PurgeResult r = service.purge("ISSUE", 13362L, 7L);
+
+        assertThat(r.getRemovedFiles()).isEqualTo(2);
+        verify(attachmentService).deleteFilesByIssues(List.of(13362L));
+        verify(recycleBinMapper).hardDeleteIssue(13362L);
+    }
+
+    @Test
+    void 彻底删除一张卡会把指向它的通知一起清_并记进从属记录() {
+        when(recycleBinMapper.selectDeletedIssue(13362L)).thenReturn(deletedIssue(13362L, "有通知的卡"));
+        when(projectMapper.selectById(806L)).thenReturn(project(806L, "老项目", "OLD806", 101L, 7L));
+        when(accessControlService.isSystemAdmin(7L)).thenReturn(true);
+        when(notificationMapper.delete(any())).thenReturn(3);
+
+        RecycleBinDTO.PurgeResult r = service.purge("ISSUE", 13362L, 7L);
+
+        assertThat(r.getRemovedRelated()).isEqualTo(3);
+        verify(notificationMapper).delete(any());
+    }
+
+    @Test
+    void 彻底删除项目时先取出项目下的卡_再按它们清磁盘文件() {
+        when(recycleBinMapper.selectDeletedProject(638L)).thenReturn(deletedProject(638L, LocalDateTime.now(), 1L));
+        when(accessControlService.isSystemAdmin(1L)).thenReturn(true);
+        when(recycleBinMapper.issueIdsOfProject(638L)).thenReturn(List.of(11L, 12L));
+        when(attachmentService.deleteFilesByIssues(List.of(11L, 12L))).thenReturn(5);
+
+        RecycleBinDTO.PurgeResult r = service.purge("PROJECT", 638L, 1L);
+
+        assertThat(r.getRemovedFiles()).isEqualTo(5);
+        verify(attachmentService).deleteFilesByIssues(List.of(11L, 12L));
+    }
+
+    @Test
+    void 手动彻底删除也要在台账里留一行_并且记下删了几个文件() {
+        when(recycleBinMapper.selectDeletedIssue(13362L)).thenReturn(deletedIssue(13362L, "手动删的卡"));
+        when(projectMapper.selectById(806L)).thenReturn(project(806L, "老项目", "OLD806", 101L, 7L));
+        when(accessControlService.isSystemAdmin(7L)).thenReturn(true);
+        when(attachmentService.deleteFilesByIssues(List.of(13362L))).thenReturn(4);
+
+        service.purge("ISSUE", 13362L, 7L);
+
+        ArgumentCaptor<com.mimo.entity.RecyclePurgeLedger> captor =
+                ArgumentCaptor.forClass(com.mimo.entity.RecyclePurgeLedger.class);
+        verify(ledgerMapper).insert(captor.capture());
+        com.mimo.entity.RecyclePurgeLedger row = captor.getValue();
+        assertThat(row.getPurgedAt()).isNotNull();
+        assertThat(row.getTriggerType()).isEqualTo("MANUAL");
+        assertThat(row.getRemovedFiles()).isEqualTo(4);
+        assertThat(row.getTargetId()).isEqualTo(13362L);
+        // 手动删的没有提前提醒，得在台账里说清，不能让它看起来像"提醒过"
+        assertThat(row.getNoticeReason()).contains("手动");
+    }
+
+    @Test
+    void 恢复一张卡会说清连同多少条记录一起回来() {
+        when(recycleBinMapper.selectDeletedIssue(13362L)).thenReturn(deletedIssue(13362L, "有历史的卡"));
+        when(projectMapper.selectById(806L)).thenReturn(project(806L, "老项目", "OLD806", 101L, 7L));
+        when(recycleBinMapper.relatedRecordsOfIssue(13362L)).thenReturn(17);
+        when(recycleBinMapper.restoreIssueRow(13362L)).thenReturn(1);
+
+        RecycleBinDTO.RestoreResult r = service.restore("ISSUE", 13362L, 7L);
+
+        assertThat(r.getRestoredRelated()).isEqualTo(17);
+        // 数出来的必须是恢复**之前**的现场（恢复只是清墓碑，行一直都在）
+        verify(recycleBinMapper).relatedRecordsOfIssue(13362L);
+    }
 
     @Test
     void 删掉的项目不是消失了_它在回收站里等着() {

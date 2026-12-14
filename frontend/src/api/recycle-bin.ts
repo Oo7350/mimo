@@ -39,6 +39,8 @@ export interface RestoreResult {
   name: string;
   restoredIssues: number;
   restoredSprints: number;
+  /** 跟着一起回来的从属记录条数（评论 / 附件 / 版本 / 变更申请 / 验收 / 标签 / 工时，v2.22.45） */
+  restoredRelated: number;
 }
 
 export interface PurgeResult {
@@ -50,6 +52,8 @@ export interface PurgeResult {
   removedColumns: number;
   removedMembers: number;
   removedRelated: number;
+  /** 那次彻底删除从磁盘上删掉的附件文件个数（v2.22.45） */
+  removedFiles: number;
 }
 
 export function listRecycleBin(params: {
@@ -110,6 +114,7 @@ export interface PurgeRunResult {
   removedColumns: number;
   removedMembers: number;
   removedRelated: number;
+  removedFiles: number;
   items: PurgePlanItem[];
   summary: string;
 }
@@ -130,6 +135,7 @@ export interface PurgeLedgerRow {
   removedColumns: number;
   removedMembers: number;
   removedRelated: number;
+  removedFiles: number;
 }
 
 /** 策略：清理开没开、保留几天、下次什么时候跑（界面必须按它说话） */

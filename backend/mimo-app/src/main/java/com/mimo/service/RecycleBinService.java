@@ -65,6 +65,18 @@ public class RecycleBinService {
     private final AccessControlService accessControlService;
     private final ActivityLogService activityLogService;
     private final NotificationService notificationService;
+    /** v2.22.45：彻底删除时要连磁盘文件一起清（附件行删了、文件还在 uploads/ 里是最典型的泄漏） */
+    private final AttachmentService attachmentService;
+    /** v2.22.45：彻底删除后，指向它的站内通知也该一起清（点开只会落到"不存在"） */
+    private final com.mimo.mapper.NotificationMapper notificationMapper;
+    /**
+     * v2.22.45（BUG-249）：手动彻底删除也要写一行台账。
+     *
+     * <p>台账抽屉上写着「什么时候提醒过、什么时候真删了、删掉多少行，都在这儿」，
+     * 清理那列还会区分「自动 / 手动」—— 但只有定时清理那条路写台账，
+     * 用户在回收站里点"彻底删除"是**查不到**的。要么台账别这么说，要么补上。
+     */
+    private final com.mimo.mapper.RecyclePurgeLedgerMapper ledgerMapper;
 
     /** 保留期只用来算"还剩几天"，**不做自动清理**（做了才写，没做就不写）。 */
     @Value("${mimo.recycle-bin.retention-days:30}")
@@ -169,13 +181,18 @@ public class RecycleBinService {
         sprints += recycleBinMapper.restoreLegacySprints(id);
         RowCaches.invalidateAll();
 
+        int related = recycleBinMapper.relatedRecordsOfProject(id);
         audit(me, "PROJECT", id, "RESTORE",
-                "从回收站恢复项目：" + nameOf(p) + "（一起还原工作项 " + issues + " 个、迭代 " + sprints + " 个）");
+                "从回收站恢复项目：" + nameOf(p) + "（一起还原工作项 " + issues + " 个、迭代 " + sprints
+                        + " 个、从属记录 " + related + " 条）");
         notify(p.getOwnerId(), "PROJECT_RESTORED", "项目已从回收站恢复",
-                "「" + nameOf(p) + "」已经从回收站恢复，工作项 " + issues + " 个、迭代 " + sprints + " 个一起回来了。",
+                "「" + nameOf(p) + "」已经从回收站恢复，工作项 " + issues + " 个、迭代 " + sprints
+                        + " 个、从属记录 " + related + " 条一起回来了。",
                 id, "PROJECT");
 
-        return RecycleBinDTO.RestoreResults.project(id, nameOf(p), issues, sprints);
+        RecycleBinDTO.RestoreResult result = RecycleBinDTO.RestoreResults.project(id, nameOf(p), issues, sprints);
+        result.setRestoredRelated(related);
+        return result;
     }
 
     private RecycleBinDTO.RestoreResult restoreSprint(Long id, Long me) {
@@ -212,14 +229,19 @@ public class RecycleBinService {
                     "这张卡所属的项目还在回收站里。先恢复项目，它名下的卡会一起回来");
         }
         requireScope(p.getTeamId(), p.getOwnerId(), me, "恢复");
+        // v2.22.45：先把"跟着一起回来"的条数数出来（删卡不再硬删子表，所以这里数到的就是真数）
+        int related = recycleBinMapper.relatedRecordsOfIssue(id);
         int rows = recycleBinMapper.restoreIssueRow(id);
         if (rows == 0) {
             throw new BusinessException(ResultCode.CONFLICT, "这张卡不在回收站里（可能刚被恢复过）");
         }
         RowCaches.invalidateAll();
         audit(me, "ISSUE", id, "RESTORE",
-                "从回收站恢复工作项：" + issueKeyOf(i) + "「" + i.getTitle() + "」");
-        return RecycleBinDTO.RestoreResults.issue(id, i.getTitle());
+                "从回收站恢复工作项：" + issueKeyOf(i) + "「" + i.getTitle() + "」（连同从属记录 "
+                        + related + " 条）");
+        RecycleBinDTO.RestoreResult result = RecycleBinDTO.RestoreResults.issue(id, i.getTitle());
+        result.setRestoredRelated(related);
+        return result;
     }
 
     // ══════════════════════════ 彻底删除 ══════════════════════════
@@ -233,9 +255,13 @@ public class RecycleBinService {
     @Transactional
     public RecycleBinDTO.PurgeResult purge(String type, Long id, Long me) {
         String t = normalizeType(type);
-        if (TYPE_PROJECT.equals(t)) return purgeProject(id, me, true);
-        if (TYPE_SPRINT.equals(t)) return purgeSprint(id, me, true);
-        return purgeIssue(id, me, true);
+        RecycleBinDTO.PurgeResult r;
+        if (TYPE_PROJECT.equals(t)) r = purgeProject(id, me, true);
+        else if (TYPE_SPRINT.equals(t)) r = purgeSprint(id, me, true);
+        else r = purgeIssue(id, me, true);
+        // v2.22.45（BUG-249）：手动删的也要留痕 —— 否则台账里永远只有定时任务删的那些
+        writeManualLedger(r, me);
+        return r;
     }
 
     /**
@@ -265,10 +291,20 @@ public class RecycleBinService {
         }
         if (enforce) requirePurgeScope(p.getTeamId(), me);
 
+        // v2.22.45（BUG-246）：删行之前先把 issueId 取出来 —— 附件文件在磁盘上，只能按 issueId 找。
+        // 以前这里只按表删行，文件永远留在 uploads/（实测：删干净之后磁盘上还有文件）。
+        List<Long> issueIds = recycleBinMapper.issueIdsOfProject(id);
+        int files = attachmentService.deleteFilesByIssues(issueIds);
+
         int related = 0;
         for (String table : ISSUE_CHILD_TABLES) {
             related += recycleBinMapper.hardDeleteIssueChildren(table, id);
         }
+        // 指向这些卡的站内通知也一起清：卡没了，通知点开只会落到"不存在"
+        related += clearIssueNotifications(issueIds);
+        related += notificationMapper.delete(new LambdaQueryWrapper<com.mimo.entity.Notification>()
+                .eq(com.mimo.entity.Notification::getRelatedType, "PROJECT")
+                .eq(com.mimo.entity.Notification::getRelatedId, id));
         int issues = recycleBinMapper.hardDeleteIssuesOfProject(id);
         int sprints = recycleBinMapper.hardDeleteSprintsOfProject(id);
         // 迭代的快照表是按 sprint_id 的，先按项目名下的迭代清
@@ -283,7 +319,8 @@ public class RecycleBinService {
 
         audit(me, "PROJECT", id, "PURGE",
                 "彻底删除项目：" + nameOf(p) + "（工作项 " + issues + " 个、迭代 " + sprints
-                        + " 个、看板列 " + columns + " 个、成员 " + members + " 条、从属记录 " + related + " 条）");
+                        + " 个、看板列 " + columns + " 个、成员 " + members + " 条、从属记录 " + related
+                        + " 条、磁盘文件 " + files + " 个）");
 
         RecycleBinDTO.PurgeResult r = new RecycleBinDTO.PurgeResult();
         r.setType(TYPE_PROJECT);
@@ -294,6 +331,7 @@ public class RecycleBinService {
         r.setRemovedColumns(columns);
         r.setRemovedMembers(members);
         r.setRemovedRelated(related);
+        r.setRemovedFiles(files);
         return r;
     }
 
@@ -326,21 +364,72 @@ public class RecycleBinService {
         }
         if (enforce) requirePurgeScope(projectTeamOf(i.getProjectId()), me);
 
+        // v2.22.45（BUG-246）：附件文件在磁盘上，只能按 issueId 找 —— 先删文件，再删行。
+        int files = attachmentService.deleteFilesByIssues(List.of(id));
+
         int related = 0;
         for (String table : ISSUE_CHILD_TABLES) {
             related += recycleBinMapper.hardDeleteChildrenOfIssue(table, id);
         }
+        // v2.22.45：删卡不再顺手删通知（那样"恢复"回来就没了），所以改从这里清 ——
+        // 彻底删除之后这些通知点开只会落到"不存在"，留着就是垃圾。
+        related += clearIssueNotifications(List.of(id));
         recycleBinMapper.hardDeleteIssue(id);
         RowCaches.invalidateAll();
 
         audit(me, "ISSUE", id, "PURGE",
-                "彻底删除工作项：" + issueKeyOf(i) + "「" + i.getTitle() + "」（连带从属记录 " + related + " 条）");
+                "彻底删除工作项：" + issueKeyOf(i) + "「" + i.getTitle() + "」（连带从属记录 " + related
+                        + " 条、磁盘文件 " + files + " 个）");
         RecycleBinDTO.PurgeResult r = new RecycleBinDTO.PurgeResult();
         r.setType(TYPE_ISSUE);
         r.setId(id);
         r.setName(i.getTitle());
         r.setRemovedRelated(related);
+        r.setRemovedFiles(files);
         return r;
+    }
+
+    /**
+     * 手动彻底删除补一行台账（有就更新，没有就新建）。
+     *
+     * <p>为什么 upsert：这条墓碑可能已经被"提醒"阶段写过一行（`noticedAt` 那条），
+     * 那时该更新它而不是再插一行 —— 一张墓碑在台账里应该只有一行。
+     */
+    private void writeManualLedger(RecycleBinDTO.PurgeResult r, Long me) {
+        if (r == null || r.getType() == null || r.getId() == null) return;
+        LocalDateTime now = LocalDateTime.now();
+        com.mimo.entity.RecyclePurgeLedger row = ledgerMapper.selectOne(
+                new LambdaQueryWrapper<com.mimo.entity.RecyclePurgeLedger>()
+                        .eq(com.mimo.entity.RecyclePurgeLedger::getTargetType, r.getType())
+                        .eq(com.mimo.entity.RecyclePurgeLedger::getTargetId, r.getId()));
+        if (row == null) {
+            row = new com.mimo.entity.RecyclePurgeLedger();
+            row.setTargetType(r.getType());
+            row.setTargetId(r.getId());
+            row.setTargetName(r.getName());
+            row.setNoticedAt(now);
+            row.setNoticeReason("手动彻底删除（没有提前提醒）");
+            row.setDeletedAt(now);
+        }
+        row.setPurgedAt(now);
+        row.setTriggerType("MANUAL");
+        row.setOperatorId(me);
+        row.setRemovedIssues(r.getRemovedIssues());
+        row.setRemovedSprints(r.getRemovedSprints());
+        row.setRemovedColumns(r.getRemovedColumns());
+        row.setRemovedMembers(r.getRemovedMembers());
+        row.setRemovedRelated(r.getRemovedRelated());
+        row.setRemovedFiles(r.getRemovedFiles());
+        if (row.getId() == null) ledgerMapper.insert(row);
+        else ledgerMapper.updateById(row);
+    }
+
+    /** 清掉指向这些工作项的站内通知（彻底删除时用；删卡时不删，否则恢复回来就少了通知） */
+    private int clearIssueNotifications(List<Long> issueIds) {
+        if (issueIds == null || issueIds.isEmpty()) return 0;
+        return notificationMapper.delete(new LambdaQueryWrapper<com.mimo.entity.Notification>()
+                .eq(com.mimo.entity.Notification::getRelatedType, "ISSUE")
+                .in(com.mimo.entity.Notification::getRelatedId, issueIds));
     }
 
     // ══════════════════════════ 内部 ══════════════════════════

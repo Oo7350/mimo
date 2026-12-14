@@ -211,13 +211,19 @@ async function main() {
   await api(admin, 'PUT', `/api/issue-change-requests/${r6Id}/reject`, { note: '不做' })
   const del = await api(admin, 'DELETE', `/api/issues/${i2.id}`)
   ok('把那张卡删了（软删）', del.status === 200, `status=${del.status}`)
-  // 实测：删卡片会把这张卡的变更申请一起物理删掉（`IssueService#delete`），回收站恢复也救不回来 ——
-  // 所以这里只能如实说"不存在了"，而不是假装"暂时拿不到"。
+  // v2.22.45（BUG-245）之后口径变了：删卡**不再**把这卡身上的申请/评论/附件物理删掉
+  // （否则"恢复"出来的卡就没有审批经过了）。所以这里能查到的是一条"卡在墓碑里"的 404：
+  // 不是"这条申请不存在"，而是"它那张卡被删了 —— 去回收站恢复就能接着提"。
   const d6 = await draft(r6Id)
-  ok('工作项删掉后那条申请也真的没了 → 404', d6.status === 404, `status=${d6.status}`)
-  ok('并且如实说明"跟着一起删掉了"（不是"暂时拿不到"）',
-    (d6.body?.message || '').includes('不存在') && (d6.body?.message || '').includes('工作项被删'),
+  ok('工作项在墓碑里时草稿接口 404（不给一份指向已删卡的草稿）', d6.status === 404, `status=${d6.status}`)
+  ok('并说清不是"申请没了"，而是"卡被删了、先去回收站恢复"',
+    (d6.body?.message || '').includes('工作项') && (d6.body?.message || '').includes('回收站'),
     `message=${d6.body?.message}`)
+  // 恢复那张卡之后，这条申请连同草稿都还在 —— 这就是"删卡没砍数据"的正向证据
+  const restoreIssue = await api(admin, 'POST', `/api/recycle-bin/ISSUE/${i2.id}/restore`)
+  ok('把那张卡从回收站恢复回来', restoreIssue.status === 200, `status=${restoreIssue.status}`)
+  const d6b = await draft(r6Id)
+  ok('恢复之后草稿又能拿到了（申请没被删掉过）', d6b.status === 200, `status=${d6b.status}`)
 
   await api(admin, 'DELETE', `/api/projects/${projectId}/members/${n.id}`)
   const dAsOutsider = await draft(r1Id, n.token)

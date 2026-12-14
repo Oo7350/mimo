@@ -58,7 +58,9 @@ public class AttachmentController {
             throw new BusinessException(ResultCode.NOT_FOUND, "附件不存在");
         }
         projectAccessService.requireIssue(attachment.getIssueId(), userId);
-        Path path = Paths.get(attachment.getFilePath());
+        // v2.22.45（BUG-248）：用同一把尺子解析路径 —— 以前这里也是裸的 `Paths.get(相对路径)`，
+        // 换个工作目录启动后端，老附件就再也下载不下来了。
+        Path path = attachmentService.resolvePath(attachment.getFilePath());
         Resource resource = new FileSystemResource(path);
         // v2.22.34 / BUG-224：文件名里有中文时，原写法（只塞 filename="..."）会让整个头被容器丢掉，
         // 前端只能退回 "file"（没有扩展名）。改成 RFC 5987 的 filename* + ASCII 兜底。

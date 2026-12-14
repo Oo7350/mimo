@@ -28,9 +28,6 @@ public class IssueService {
 
     private final IssueMapper issueMapper;
     private final IssueLabelMapper issueLabelMapper;
-    private final CommentMapper commentMapper;
-    private final AttachmentMapper attachmentMapper;
-    private final AttachmentService attachmentService;
     private final BoardColumnMapper boardColumnMapper;
     private final ProjectMapper projectMapper;
     private final ProjectMemberMapper projectMemberMapper;
@@ -39,11 +36,7 @@ public class IssueService {
     private final ActivityLogService activityLogService;
     private final NotificationService notificationService;
     private final WebSocketService webSocketService;
-    private final NotificationMapper notificationMapper;
     private final IssueVersionService issueVersionService;
-    private final IssueVersionMapper issueVersionMapper;
-    private final IssueChangeRequestMapper issueChangeRequestMapper;
-    private final IssueReviewMapper issueReviewMapper;
     private final ObjectMapper objectMapper;
     private final IssueKeyAllocator issueKeyAllocator;
 
@@ -521,51 +514,28 @@ public class IssueService {
                 .set("deleted_at", java.time.LocalDateTime.now())
                 .set("deleted_by", operatorId));
 
-        // 清理关联数据：评论、附件、标签
-        try {
-            commentMapper.delete(new LambdaQueryWrapper<com.mimo.entity.Comment>()
-                .eq(com.mimo.entity.Comment::getIssueId, issueId));
-        } catch (Exception e) { log.error("删除任务{}关联评论失败", issueId, e); }
-
-        try {
-            // v2.22.34 / BUG-225：先删磁盘文件再删行。以前只删行 —— 文件永远留在 uploads/ 里，
-            // 用户以为"任务删了附件也没了"，服务器上其实还躺着一份。
-            attachmentService.deleteFilesByIssues(java.util.Collections.singletonList(issueId));
-            attachmentMapper.delete(new LambdaQueryWrapper<com.mimo.entity.Attachment>()
-                .eq(com.mimo.entity.Attachment::getIssueId, issueId));
-        } catch (Exception e) { log.error("删除任务{}关联附件失败", issueId, e); }
-
-        try {
-            issueLabelMapper.delete(new LambdaQueryWrapper<IssueLabel>()
-                .eq(IssueLabel::getIssueId, issueId));
-        } catch (Exception e) { log.error("删除任务{}关联标签失败", issueId, e); }
-
-        try {
-            issueVersionMapper.delete(new LambdaQueryWrapper<IssueVersion>()
-                    .eq(IssueVersion::getIssueId, issueId));
-            issueChangeRequestMapper.delete(new LambdaQueryWrapper<IssueChangeRequest>()
-                    .eq(IssueChangeRequest::getIssueId, issueId));
-            issueReviewMapper.delete(new LambdaQueryWrapper<IssueReview>()
-                    .eq(IssueReview::getIssueId, issueId));
-        } catch (Exception e) { log.error("删除任务{}治理记录失败", issueId, e); }
-
-        // 清理相关通知
-        try {
-            notificationMapper.delete(new LambdaQueryWrapper<Notification>()
-                .eq(Notification::getRelatedId, issueId)
-                .eq(Notification::getRelatedType, "ISSUE"));
-        } catch (Exception e) { log.error("删除任务{}关联通知失败", issueId, e); }
-
-        // 处理子任务：将子任务的 parentId 设为 null
-        try {
-            List<Issue> childIssues = issueMapper.selectList(
-                new LambdaQueryWrapper<Issue>().eq(Issue::getParentId, issueId));
-            for (Issue child : childIssues) {
-                child.setParentId(null);
-                issueMapper.updateById(child);
-                RowCaches.invalidateAll(); // 行缓存：写完就清，别让同一请求里的读拿到旧行
-            }
-        } catch (Exception e) { log.error("处理任务{}的子任务失败", issueId, e); }
+        // v2.22.45（BUG-245）：这里以前把这张卡的**子表全物理删掉** —— 评论、附件（还顺手删了
+        // 磁盘文件）、标签、版本快照、变更申请、验收记录、通知，一个不留；同时"把子任务的
+        // parentId 置空"（那段其实是死代码，见下）。
+        //
+        // 而这段代码的**上一行**才刚写下「（可在回收站恢复）」，界面上删卡的确认框也写着
+        // 「会先落到「回收站」，在那里可以恢复」。实测（measure-2245.py，dev 库）：
+        //   删卡前 评论 1 / 附件 1 / 版本 1 / 变更申请 1 / 验收 1
+        //   删卡后 评论 0 / 附件 0 / 版本 0 / 变更申请 0 / 验收 0
+        //   恢复后 评论 0 / 附件 0 / 版本 0 / 变更申请 0 / 验收 0
+        //   （恢复后那 1 条版本是 `ensureInitialSnapshot` 新生成的 v1，不是原来的历史）
+        // 也就是说「恢复」恢复出来的是一张空壳：讨论、附件、审批经过全没了，用户却以为能撤销。
+        //
+        // 现在改成**只打墓碑**（和 v2.22.41 删项目同一个口径）：卡不可见之后，它名下的这些行
+        // 谁也读不到（所有读路径都先 requireIssue），但**一行都没丢** —— 恢复那一刻它们原样回来。
+        // 真正该删干净的地方是「彻底删除」（RecycleBinPurgeService）：那里才删行、删磁盘文件、删通知。
+        //
+        // 子任务挂靠（BUG-247）：原来那段"把子任务的 parentId 置空"从来没生效过 ——
+        // `updateById` 默认跳过 null 字段（FieldStrategy.NOT_NULL），把 parentId 设成 null 等于
+        // 什么都没做。实测删掉父卡之后 `select id, parent_id from issues`，子任务的 parent_id
+        // 还是父卡 id。现在干脆**不解除**：删卡是可恢复的，挂靠关系跟着卡一起留在墓碑里，
+        // 恢复后子任务就还挂在原来的父卡下；墓碑期间子任务照常在看板上（它自己没删），
+        // 详情里"父任务"那一项会显示「已删除」并指路回收站（前端同步改）。
 
         // 最后删除任务本身（v2.22.19：顺手写下"什么时候删的"）
         // 为什么不用 deleteById：逻辑删除只置 deleted=1，不碰任何时间列，

@@ -50,6 +50,9 @@ public class RecyclePurgeLedger {
     private Integer removedMembers;
     private Integer removedRelated;
 
+    /** 那次彻底删除从磁盘上删掉的附件文件个数（v2.22.45 / BUG-246） */
+    private Integer removedFiles;
+
     /** 手动清理时是谁点的；自动清理留空（= 系统） */
     private Long operatorId;
 

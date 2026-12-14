@@ -57,6 +57,10 @@ deepseek:
 
 mimo:
   upload:
+    # v2.22.45（BUG-248）：相对路径是相对**进程工作目录**的 —— 从不同目录启动会落到不同地方，
+    # 而库里存的 file_path 也是相对形态，于是老附件会"下载 404、彻底删除也删不掉"。
+    # 生产/长期部署请配成绝对路径（如 MIMO_UPLOAD_DIR=/var/lib/mimo/uploads）。
+    # 代码侧已经统一按这个根目录解析（AttachmentService#resolvePath），不再跟着工作目录漂。
     dir: ${MIMO_UPLOAD_DIR:./uploads}
 
   # ---- 实时能力（在线状态 + 跨实例广播）：KNOWN-002 ----

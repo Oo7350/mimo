@@ -2,6 +2,113 @@
 
 记录 Mimo 项目自开发以来遇到并修复的所有 Bug，按版本倒序排列。
 
+## v2.22.45 — 删一张卡，把它身上的历史一起删了（BUG-245~249）(2026-12-14)
+
+> 上一轮补的是"被驳回之后能做什么"。这一轮回到更基础的一件事：**删除**。
+> 界面上删卡的确认框写着「会先落到「回收站」，在那里可以恢复」，`IssueService#delete` 的上一行
+> 也写着「（可在回收站恢复）」—— 但紧接着的那几十行，把这张卡的评论、附件（连磁盘文件一起）、
+> 标签、版本快照、变更申请、验收记录、通知**全部物理删掉**了。
+> 于是"恢复"只能恢复出一张空壳。这不是文案问题，是"删除能不能撤销"这条承诺本身不成立。
+> 顺着这条线还查出四件相关的事：彻底删除不删磁盘文件、不清通知；"把子任务挂靠解除"的代码从来没生效过；
+> 附件路径按进程工作目录解析；手动彻底删除不进清理台账。
+
+### BUG-245 删卡把历史一起物理删了：回收站恢复出来是一张空壳 [High]
+
+- **文件**: `service/IssueService.java`（`delete`）、`service/RecycleBinService.java`（`restoreIssue/restoreProject` +
+  `restoreRelated`）、`mapper/RecycleBinMapper.java`（`relatedRecordsOfIssue/relatedRecordsOfProject`）、
+  `dto/RecycleBinDTO.java`、`frontend/src/{views/RecycleBin.vue,views/IssueRedirect.vue,components/issue/IssueDetailDialog.vue}`、
+  `test/.../service/RecycleBinServiceTest.java`（+5）、`e2e/delete-restore-history.mjs`（新增 55 条）
+- **现象（修前实测，`measure-2245b.py`，dev 库 project 807 / story 13786 / 子任务 13787）**：
+  1. 删卡前：评论 1 / 附件 1 / 版本 1 / 变更申请 1 / 验收 1；
+  2. `DELETE /api/issues/{id}` → 200，UI 提示「可先落到回收站，在那里可以恢复」；
+  3. 删卡后：**五类全部 0**，附件文件也从磁盘上消失了；
+  4. `POST /api/recycle-bin/ISSUE/{id}/restore` → 200，但评论 0 / 附件 0 / 变更申请 0 / 验收 0；
+     版本那一栏显示 1 —— 那是恢复时 `ensureInitialSnapshot` 重新生成的 v1，**不是**原来的历史。
+- **根因**: 删卡实现里有 6 个 try/catch 块，逐个 `delete(wrapper)` 掉子表，并且调
+  `attachmentService.deleteFilesByIssues(...)` 删磁盘文件。写这段时的意图大概是"删干净别留垃圾"，
+  但 v2.22.41 引入回收站之后，"删"变成了"打墓碑"，这段代码没人回头改 —— 承诺（可恢复）
+  和实现（物理删）朝两个方向跑，两边都写着"正确"。
+- **修法**: 删卡**只打墓碑**（与 v2.22.41 删项目同口径）：清空子表删除、清空文件删除，只留
+  审计 + `deleted_at/deleted_by` + 缓存失效 + WS 广播。子表数据"看不见"是因为所有读路径都先
+  `requireIssue`（墓碑行的 `deleted=1` 让它 404），不是因为它被删了。
+  顺带把恢复接口的话说全：恢复时先数一遍"跟着一起回来"的记录条数，回报 `restoredRelated`，
+  界面提示从「已恢复「X」」变成「已恢复「X」，连同从属记录 N 条一起回来」。
+- **验证**: 同一操作序列复测 —— 删卡后五类**仍是 1/1/1/1/1**、附件文件还在；恢复后五类各 1 条、
+  附件能下载出**原来的正文**、变更申请仍是**驳回状态**（审批经过没被抹掉）；`restoredRelated=5`。
+  单元测试把"数的是恢复前的现场"钉住（`verify(relatedRecordsOfIssue)`），探针在真实浏览器与真实
+  库里跑通 55 条断言。
+- **一个必须交代的口径**: 子表不再跟着父卡删，那么"待办/待审/健康度"这些**跨表聚合**会不会把
+  墓碑卡的记录算进去？逐个数过：`IssueReviewService.listPendingForUser`、
+  `IssueChangeRequestService.listPendingForUser`、`DeliveryAnalyticsService.loadPendingReviewIssueIds`、
+  `SprintHealthService.countPendingReviews`、`WorkflowService` 的前置项统计，全部按**活着的 issueId**
+  过滤（`.in(liveIssueIds)` / `issue == null → continue`），所以数字不会虚高。这条也写进了
+  `AGENTS.md`，以后再加聚合要有同样的过滤。
+
+### BUG-246 彻底删除只删行：附件文件永远留在磁盘上，通知也还指着它 [High]
+
+- **文件**: `service/RecycleBinService.java`（`purgeIssue/purgeProject`）、`service/RecycleBinPurgeService.java`、
+  `mapper/RecycleBinMapper.java`（`issueIdsOfProject`）、`db/migration/V39__recycle_purge_ledger_files.sql`、
+  `dto/RecycleBinDTO.java`（`PurgeResult/PurgeRunResult/PurgeLedgerVO.removedFiles`）、
+  `entity/RecyclePurgeLedger.java`、`frontend/src/{api/recycle-bin.ts,views/RecycleBin.vue}`
+- **现象（修前实测）**: 对一张有附件的卡执行 `DELETE /api/recycle-bin/ISSUE/{id}`，
+  返回 200、行删干净了，但**磁盘上的文件还在**；指向它的站内通知也一条没清。
+  项目那条路更明显：`purgeProject` 只按表删行，项目下所有卡的附件文件全部留在 `uploads/` 里。
+- **根因**: 删文件的能力早就有了（`AttachmentService.deleteFilesByIssues`，v2.22.34 为 BUG-225 写的），
+  但它**只被 `IssueService.delete` 调用过** —— 也就是"软删"那条路；真正该彻底清的地方（purge）
+  反而没人调它。软删在删文件、彻底删不删文件，正好和"删除能不能撤销"完全相反。
+- **修法**: 把文件与通知的清理搬到 purge：`purgeIssue` 先 `deleteFilesByIssues(List.of(id))` 再删行；
+  `purgeProject` 先 `issueIdsOfProject(id)` 拿到项目下**所有**（含墓碑）卡的 id，再统一清文件、清行；
+  两处都把"指向这些卡的站内通知"（`related_type='ISSUE' AND related_id IN (...)`）算进 `removedRelated`，
+  项目那条还一并清 `related_type='PROJECT'` 的通知。回报与台账新增 `removedFiles`（V39 给
+  `recycle_purge_ledger` 加了 `removed_files`），界面提示与台账列都写出来：**磁盘上到底清没清，看得见**。
+- **验证**: 实测删除后 `removedFiles=1 / removedRelated=8`（5 条从属行 + 3 条通知），文件消失、
+  通知归零；项目级同样是 `removedFiles=1` 且项目下卡的文件不在了。单元测试把三条路径都钉住
+  （按卡清、按项目清、通知计入条数）。
+
+### BUG-247 删父卡时"把子任务挂靠解除"的那段代码从来没生效过 [Low]
+
+- **文件**: `service/IssueService.java`（`delete`，已删掉那段）、`e2e/delete-restore-history.mjs`
+- **现象**: 删掉父卡之后 `select id, parent_id from issues` 里，子任务的 `parent_id` **还是父卡 id**。
+  注释写着「处理子任务：将子任务的 parentId 设为 null」，实际一行都没改。
+- **根因**: `child.setParentId(null); issueMapper.updateById(child)` —— MyBatis-Plus 的
+  `updateById` 默认 `FieldStrategy.NOT_NULL`，**null 字段直接跳过**，所以这条 update 是空操作。
+  代码看起来对，跑起来什么也没做，而且不会报错。
+- **修法**: 删卡改成"只打墓碑"之后，本就不该解除挂靠 —— 恢复后子任务还在原来父卡下才合理。
+  所以不是把它改对，而是把它**删掉**，并在注释里写清"它以前是死代码、为什么现在也不需要了"。
+  墓碑期间子任务照常在看板上（它自己没删），详情里父任务那一项会显示已删除并指路回收站。
+- **验证**: 探针断言"删卡后子任务的 `parentId` 仍指向那张墓碑卡"，并断言子任务自己的详情仍 200。
+
+### BUG-248 附件路径按"进程工作目录"解析：换个目录启动，老附件就找不到了 [Low]
+
+- **文件**: `service/AttachmentService.java`（`resolvePath/uploadRoot`）、`controller/AttachmentController.java`、
+  `backend/.../application.yml`（`mimo.upload.dir` 注释）
+- **现象**: 库里存的是**相对路径**（`file_path = ./uploads/3cc8….txt`），而下载 / 单删 / 按工作项
+  清文件全都是裸的 `Paths.get(filePath)` —— 相对谁取决于当时的进程工作目录。从仓库根启动 jar，
+  文件落在 `<repo>/uploads/`；从 `backend/` 启动过一次，文件又落到 `<repo>/backend/uploads/`
+  （这台机器上两个目录都在）。换目录启动之后，老附件"下载 404、彻底删除也删不掉"，没人知道该去哪找。
+- **根因**: 路径的"根"没有唯一来源。上传时 `Paths.get(uploadDir).resolve(name).toString()` 存的是
+  相对形态，读取时直接用，两边都没有把根固定下来。
+- **修法**: `AttachmentService.resolvePath(filePath)` 一把尺子：相对路径**只取文件名、按上传根目录还原**，
+  绝对路径原样用；根目录第一次使用时定成绝对路径（`mimo.upload.dir`，默认 `./uploads`）。
+  下载、单删、按工作项清文件三处统一走它。操作手册写明"生产上把 `mimo.upload.dir` 配成绝对路径"。
+- **验证**: 新老数据都能落到同一个根（实测上传后 `resolvePath` 找到文件、删卡后文件仍在、purge 后消失）。
+
+### BUG-249 手动彻底删除不进清理台账（而台账上写着"什么时候真删了都在这儿"）[Medium]
+
+- **文件**: `service/RecycleBinService.java`（`writeManualLedger`）、`frontend/src/views/RecycleBin.vue`
+- **现象**: 回收站抽屉上写着「自动清理不是黑箱：什么时候提醒过、什么时候真删了、删掉多少行，都在这儿」，
+  "清理"那一列还区分「自动 / 手动」—— 但只有定时清理那条路写台账。用户在回收站里对着一条点
+  「彻底删除」，删完在台账里**查不到**；而"清理台账"这个入口本身还被藏在"自动清理已开启"的条件后面，
+  这台默认配置的机器上根本点不开。
+- **根因**: 台账是 v2.22.42 为**自动清理**做的，v2.22.41 的手动彻底删除走的是另一条代码路径，
+  没有人把它们对齐；入口的 `v-if` 也跟着写成了 `policy.autoPurgeEnabled`。
+- **修法**: 手动彻底删除成功后补一行台账（`triggerType=MANUAL`，`operatorId=当前用户`，各计数含
+  `removedFiles`，`noticeReason` 写「手动彻底删除（没有提前提醒）」—— 有就更新、没有就新建，
+  保证一条墓碑只有一行）；入口改成"能管理就能看"，抽屉里"未提醒"的字样本来就说清了没有提前告知。
+- **验证**: 实测手动删完，`recycle_purge_ledger` 里出现 `('ISSUE', 13795, 2, 1, ...)`；探针断言台账里
+  有这一行、`triggerType=MANUAL`、`removedFiles` 有值、`noticeReason` 含「手动」，并在浏览器里
+  打开台账抽屉看到「文件 N」与「手动」。
+
 ## v2.22.44 — 被驳回之后，界面上一个操作都没有（BUG-243~244）(2026-12-14)
 
 > 上一轮把变更申请的"中途"补齐了（提交有人知道、卡住能作废、人走有人收）。
@@ -7933,15 +8040,16 @@ KNOWN-024 剩下的唯一风险是"Windows 上绿、Linux runner 上红"。既�
 | 严重程度 | 数量 |
 |---------|------|
 | Critical | 6 |
-| High | 80 |
-| Medium | 94 |
-| Low | 64 |
-| **已修复（BUG 条目）** | **244** |
+| High | 82 |
+| Medium | 95 |
+| Low | 66 |
+| **已修复（BUG 条目）** | **249** |
 | **已知未修复（KNOWN 条目）** | **0** |
-| **总计** | **244** |
+| **总计** | **249** |
 
 | 版本段 | BUG 条数 |
 |--------|---------|
+| v2.22.45 — 删卡把历史一起物理删了 + 彻底删除不删文件 + 台账漏手动删除（BUG-245~249） (2026-12-14) | 5 |
 | v2.22.44 — 被驳回之后就成死路 + 落地页吞参数（BUG-243~244） (2026-12-14) | 2 |
 | v2.22.43 — 变更申请提完之后没人知道 + 卡住没出路 + 人走了没人收（BUG-241~242） (2026-12-12) | 2 |
 | v2.22.42 — 「还剩 30 天」没人管 + 校验注解是死代码 + 探针关引导是假的（BUG-238~240） (2026-12-12) | 3 |

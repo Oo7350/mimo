@@ -291,6 +291,47 @@ public interface RecycleBinMapper {
         """)
     int restoreLegacySprints(@Param("projectId") Long projectId);
 
+    // ═══════════════════ ⑤b 票据：彻底删除前要按 issueId 清文件 / 恢复后要说清带回了多少 ═══════════════════
+
+    /**
+     * 项目名下**所有**工作项的 id（含墓碑）。
+     *
+     * <p>为什么要有：彻底删除项目时，磁盘上的附件文件是按 issueId 找的 ——
+     * 以前这个循环里只按表删行，文件留在 `uploads/` 里越攒越多（BUG-246）。
+     * 必须在删行**之前**把 id 取出来。
+     */
+    @Select("SELECT id FROM issues WHERE project_id = #{projectId}")
+    List<Long> issueIdsOfProject(@Param("projectId") Long projectId);
+
+    /**
+     * 这张卡名下"跟着它一起回来"的从属记录条数（评论 / 附件 / 版本 / 变更申请 / 验收 / 标签 / 工时）。
+     *
+     * <p>恢复时用它把话说清：不是"恢复了一张卡"，而是"连同 N 条记录一起回来" ——
+     * 数字得是真数，不能编。
+     */
+    @Select("""
+        SELECT (SELECT COUNT(*) FROM comments WHERE issue_id = #{issueId})
+             + (SELECT COUNT(*) FROM attachments WHERE issue_id = #{issueId})
+             + (SELECT COUNT(*) FROM issue_versions WHERE issue_id = #{issueId})
+             + (SELECT COUNT(*) FROM issue_change_requests WHERE issue_id = #{issueId})
+             + (SELECT COUNT(*) FROM issue_reviews WHERE issue_id = #{issueId})
+             + (SELECT COUNT(*) FROM issue_labels WHERE issue_id = #{issueId})
+             + (SELECT COUNT(*) FROM work_logs WHERE issue_id = #{issueId})
+        """)
+    int relatedRecordsOfIssue(@Param("issueId") Long issueId);
+
+    /** 项目名下所有工作项的从属记录条数（含墓碑，口径同上）。 */
+    @Select("""
+        SELECT (SELECT COUNT(*) FROM comments WHERE issue_id IN (SELECT id FROM issues WHERE project_id = #{projectId}))
+             + (SELECT COUNT(*) FROM attachments WHERE issue_id IN (SELECT id FROM issues WHERE project_id = #{projectId}))
+             + (SELECT COUNT(*) FROM issue_versions WHERE issue_id IN (SELECT id FROM issues WHERE project_id = #{projectId}))
+             + (SELECT COUNT(*) FROM issue_change_requests WHERE issue_id IN (SELECT id FROM issues WHERE project_id = #{projectId}))
+             + (SELECT COUNT(*) FROM issue_reviews WHERE issue_id IN (SELECT id FROM issues WHERE project_id = #{projectId}))
+             + (SELECT COUNT(*) FROM issue_labels WHERE issue_id IN (SELECT id FROM issues WHERE project_id = #{projectId}))
+             + (SELECT COUNT(*) FROM work_logs WHERE issue_id IN (SELECT id FROM issues WHERE project_id = #{projectId}))
+        """)
+    int relatedRecordsOfProject(@Param("projectId") Long projectId);
+
     // ═══════════════════ ⑥ 彻底删除（真物理删除） ═══════════════════
 
     @Delete("DELETE FROM issues WHERE project_id = #{projectId}")

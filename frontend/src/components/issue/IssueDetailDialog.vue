@@ -1004,7 +1004,9 @@ async function handleDelete() {
   } catch { return }
   try {
     await deleteIssue(form.id)
-    ElMessage.success("已删除")
+    // v2.22.45：删卡只是打墓碑，评论/附件/版本/变更申请/验收记录都还在 —— 说出来，
+    // 别让人以为"删了就等于历史没了"（以前删除真的会把这些物理删掉，提示却只有两个字）
+    ElMessage.success("已移到回收站：评论、附件、版本历史、变更申请和验收记录都还在，去回收站可以整张恢复")
     emit("update:visible", false)
     emit("updated")
   } catch (e: any) {

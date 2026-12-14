@@ -1,10 +1,24 @@
 # AGENTS.md
 
-> **当前状态（v2.22.44 · 变更申请的出口）**
+> **当前状态（v2.22.45 · 删除真的能撤销）**
 >
-> - 后端单测 **452 项（51 个测试类）**全绿；e2e **18 套 219 检查点 + 21 探针**全绿。
-> - Bug 账 **244 条全修**（Critical 6 / High 80 / Medium 94 / Low 64），**KNOWN 0**；迁移 **38** 个。
-> - **本轮（v2.22.44）**：上一轮补了变更申请的"中途"（通知 / 作废 / 离职联动），这一轮补它的**出口**。
+> - 后端单测 **457 项（51 个测试类）**全绿；e2e **18 套 219 检查点 + 22 探针**全绿。
+> - Bug 账 **249 条全修**（Critical 6 / High 82 / Medium 95 / Low 66），**KNOWN 0**；迁移 **39** 个。
+> - **本轮（v2.22.45）**：上一轮补的是变更申请的"出口"，这一轮回到更基础的一件事 —— **删除**。
+>   界面上删卡的确认框写着「会先落到「回收站」，在那里可以恢复」，`IssueService#delete` 的上一行
+>   也写着「（可在回收站恢复）」，但紧接着几十行把这张卡的评论、附件（连磁盘文件）、标签、版本快照、
+>   变更申请、验收记录、通知**全物理删了**。修前实测（`measure-2245.py`，dev 库 story 13786）：
+>   删卡前 1/1/1/1/1（评论/附件/版本/变更申请/验收），删卡后**五类全 0**、文件也没了；
+>   恢复回来仍是 0（版本那栏的 1 是恢复时新生成的 v1）—— "恢复"恢复的是一张空壳。
+>   修法：删卡**只打墓碑**（与 v2.22.41 删项目同口径），子表一行不动、靠 `requireIssue` 让它看不见；
+>   彻底删除（`RecycleBinService#purge*`）才真删 —— 而且要**先删磁盘文件再删行**，并清掉指向它的通知
+>   （以前只删行，文件永远留在 `uploads/`）；回报与台账新增 `removedFiles`（迁移 `V39`）。
+>   顺带三件同源的事：① "把子任务 parentId 置空"那段是**死代码**（`updateById` 跳过 null），
+>   删掉并改成"不解除挂靠"（可恢复，恢复后子任务还在原父卡下）；② 附件 `file_path` 存相对路径、
+>   读取裸 `Paths.get()` → 换工作目录启动就"下载 404、删也删不掉"，统一走 `AttachmentService#resolvePath`；
+>   ③ 手动彻底删除**不进清理台账**（而台账写着"什么时候真删了都在这儿"），补一行 `MANUAL` 并放开入口。
+>   尺子 `e2e/delete-restore-history.mjs`(55) + `RecycleBinServiceTest` 新增 5 条。见 BUG-245~249。
+> - **上一轮（v2.22.44）**：上一轮补了变更申请的"中途"（通知 / 作废 / 离职联动），这一轮补它的**出口**。
 >   修前实测（`measure-2244.py`）：一条申请被驳回之后，它的 `canApprove/canWithdraw/canVoid`
 >   **全是 false**、`reviewerHint` 是 **null** —— 卡片"操作"那一列是空的；探过的三个草稿端点
 >   （`/draft` `/resubmit-draft` `/copy`）**全 404**。想再提一次只能自己记住当初要改哪几项、
@@ -527,6 +541,26 @@ python tools/check-icons.py && node tools/icon-bbox.mjs                         
 - 提交信息里要能看到"文档改了哪些"，方便下一轮只看 `git log` 就知道该翻哪个文件。
 
 ## Decision Log（为什么不这么做）
+
+### 删除 = 打墓碑；彻底删除才删东西（v2.22.45）
+
+- **删卡只打墓碑，一行子表都不碰**：评论、附件、标签、版本、变更申请、验收记录、通知都留在原地。
+  "看不见"由 `requireIssue` 保证（墓碑行 `deleted=1`），不是靠删数据。
+  理由：界面承诺"可以从回收站恢复"，那么"恢复"就必须是**原样**回来 —— 空壳恢复比没有回收站更糟。
+- **磁盘文件、站内通知只在 purge 里删**：`AttachmentService#deleteFilesByIssues` 以前只被软删那条路
+  调用（正好反了）。现在 purge 先取 id 再删文件再删行，通知按 `related_type='ISSUE' + related_id IN (...)`
+  一起清；这两类都算进 `removedRelated`，文件数单列 `removedFiles`。
+- **子表留着，聚合必须按"活着的 issueId"过滤**：这是留着墓碑数据的代价。当前已核对：
+  `IssueReviewService.listPendingForUser`、`IssueChangeRequestService.listPendingForUser`、
+  `DeliveryAnalyticsService.loadPendingReviewIssueIds`、`SprintHealthService.countPendingReviews`、
+  `WorkflowService` 前置项统计 —— **全部**按活 issueId 过滤（`.in(liveIssueIds)` / `issue == null → continue`）。
+  **以后新增任何跨表聚合，必须照这个口径写**，否则墓碑行的评论/附件会被算进"待办"和"健康度"。
+- **删父卡不解除子任务挂靠**：`child.setParentId(null) + updateById` 是**空操作**
+  （MyBatis-Plus `updateById` 默认 `FieldStrategy.NOT_NULL`，null 字段直接跳过）—— 这段代码曾经"看起来对、
+  从来没生效"。既然删除可恢复，就不该解除；要真想把子任务挪走，得用 `LambdaUpdateWrapper#set(null)` 或显式 SQL。
+- **附件路径只有一个根**（`mimo.upload.dir`）：相对路径一律按上传根目录还原（只取文件名），
+  不跟着进程工作目录漂。生产部署请配绝对路径。
+
 
 > 这里的每一条都是**已经定过的事**，下一轮不要当欠账重做。要改先改这一节。
 
