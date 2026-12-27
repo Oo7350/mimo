@@ -86,7 +86,16 @@ jobs:
         with:
           node-version: "20"
 
-      - name: 后端单元测试
+      # 注册回归必须早于演示数据。保留默认库为空，验证连接池没有切回 mimo。
+      - name: 准备独立的空库注册测试
+        run: |
+          docker exec -i ${{ job.services.mysql.id }} mysql -uroot -proot -e "
+            CREATE DATABASE mimo_registration_test CHARACTER SET utf8mb4;
+            GRANT ALL ON mimo_registration_test.* TO 'mimo'@'%';"
+
+      - name: 后端单元测试与空库注册回归
+        env:
+          MIMO_TEST_MYSQL_PORT: "3306"
         run: mvn -B -f backend/pom.xml test
 
       - name: 打包后端

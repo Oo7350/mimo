@@ -2,7 +2,7 @@
 
 ## 每次修改后的交付要求
 
-**应用基线 v2.22.47 · 2026-12-27**。下一阶段按[项目功能完善计划](项目功能完善计划.md)推进小团队交付可靠性。先处理部署与注册，再统一验收和完成，随后处理迭代与恢复、历史报告。当前待修见 [KNOWN-026～036](bug-log.md)，复现证据见[流程审查](Mimo-v2.22.46-流程与逻辑审查.md)。
+**应用基线 v2.22.48 · 2026-12-27**。下一阶段按[项目功能完善计划](项目功能完善计划.md)推进小团队交付可靠性。部署与注册已修复，接下来统一验收和完成，随后处理迭代与恢复、历史报告。当前待修见 [KNOWN-028～036](bug-log.md)，复现证据见[流程审查](Mimo-v2.22.46-流程与逻辑审查.md)。
 
 用户已授权本仓库每轮修改完成后同步文档、提交并推送 GitHub，无需逐次询问。以下要求适用于功能、修复、配置、测试和纯文档修改。用户当次明确要求暂不提交或不推送时从其指示。
 
@@ -12,7 +12,11 @@
 4. 使用 HTTPS 推送到 origin 的当前工作分支。当前为 master 时推送 master，功能分支推送同名分支。禁止强推或擅自合并其他分支。
 5. 用 `git ls-remote origin refs/heads/<分支>` 核对远端提交，回报分支、提交链接、验证结果和仍未解决的问题。遇到冲突、权限或网络故障时保留成果，明确说明哪些步骤尚未完成。
 
-## 当前版本 v2.22.47 · 个人设置（2026-12-27）
+## 当前版本 v2.22.48 · 部署与注册（2026-12-27）
+
+已修复 253 项，余 9 项。后端 467 项通过，含 2 项真实 MySQL 测试。修改迁移或注册时按 [E2E 说明](e2e/README.md)在一次性实例上跑双库回归，先测空库，再加载演示数据。
+
+## v2.22.47 · 个人设置（2026-12-27）
 
 BUG-251 已修复。Profile.vue 使用 SCSS 编译嵌套样式，窄屏设置页暂时收起导航。5 种宽度下 20 次切换通过，4 个页签均高 40px。累计修复 251 项，另有 11 项待修。以下为历史记录。
 
@@ -356,8 +360,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Mimo is a lightweight Trello-like project management platform for small teams. It supports team collaboration, kanban task tracking, and progress visualization.
 
-- **Version** v2.22.47 · 个人设置页签与窄屏布局（2026-12-27）
-- **Previous** v2.22.46 · 我的申请分页与计数
+- **Version** v2.22.48 · 部署与注册（2026-12-27）
+- **Previous** v2.22.47 · 个人设置页签与窄屏布局
 - **GitHub**: https://github.com/Oo7350/mimo
 - **API docs**: `接口文档.md` (70+ endpoints, Chinese)
 - **User manual**: `操作手册.md` (Chinese)
@@ -380,6 +384,8 @@ Mimo is a lightweight Trello-like project management platform for small teams. I
 | 环境坑 | `AGENTS.md` Commands：给现成命令 |
 
 ## Decision Log（为什么不这么做，摘要）
+
+**2026-12-27 · 迁移与注册**　启动会重跑旧脚本，单加新脚本无法阻止 V5、V6 提前切库，因此直接移除原语句。迁移禁止使用 `USE`，禁止预占未来用户的等级。仅在获得新用户 ID 后初始化 L1，与账号同事务提交。
 
 ### 2026-12-27 · 先统一交付结果
 
@@ -660,6 +666,10 @@ All v2.15 AI roadmap items are implemented; see `项目功能完善计划.md` §
 - 教训：算图形包围盒不要用正则解析 `d`（相对坐标会误报），要用渲染器量。
 
 ## Version History
+
+### v2.22.48 · 部署与注册（2026-12-27）
+
+完成第一阶段。迁移只在目标库执行，新账号与初始等级同时提交。旧版误写的历史数据需人工核对。见 BUG-252、BUG-253。下一阶段统一验收与完成规则。
 
 ### v2.22.47 · 个人设置与文档复核（2026-12-27）
 

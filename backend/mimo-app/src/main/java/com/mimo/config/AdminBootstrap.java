@@ -103,9 +103,7 @@ public class AdminBootstrap implements ApplicationRunner {
         userMapper.insert(user);
 
         // 铭牌：注册路径会给每个新用户发 L1，引导出来的管理员也补上，否则个人页会缺一块。
-        // 注意先查后插：V5 迁移会给 1/2/3 号用户预埋铭牌（写死的 id），
-        // 空库上引导出来的 admin 正好是 1 号，直接插会撞 user_levels 的唯一键
-        // —— 空库第一次启动就这么崩过一次（v2.22.2）。
+        // 兼容升级前旧 V5 留下的 1～3 号铭牌，保留已有等级。
         if (!hasUserLevel(user.getId())) {
             UserLevel level = new UserLevel();
             level.setUserId(user.getId());

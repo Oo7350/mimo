@@ -4,6 +4,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * 迁移收尾日志的回归闸门（BUG-138）。
@@ -18,6 +19,16 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 @DisplayName("迁移收尾日志：失败不能说成完成")
 class MigrationRunnerSummaryTest {
+
+    @Test
+    void rejectsDatabaseSwitchBeforeExecutingScript() {
+        for (String sql : new String[]{"USE `mimo`;", " -- note\n /* test */ # note\n uSe other;",
+                "\uFEFFuse`other`;"}) {
+            assertThatThrownBy(() -> MigrationRunner.checkDatabaseScope(sql))
+                    .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("USE");
+        }
+        MigrationRunner.checkDatabaseScope("INSERT INTO users(username) VALUES ('use');");
+    }
 
     @Test
     @DisplayName("全部成功时说「全部迁移完成: N 个脚本」")

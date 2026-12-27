@@ -16,6 +16,7 @@ import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.List;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 /**
@@ -39,6 +40,16 @@ import java.util.stream.Collectors;
 @Slf4j
 @Order(Ordered.HIGHEST_PRECEDENCE)
 public class MigrationRunner implements ApplicationRunner {
+
+    // 原生 USE 会改变连接池复用的会话，后续脚本和业务查询也会受影响。
+    private static final Pattern SWITCH_DATABASE = Pattern.compile(
+            "(?is)^(?:\\s|\\uFEFF|(?:--|#)[^\\n]*\\n|/\\*.*?\\*/)*USE\\b");
+
+    static void checkDatabaseScope(String sql) {
+        if (SWITCH_DATABASE.matcher(sql).find()) {
+            throw new IllegalArgumentException("迁移禁止 USE 切换数据库，请通过 MIMO_DB_URL 选择目标库");
+        }
+    }
 
     private final DataSource dataSource;
 
@@ -127,6 +138,7 @@ public class MigrationRunner implements ApplicationRunner {
         }
         // 简单切分：按 ';' 切，忽略被单引号包裹的分号（不完美但够用于 ALTER/CREATE 类迁移）
         List<String> stmts = splitStatements(content.toString());
+        stmts.forEach(MigrationRunner::checkDatabaseScope);
         int ok = 0, skipped = 0, failed = 0;
         try (java.sql.Statement stmt = conn.createStatement()) {
             for (String sql : stmts) {

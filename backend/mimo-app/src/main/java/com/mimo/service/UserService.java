@@ -7,7 +7,6 @@ import com.mimo.dto.LoginRequest;
 import com.mimo.dto.LoginResponse;
 import com.mimo.dto.RegisterRequest;
 import com.mimo.entity.User;
-import com.mimo.entity.UserLevel;
 import com.mimo.mapper.UserMapper;
 import com.mimo.mapper.UserLevelMapper;
 import com.mimo.util.JwtUtil;
@@ -16,6 +15,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.concurrent.TimeUnit;
 
@@ -94,6 +94,7 @@ public class UserService {
                 .build();
     }
 
+    @Transactional
     public void register(RegisterRequest request) {
         // 检查用户名是否存在。注意 `exists` 走的是 `@TableLogic`，**看不见已删除账号** ——
         // 而唯一键 `uk_username` 仍然占着它。v2.22.38 起专门查一次"墓碑"，
@@ -120,13 +121,6 @@ public class UserService {
         user.setRole("ROLE_MEMBER");
         userMapper.insert(user);
 
-        // 自动创建默认 L1 铭牌
-        UserLevel level = new UserLevel();
-        level.setUserId(user.getId());
-        level.setLevel(1);
-        level.setLevelName("L1");
-        level.setBadgeColor("#909399");
-        level.setBadgeIcon(null);
-        userLevelMapper.insert(level);
+        userLevelMapper.initializeNewUser(user.getId());
     }
 }

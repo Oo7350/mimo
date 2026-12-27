@@ -1,5 +1,11 @@
 # Mimo 端到端用例（核心链路）
 
+## 空库注册回归（v2.22.48）
+
+仅用一次性 MySQL 8.0.16+ 实例，在本机建立空库 `mimo` 和 `mimo_registration_test`。测试账号需能查看前者、建表和修改后者。设置 `MIMO_DB_USERNAME`、`MIMO_DB_PASSWORD` 和该实例的 `MIMO_TEST_MYSQL_PORT` 后，在仓库根目录执行 `mvn -B -f backend/pom.xml test`。未设置端口时跳过这两项测试。
+
+`FreshRegistrationTest` 会启动应用、注册用户，并临时添加等级约束验证回滚。默认库必须始终为空。每次复测使用全新实例，完成后再为浏览器测试加载演示数据。
+
 对应 `bug-log.md` **KNOWN-017**：「核心业务链路缺少端到端验证」。
 这里用真实浏览器把主链路点一遍，并对接口结果做断言——不是"页面能打开"，而是"操作真的生效"。
 

@@ -1,8 +1,6 @@
 -- Mimo v2.7.0: 团队管理员权限 + 审批流程 + 用户等级系统
 -- 字符集: utf8mb4, 引擎: InnoDB
 
-USE `mimo`;
-
 -- ============================================================
 -- 1. 审批请求表
 -- ============================================================
@@ -44,15 +42,8 @@ CREATE TABLE IF NOT EXISTS `user_levels` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='用户等级表';
 
 -- ============================================================
--- 3. 初始化用户等级数据
--- ============================================================
-INSERT INTO `user_levels` (`user_id`, `level`, `level_name`, `badge_color`, `badge_icon`) VALUES
-(1, 4, 'L4', '#E6A23C', 'crown'),      -- admin: L4 金色皇冠
-(2, 1, 'L1', '#909399', null),           -- zhangsan: L1 灰色
-(3, 1, 'L1', '#909399', null);           -- lisi: L1 灰色
-
--- ============================================================
--- 4. 为现有团队成员添加到项目成员表(修复历史数据)
+-- 3. 等级随注册、管理员引导或 seed-demo.sql 写入，不能预占尚未注册的用户 ID。
+-- 为现有团队成员添加到项目成员表(修复历史数据)
 -- ============================================================
 INSERT IGNORE INTO project_members (project_id, user_id, role, joined_at)
 SELECT p.id, tm.user_id,
