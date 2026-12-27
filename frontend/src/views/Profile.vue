@@ -120,6 +120,7 @@
           v-for="tab in tabs"
           :key="tab.key"
           class="profile-tabs__item"
+          :aria-pressed="activeTab === tab.key"
           :class="{ 'is-active': activeTab === tab.key }"
           @click="activeTab = tab.key"
         >
@@ -610,7 +611,7 @@ function formatRelativeTime(dateStr?: string): string {
 onMounted(fetchProfile)
 </script>
 
-<style scoped>
+<style scoped lang="scss">
 .danger-zone {
   margin-top: 24px;
   padding: 16px 18px;
@@ -822,6 +823,7 @@ onMounted(fetchProfile)
 .profile-main {
   flex: 1;
   min-width: 0;
+  container-type: inline-size;
 }
 
 /* Tab 导航 */
@@ -866,7 +868,7 @@ onMounted(fetchProfile)
   &__indicator {
     position: absolute;
     top: 4px; left: 4px;
-    width: calc(25% - 4px);
+    width: calc((100% - 8px) / 4);
     height: calc(100% - 8px);
     background: var(--bg-card);
     border-radius: 11px;
@@ -1097,5 +1099,20 @@ onMounted(fetchProfile)
     strong { font-size: 14px; font-weight: 650; }
     span { font-size: 12px; color: var(--text-muted); }
   }
+}
+
+@media (max-width: 1024px) {
+  .profile-page { flex-direction: column; }
+  .profile-main { width: 100%; }
+  .profile-sidebar { position: static; width: 100%; }
+}
+
+@container (max-width: 380px) {
+  .profile-tabs {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    &__indicator { display: none; }
+  }
+  .form-row { grid-template-columns: 1fr; }
 }
 </style>

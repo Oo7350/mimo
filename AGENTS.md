@@ -1,9 +1,25 @@
 # AGENTS.md
 
-> **当前状态（v2.22.46 · 「我的申请」真分页）**
+## 每次修改后的交付要求
+
+**应用基线 v2.22.47 · 2026-12-27**。下一阶段按[项目功能完善计划](项目功能完善计划.md)推进小团队交付可靠性。先处理部署与注册，再统一验收和完成，随后处理迭代与恢复、历史报告。当前待修见 [KNOWN-026～036](bug-log.md)，复现证据见[流程审查](Mimo-v2.22.46-流程与逻辑审查.md)。
+
+用户已授权本仓库每轮修改完成后同步文档、提交并推送 GitHub，无需逐次询问。以下要求适用于功能、修复、配置、测试和纯文档修改。用户当次明确要求暂不提交或不推送时从其指示。
+
+1. 开始前核对工作区、当前分支和远端，保留他人的未提交修改。只读咨询无需制造提交。
+2. 按下文收尾表同步受影响文档。用户操作写入操作手册，API 行为写入接口文档，缺陷与验证证据写入 bug-log，方向或里程碑写入计划，开发约定同步 AGENTS 与 CLAUDE。纯文档任务直接提交所改文档。未发布的设计注明待实现。
+3. 执行仓库要求的检查，核对文档链接、版本、统计和实际行为。显式暂存本轮文件，检查 `git diff --cached --check` 和暂存差异，排除密钥、本地配置、日志和无关改动。提交信息说明所改内容和文档。
+4. 使用 HTTPS 推送到 origin 的当前工作分支。当前为 master 时推送 master，功能分支推送同名分支。禁止强推或擅自合并其他分支。
+5. 用 `git ls-remote origin refs/heads/<分支>` 核对远端提交，回报分支、提交链接、验证结果和仍未解决的问题。遇到冲突、权限或网络故障时保留成果，明确说明哪些步骤尚未完成。
+
+## 当前版本 v2.22.47 · 个人设置（2026-12-27）
+
+BUG-251 已修复。Profile.vue 使用 SCSS 编译嵌套样式，窄屏设置页暂时收起导航。5 种宽度下 20 次切换通过，4 个页签均高 40px。累计修复 251 项，另有 11 项待修。以下为历史记录。
+
+> **v2.22.46 发布记录（2026-12-14）**
 >
 > - 后端单测 **464 项（51 个测试类）**全绿；e2e **18 套 219 检查点 + 23 探针**全绿。
-> - Bug 账 **250 条全修**（Critical 6 / High 82 / Medium 96 / Low 66），**KNOWN 0**；迁移 **39** 个。
+> - 发布时累计修复 250 项。12 月 27 日复核另登记 11 项待修。
 > - **本轮（v2.22.46）**：上一轮收住删除，这一轮修「我的申请」两个页签。
 >   接口**一直声明** `page`/`size`，但方法体里**从来没读过** —— 实测（`measure-2246.py`，一人 25 条）：
 >   `?page=1&size=2` → **25 条 / 13094 字节**，`?page=2&size=2` → **还是那 25 条**，`?page=0&size=0` → **200**，
@@ -503,8 +519,8 @@ This file provides guidance to Codex (Codex.ai/code) when working with code in t
 
 Mimo is a lightweight Trello-like project management platform for small teams. It supports team collaboration, kanban task tracking, and progress visualization.
 
-- **Version**: v2.22.2 — 全新环境从零到绿：空库自建表 + 启动顺序 + 空库引导（BUG-123~125）(2026-11-26)
-- **Previous**: v2.22.1 — 迭代规划空态说清原因 + 计划书过时备注改成实话 (2026-11-26)
+- **Version** v2.22.47 · 个人设置页签与窄屏布局（2026-12-27）
+- **Previous** v2.22.46 · 我的申请分页与计数
 - **GitHub**: https://github.com/Oo7350/mimo
 - **API docs**: `接口文档.md` (70+ endpoints, Chinese)
 - **User manual**: `操作手册.md` (Chinese)
@@ -537,7 +553,7 @@ Mimo is a lightweight Trello-like project management platform for small teams. I
 cd frontend && npx vue-tsc --noEmit          # 类型
 cd .. && node tools/check-unstyled.mjs --selftest && node tools/check-unstyled.mjs   # 静态尺子（1 秒）
 node e2e/probe-ui.mjs http://localhost:5173 --gate                                    # 控件探针四项全 0
-node e2e/run-all.mjs --probes                                                         # 全部套件 + 6 探针
+node e2e/run-all.mjs --probes                                                         # 全部已登记套件与探针
 python tools/check-icons.py && node tools/icon-bbox.mjs                               # 只在动图标时
 ```
 
@@ -550,6 +566,10 @@ python tools/check-icons.py && node tools/icon-bbox.mjs                         
 - 提交信息里要能看到"文档改了哪些"，方便下一轮只看 `git log` 就知道该翻哪个文件。
 
 ## Decision Log（为什么不这么做）
+
+### 2026-12-27 · 先统一交付结果
+
+同一张卡从不同入口完成，验收状态和结项统计可能不一致。后续由服务端统一判断状态流转，验收结论以一次成功写入为准。具体取舍、顺序及验收条件见[项目计划](项目功能完善计划.md)，本轮业务规则保持不变。
 
 ### 分页只有一种做法：下推到 SQL，count 与 page 同源（v2.22.46）
 
@@ -1036,6 +1056,12 @@ All v2.15 AI roadmap items are implemented. Future work may replace the lexical 
   多实例部署需要共享 Redis，否则在线人数与实时消息各算各的（接口会如实下发 `presenceShared=false`，界面写「仅本实例」）。
 
 ## Version History
+
+### v2.22.47 · 个人设置与文档复核（2026-12-27）
+
+修复个人设置页签高度，调整窄屏导航和面板布局。复核方法见操作手册第三节和 BUG-251。
+
+新增流程审查和下一阶段计划，登记 11 项待修。每次修改后同步文档、提交并核对 GitHub 远端。
 
 ### v2.22.37 — 功能闭环第三批：项目级可见性（BUG-230）(2026-12-10)
 

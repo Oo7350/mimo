@@ -1,5 +1,5 @@
 <template>
-  <el-container class="mimo-layout">
+  <el-container class="mimo-layout" :class="{ 'compact-profile': compactProfile }">
     <!-- 顶栏 -->
     <el-header class="mimo-header" height="56px">
       <div class="mimo-header__left">
@@ -32,7 +32,7 @@
         </div>
       </div>
       <div class="mimo-header__center">
-        <button class="cmd-trigger" @click="openCommandPalette">
+        <button class="cmd-trigger" aria-label="搜索" @click="openCommandPalette">
           <el-icon><Search /></el-icon>
           <span>搜索...</span>
           <kbd>Ctrl K</kbd>
@@ -136,7 +136,7 @@
             </template>
           </el-menu>
 
-          <div class="mimo-sidebar__toggle" @click="appStore.toggleSidebar()">
+          <div class="mimo-sidebar__toggle" @click="toggleSidebar">
             <el-icon :size="18">
               <Fold v-if="!isCollapsed" />
               <Expand v-else />
@@ -160,6 +160,7 @@
 
 <script setup lang="ts">
 import { ref, computed, onMounted, watch } from 'vue'
+import { useMediaQuery } from '@vueuse/core'
 import { useRoute, useRouter } from 'vue-router'
 import { useUserStore } from '@/store/user'
 import { useAppStore } from '@/store/app'
@@ -192,7 +193,16 @@ const { unreadCount, notifications, loading: notifLoading, fetchNotifications, h
 const { connect: wsConnect, disconnect: wsDisconnect } = useWebSocket()
 const { open: openCommandPalette } = useCommandPalette()
 
-const isCollapsed = computed(() => appStore.sidebarCollapsed)
+// 窄屏设置页给表单留出空间，临时展开导航不修改其他页面的偏好。
+const narrowScreen = useMediaQuery('(max-width: 640px)')
+const compactProfile = computed(() => narrowScreen.value && route.path === '/profile')
+const profileNavOpen = ref(false)
+watch(compactProfile, () => { profileNavOpen.value = false })
+const isCollapsed = computed(() => compactProfile.value ? !profileNavOpen.value : appStore.sidebarCollapsed)
+function toggleSidebar() {
+  if (compactProfile.value) profileNavOpen.value = !profileNavOpen.value
+  else appStore.toggleSidebar()
+}
 const sidebarWidth = computed(() => isCollapsed.value ? '64px' : '230px')
 
 // 全局三层导航：我的工作 / 项目 / 团队 / 设置（管理类功能不再平铺在一级菜单）
@@ -728,6 +738,15 @@ watch(() => route.path, () => {
   background: var(--bg-page);
   padding: 28px 32px;
   min-height: calc(100vh - 56px);
+}
+
+.compact-profile {
+  .mimo-header { padding: 0 12px; }
+  .mimo-header__right { gap: 10px; }
+  .mimo-header__username, .cmd-trigger span, .cmd-trigger kbd { display: none; }
+  .cmd-trigger { min-width: 0; width: auto; padding: 8px; }
+  .mimo-content { padding: 16px 12px; }
+  .notification-dropdown { right: 8px; width: min(380px, 100vw - 16px); }
 }
 
 /* ═══════════════════════════════════════
