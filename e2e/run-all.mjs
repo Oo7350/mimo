@@ -77,6 +77,7 @@ const SUITES = [
   { file: "ai-degrade.mjs", name: "AI 降级", arg: BASE, kind: "suite" },
   { file: "xss-markdown.mjs", name: "Markdown XSS", arg: BASE, kind: "suite" },
   { file: "authz.mjs", name: "接口越权", arg: API, kind: "suite" },
+  { file: "completion-gate.mjs", name: "验收与完成", arg: BASE, kind: "probe" },
   { file: "probe-text.mjs", name: "版面探针", arg: BASE, kind: "probe" },
   { file: "probe-layout.mjs", name: "布局探针", arg: BASE, kind: "probe" },
   { file: "theme-audit.mjs", name: "配色审计", arg: BASE, kind: "probe" },

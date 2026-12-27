@@ -1,6 +1,9 @@
 package com.mimo.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.mimo.util.BoardColumnRules;
+import com.mimo.util.IssueTimerUtil;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mimo.support.RowCaches;
@@ -55,9 +58,13 @@ public class IssueReviewService {
 
     @Transactional
     public ReviewVO submit(Long issueId, SubmitReviewRequest request, Long submitterId) {
-        Issue issue = requireIssue(issueId);
+        Issue issue = issueMapper.lockForTransition(issueId);
+        if (issue == null) throw new BusinessException(ResultCode.ISSUE_NOT_FOUND);
         assertProjectMember(issue, submitterId);
         assertCanSubmit(issue, submitterId);
+        if ("DONE".equals(issue.getStatus())) {
+            throw new BusinessException(ResultCode.CONFLICT, "任务已完成，请先移出终态列再提交验收");
+        }
         if (existsPending(issueId)) {
             throw new BusinessException(ResultCode.CONFLICT, "该任务已有待处理的验收申请");
         }
@@ -116,13 +123,10 @@ public class IssueReviewService {
     @Transactional
     public ReviewVO approve(Long reviewId, Long reviewerId, String note) {
         IssueReview review = requirePending(reviewId);
-        Issue issue = requireIssue(review.getIssueId());
+        Issue issue = issueMapper.lockForTransition(review.getIssueId());
+        if (issue == null) throw new BusinessException(ResultCode.ISSUE_NOT_FOUND);
         assertReviewer(issue, review, reviewerId);
-        review.setStatus("APPROVED");
-        review.setReviewerId(reviewerId);
-        review.setReviewNote(note);
-        review.setReviewedAt(LocalDateTime.now());
-        issueReviewMapper.updateById(review);
+        decide(review, reviewerId, note, "APPROVED");
 
         writeActivity(issue, reviewerId, "REVIEW_APPROVED", "通过了任务验收 r" + review.getRoundNo());
         refreshDeliverySnapshot(issue);
@@ -137,13 +141,10 @@ public class IssueReviewService {
             throw new BusinessException(ResultCode.BAD_REQUEST, "打回时必须填写原因");
         }
         IssueReview review = requirePending(reviewId);
-        Issue issue = requireIssue(review.getIssueId());
+        Issue issue = issueMapper.lockForTransition(review.getIssueId());
+        if (issue == null) throw new BusinessException(ResultCode.ISSUE_NOT_FOUND);
         assertReviewer(issue, review, reviewerId);
-        review.setStatus("REJECTED");
-        review.setReviewerId(reviewerId);
-        review.setReviewNote(note);
-        review.setReviewedAt(LocalDateTime.now());
-        issueReviewMapper.updateById(review);
+        decide(review, reviewerId, note, "REJECTED");
         returnToInProgress(issue);
 
         writeActivity(issue, reviewerId, "REVIEW_REJECTED", "打回了任务验收 r" + review.getRoundNo());
@@ -153,7 +154,24 @@ public class IssueReviewService {
         return toVO(review);
     }
 
+    // 只有成功把 PENDING 改为最终结论的请求才能继续写活动、发通知或退卡。
+    private void decide(IssueReview review, Long reviewerId, String note, String status) {
+        review.setStatus(status);
+        review.setReviewerId(reviewerId);
+        review.setReviewNote(note);
+        review.setReviewedAt(LocalDateTime.now());
+        int changed = issueReviewMapper.update(null, new LambdaUpdateWrapper<IssueReview>()
+                .eq(IssueReview::getId, review.getId())
+                .eq(IssueReview::getStatus, "PENDING")
+                .set(IssueReview::getStatus, status)
+                .set(IssueReview::getReviewerId, reviewerId)
+                .set(IssueReview::getReviewNote, note)
+                .set(IssueReview::getReviewedAt, review.getReviewedAt()));
+        if (changed != 1) throw new BusinessException(ResultCode.CONFLICT, "该验收记录已处理，请刷新查看结论");
+    }
+
     private void returnToInProgress(Issue issue) {
+        String oldStatus = issue.getStatus();
         issue.setStatus("IN_PROGRESS");
         if ("BUG".equals(issue.getType())) {
             issue.setBugStatus("IN_PROGRESS");
@@ -162,6 +180,7 @@ public class IssueReviewService {
                         .eq(BoardColumn::getProjectId, issue.getProjectId())
                         .orderByAsc(BoardColumn::getSortOrder))
                 .stream()
+                .filter(column -> !BoardColumnRules.isTerminal(column))
                 .filter(column -> {
                     String name = column.getName() == null ? "" : column.getName().toLowerCase();
                     return name.contains("进行") || name.contains("progress") || name.contains("doing");
@@ -171,6 +190,7 @@ public class IssueReviewService {
         if (target != null) {
             issue.setColumnId(target.getId());
         }
+        IssueTimerUtil.apply(issue, oldStatus);
         issueMapper.updateById(issue);
         RowCaches.invalidateAll(); // 行缓存：写完就清，别让同一请求里的读拿到旧行
         try {
@@ -198,7 +218,7 @@ public class IssueReviewService {
         IssueReview review = issueReviewMapper.selectById(reviewId);
         if (review == null) throw new BusinessException(ResultCode.NOT_FOUND, "验收记录不存在");
         if (!"PENDING".equals(review.getStatus())) {
-            throw new BusinessException(ResultCode.BAD_REQUEST, "该验收记录已处理");
+            throw new BusinessException(ResultCode.CONFLICT, "该验收记录已处理，请刷新查看结论");
         }
         return review;
     }

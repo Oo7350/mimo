@@ -119,7 +119,7 @@ public class IssueController {
         Long userId = getLongPrincipal(auth);
         request.setIssueId(id);
         projectAccessService.requireIssue(id, userId);
-        issueService.updateBugStatus(request);
+        issueService.updateBugStatus(request, userId);
         return Result.successMessage("缺陷状态更新成功");
     }
 

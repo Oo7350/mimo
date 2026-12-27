@@ -985,7 +985,8 @@ async function approvePending(item: PendingWorkbenchReview) {
     await fetchWorkbench()
   } catch (error: any) {
     if (error === 'cancel' || error === 'close') return
-    ElMessage.error(error?.response?.data?.message || error?.message || '操作失败')
+    if (error?.response?.status === 409) await fetchWorkbench()
+    if (!error?.mimoHandled) ElMessage.error(error?.message || '操作失败')
   } finally {
     actingReviewId.value = null
   }
@@ -1007,7 +1008,8 @@ async function rejectPending(item: PendingWorkbenchReview) {
     await fetchWorkbench()
   } catch (error: any) {
     if (error === 'cancel' || error === 'close') return
-    ElMessage.error(error?.response?.data?.message || error?.message || '操作失败')
+    if (error?.response?.status === 409) await fetchWorkbench()
+    if (!error?.mimoHandled) ElMessage.error(error?.message || '操作失败')
   } finally {
     actingReviewId.value = null
   }

@@ -285,7 +285,7 @@ async function main() {
       const r = await api("PUT", `/issue-reviews/${reviewA.id}/approve`, { note: "再来一次" }, tAdmin);
       record(
         "F. 已处理的验收记录不能再操作",
-        r.code === 400 && /已处理/.test(r.message || ""),
+        r.httpStatus === 409 && /已处理/.test(r.message || ""),
         `code=${r.code} message=${r.message}`
       );
     }

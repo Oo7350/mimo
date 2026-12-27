@@ -13,6 +13,10 @@ import java.util.List;
 @Mapper
 public interface IssueMapper extends BaseMapper<Issue> {
 
+    // 提交验收与移动必须先锁同一张卡，避免在检查最新验收后又插入新一轮。
+    @Select("SELECT * FROM issues WHERE id = #{id} AND deleted = 0 FOR UPDATE")
+    Issue lockForTransition(@Param("id") Long id);
+
     /**
      * 取项目下所有有计划起止日期的 issue（甘特图用）
      */

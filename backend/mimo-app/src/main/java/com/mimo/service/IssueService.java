@@ -39,6 +39,7 @@ public class IssueService {
     private final IssueVersionService issueVersionService;
     private final ObjectMapper objectMapper;
     private final IssueKeyAllocator issueKeyAllocator;
+    private final BoardService boardService;
 
     // ---- BUG status transition rules ----
     private static final Map<String, Set<String>> BUG_TRANSITIONS = Map.of(
@@ -171,13 +172,6 @@ public class IssueService {
     }
 
     /**
-     * 列必须属于这个任务所在的项目（v2.22.30 / BUG-211）。
-     *
-     * <p>缺了这条校验会出现两种"看起来像丢数据"的故障：把卡写到别的项目的列里，看板按本项目
-     * 的列分组渲染，于是这张卡哪一列都不在（数据还在库里，用户以为丢了）；拖卡时
-     * shiftSortOrdersFrom 还会去 UPDATE 别人项目的 issues 行（跨项目写）。
-     */
-    /**
      * 拒绝把任务挂到自己的子孙下面（v2.22.30 / BUG-213）。
      *
      * <p>顺着 parentId 往上走，撞到自己就说明这次写入会成环。深度上限 50 既防止脏数据里的
@@ -197,17 +191,47 @@ public class IssueService {
         }
     }
 
-    private void requireColumnOfProject(Long columnId, Long projectId) {
-        BoardColumn column = boardColumnMapper.selectById(columnId);
-        if (column == null) throw new BusinessException(ResultCode.NOT_FOUND, "看板列不存在");
-        if (!java.util.Objects.equals(column.getProjectId(), projectId)) {
-            throw new BusinessException(ResultCode.BAD_REQUEST, "看板列不属于这个任务所在的项目");
+    // 普通编辑、快捷完成和详情页的换列都必须通过与拖动相同的校验。
+    private BoardColumn applyTransition(Issue issue, UpdateRequest request, Long operatorId) {
+        Long target = request.getColumnId();
+        String status = request.getStatus();
+        String bugStatus = request.getBugStatus();
+        boolean closingBug = "BUG".equals(issue.getType()) && "CLOSED".equals(bugStatus);
+        boolean completing = "DONE".equals(status) || closingBug;
+        boolean changingColumn = target != null && !Objects.equals(target, issue.getColumnId());
+        if (completing && !"DONE".equals(issue.getStatus()) && target == null) {
+            target = boardService.uniqueCompletionColumn(issue, operatorId);
         }
+        if (changingColumn || (completing && !"DONE".equals(issue.getStatus()))) {
+            BoardColumn column = boardService.prepareMove(issue, target, 0, operatorId);
+            if ((status != null && !status.equals(issue.getStatus()))
+                    || (bugStatus != null && !bugStatus.equals(issue.getBugStatus()))) {
+                throw new BusinessException(ResultCode.CONFLICT, "状态与目标列不一致，请刷新看板后重新选择");
+            }
+            return column;
+        }
+
+        if (status != null && !status.equals(issue.getStatus())) {
+            if ("DONE".equals(issue.getStatus())) {
+                throw new BusinessException(ResultCode.CONFLICT, "重新打开工作项时请选择非终态列");
+            }
+            if (!Set.of("TODO", "IN_PROGRESS").contains(status)) {
+                throw new BusinessException(ResultCode.BAD_REQUEST, "未知工作项状态");
+            }
+            String old = issue.getStatus();
+            issue.setStatus(status);
+            IssueTimerUtil.apply(issue, old);
+        }
+        if (bugStatus != null && !bugStatus.equals(issue.getBugStatus())) {
+            validateBugTransition(issue.getBugStatus(), bugStatus);
+            issue.setBugStatus(bugStatus);
+        }
+        return null;
     }
 
     private void updateInternal(UpdateRequest request, Long operatorId, boolean allowGovernedChanges,
                                 String versionSource, String changeSummary) {
-        Issue issue = issueMapper.selectById(request.getId());
+        Issue issue = issueMapper.lockForTransition(request.getId());
         if (issue == null) throw new BusinessException(ResultCode.ISSUE_NOT_FOUND);
         issueVersionService.ensureInitialSnapshot(issue, operatorId);
 
@@ -219,6 +243,8 @@ public class IssueService {
         Long oldAssigneeId = issue.getAssigneeId();
         String oldStatus = issue.getStatus();
         String oldBugStatus = issue.getBugStatus();
+        Long oldColumnId = issue.getColumnId();
+        BoardColumn movedTo = applyTransition(issue, request, operatorId);
 
         if (request.getTitle() != null) issue.setTitle(request.getTitle());
         if (request.getDescription() != null) issue.setDescription(request.getDescription());
@@ -231,13 +257,6 @@ public class IssueService {
             issue.setAssigneeId(request.getAssigneeId());
         }
         if (request.getSprintId() != null) issue.setSprintId(request.getSprintId());
-        if (request.getColumnId() != null) {
-            // v2.22.30（BUG-211）：以前谁都不查"这一列是不是本项目的列"。写成别的项目的列之后，
-            // 看板按"本项目的列"分组渲染，这张卡在任何一列里都找不到 —— 数据还在库里，
-            // 用户看到的是"我的卡丢了"。更糟的是拖卡时 shiftSortOrdersFrom 会去 UPDATE 别人项目的行。
-            requireColumnOfProject(request.getColumnId(), issue.getProjectId());
-            issue.setColumnId(request.getColumnId());
-        }
         if (request.getDueDate() != null) issue.setDueDate(request.getDueDate());
         if (request.getStoryPoints() != null) issue.setStoryPoints(request.getStoryPoints());
         if (request.getSeverity() != null) issue.setSeverity(request.getSeverity());
@@ -245,7 +264,6 @@ public class IssueService {
         if (request.getPlanStartDate() != null) issue.setPlanStartDate(request.getPlanStartDate());
         if (request.getPlanEndDate() != null) issue.setPlanEndDate(request.getPlanEndDate());
         if (request.getDependencies() != null) issue.setDependencies(request.getDependencies());
-        if (request.getStatus() != null) issue.setStatus(request.getStatus());
         // STORY fields
         if (request.getUserRole() != null) issue.setUserRole(request.getUserRole());
         if (request.getUserGoal() != null) issue.setUserGoal(request.getUserGoal());
@@ -267,10 +285,6 @@ public class IssueService {
             issue.setParentId(request.getParentId());
         }
         // BUG fields
-        if (request.getBugStatus() != null) {
-            validateBugTransition(issue.getBugStatus(), request.getBugStatus());
-            issue.setBugStatus(request.getBugStatus());
-        }
         if (request.getEnvironment() != null) issue.setEnvironment(request.getEnvironment());
         if (request.getExpectedResult() != null) issue.setExpectedResult(request.getExpectedResult());
         if (request.getActualResult() != null) issue.setActualResult(request.getActualResult());
@@ -298,9 +312,6 @@ public class IssueService {
         if (clearFields.contains("actualResult")) issue.setActualResult(null);
         if (clearFields.contains("foundVersion")) issue.setFoundVersion(null);
         if (clearFields.contains("fixedVersion")) issue.setFixedVersion(null);
-
-        // 进行中自动计时：直接编辑把状态改成「进行中」/改出「进行中」时，同步开始/停止计时
-        IssueTimerUtil.apply(issue, oldStatus);
 
         updateWithClearedFields(issue, clearFields);
         issueVersionService.recordCurrent(issue, operatorId, versionSource, changeSummary);
@@ -336,7 +347,7 @@ public class IssueService {
             }
 
             // Status changed by non-assignee
-            String newStatus = request.getStatus();
+            String newStatus = issue.getStatus();
             if (newStatus != null && !newStatus.equals(oldStatus)
                 && issue.getAssigneeId() != null
                 && !issue.getAssigneeId().equals(operatorId)) {
@@ -375,8 +386,9 @@ public class IssueService {
             }
         }
 
-        // Activity log
-        if (operatorId != null) {
+        if (movedTo != null) {
+            boardService.recordMove(issue, oldColumnId, movedTo, operatorId);
+        } else if (operatorId != null) {
             User operator = userMapper.selectById(operatorId);
             ActivityLog actLog = new ActivityLog();
             actLog.setUserId(operatorId);
@@ -590,10 +602,15 @@ public class IssueService {
 
     // ---- BUG status management ----
 
-    public void updateBugStatus(BugStatusRequest request) {
-        Issue issue = issueMapper.selectById(request.getIssueId());
+    @Transactional
+    public void updateBugStatus(BugStatusRequest request, Long operatorId) {
+        Issue issue = issueMapper.lockForTransition(request.getIssueId());
         if (issue == null) throw new BusinessException(ResultCode.ISSUE_NOT_FOUND);
         if (!"BUG".equals(issue.getType())) throw new BusinessException(ResultCode.BAD_REQUEST, "只有缺陷(BUG)才能更改缺陷状态");
+        if ("CLOSED".equals(request.getBugStatus())) {
+            boardService.moveIssue(issue.getId(), boardService.uniqueCompletionColumn(issue, operatorId), 0, operatorId);
+            return;
+        }
         validateBugTransition(issue.getBugStatus(), request.getBugStatus());
         issue.setBugStatus(request.getBugStatus());
         issueMapper.updateById(issue);

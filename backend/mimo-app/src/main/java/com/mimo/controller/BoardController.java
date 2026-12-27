@@ -70,6 +70,13 @@ public class BoardController {
         return Result.successMessage("排序成功");
     }
 
+    @GetMapping("/issue/{id}/completion-options")
+    public Result<java.util.List<BoardService.CompletionOption>> completionOptions(@PathVariable Long id, Authentication auth) {
+        Long userId = getLongPrincipal(auth);
+        projectAccessService.requireIssue(id, userId);
+        return Result.success(boardService.completionOptions(id, userId));
+    }
+
     @PutMapping("/issue/move")
     public Result<Void> moveIssue(@Valid @RequestBody MoveRequest request, Authentication auth) {
         Long userId = getLongPrincipal(auth);

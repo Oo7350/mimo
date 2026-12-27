@@ -37,3 +37,9 @@ export function sortColumns(columnIds: number[]) {
 export function moveIssue(data: { issueId: number; targetColumnId: number; sortOrder: number }) {
   return request.put("/board/issue/move", data);
 }
+
+export interface CompletionOption { id: number; name: string }
+
+export function getCompletionOptions(issueId: number) {
+  return request.get<never, { data: CompletionOption[] }>(`/board/issue/${issueId}/completion-options`);
+}

@@ -283,6 +283,7 @@
       <el-tab-pane v-if="isEdit && issueId" label="验收" name="reviews">
         <IssueReviewPanel
           ref="reviewPanelRef"
+          :completed="loadedStatus === 'DONE'"
           :issue-id="issueId"
           @updated="handleGovernanceUpdated"
           @loaded="onReviewsLoaded"
@@ -324,6 +325,7 @@
 
 <script setup lang="ts">
 import { ref, reactive, watch, computed, nextTick } from "vue"
+import { chooseCompletionColumn } from "@/utils/completion"
 import { useRouter } from "vue-router"
 import { createIssue, getIssueById, updateIssue, deleteIssue, claimIssue, addAcceptanceCriteria, updateAcceptanceCriteria, deleteAcceptanceCriteria } from "@/api/issue"
 import { getIssueAttachments, uploadAttachment, downloadAttachment, deleteAttachment } from "@/api/attachment"
@@ -522,19 +524,21 @@ const nextStep = computed<{
 /** 推进状态：走和"保存"同一条接口，这样计时（IssueTimerUtil）和看板列同步都不会漏 */
 async function advanceTo(status: string) {
   if (!form.id) return
-  const previous = form.status
+  const previous = { status: form.status, columnId: form.columnId, bugStatus: form.bugStatus }
   form.status = status
   onStatusChange(status)
   loading.value = true
   try {
-    await updateIssue(buildPayload())
+    if (!await saveEdit()) {
+      Object.assign(form, previous)
+      return
+    }
     ElMessage.success(status === "DONE" ? "已标记完成" : "已开始处理")
     emit("updated")
     await loadIssue()
   } catch (error: any) {
-    form.status = previous // 失败回滚，界面不能骗人
-    onStatusChange(previous)
-    ElMessage.error(error?.response?.data?.message || error?.message || "状态更新失败")
+    Object.assign(form, previous)
+    if (!error?.mimoHandled) ElMessage.error(error?.message || "状态更新失败")
   } finally {
     loading.value = false
   }
@@ -605,6 +609,8 @@ const form = reactive<any>({
   foundVersion: "", fixedVersion: "",
 })
 
+const loadedStatus = ref("")
+let loaded: Record<string, any> = {}
 async function loadIssue() {
   if (!props.issueId) return
   const res = await getIssueById(props.issueId)
@@ -638,6 +644,8 @@ async function loadIssue() {
     foundVersion: issue.foundVersion || "",
     fixedVersion: issue.fixedVersion || "",
   })
+  loadedStatus.value = issue.status
+  loaded = JSON.parse(JSON.stringify(buildPayload()))
   await fetchAttachments()
 }
 
@@ -851,23 +859,15 @@ watch(() => props.visible, async (v) => {
 
 // ---- Status to column mapping ----
 function statusToColumn(status: string): number | null {
-  const cols = props.columns || []
-  if (cols.length === 0) return null
-  for (const c of cols) {
-    const name = c.name
-    if (status === 'TODO' && (name.includes('待办') || name.includes('todo'))) return c.id
-    if (status === 'IN_PROGRESS' && (name.includes('进行') || name.includes('in progress'))) return c.id
-    if (status === 'DONE' && (name.includes('完成') || name.includes('done'))) return c.id
-  }
-  if (status === 'TODO') return cols[0].id
-  if (status === 'DONE') return cols[cols.length - 1].id
-  if (cols.length >= 2) return cols[1].id
-  return cols[0].id
+  if (status === 'DONE') return null // 保存时查询合法终态
+  const cols = (props.columns || []).filter(c => !c.isTerminal)
+  const doing = status === 'IN_PROGRESS'
+  return cols.find(c => /进行|progress/i.test(c.name) === doing)?.id ?? null
 }
 
 function onStatusChange(newStatus: string) {
   const colId = statusToColumn(newStatus)
-  if (colId != null) form.columnId = colId
+  form.columnId = colId
   // BUG 类型：同步 bugStatus
   if (form.type === 'BUG') {
     if (newStatus === 'DONE') form.bugStatus = 'CLOSED'
@@ -967,28 +967,55 @@ function buildPayload() {
   return data
 }
 
+async function saveEdit() {
+  const data = buildPayload()
+  // 只提交实际编辑的字段。空文本等表单默认值不能触发迭代内的需求变更审批。
+  for (const key of Object.keys(data)) {
+    if (key !== "id" && JSON.stringify(data[key]) === JSON.stringify(loaded[key])) delete data[key]
+  }
+  if (data.status !== "DONE") {
+    await updateIssue(data)
+    return true
+  }
+  try {
+    data.columnId = await chooseCompletionColumn(data.id)
+    if (data.columnId != null) {
+      await updateIssue(data)
+      return true
+    }
+  } catch (error) {
+    restorePosition()
+    throw error
+  }
+  restorePosition()
+  return false
+}
+
+function restorePosition() {
+  form.status = loaded.status
+  form.columnId = loaded.columnId
+  form.bugStatus = loaded.bugStatus
+}
+
 async function handleSave() {
   if (!form.title) { ElMessage.warning("请输入标题"); return }
   loading.value = true
   try {
-    const data = buildPayload()
-
     if (isEdit.value) {
-      await updateIssue(data)
+      if (!await saveEdit()) return
       emit("updated")
     } else {
-      await createIssue(data)
+      await createIssue(buildPayload())
       emit("created")
     }
     ElMessage.success(isEdit.value ? "保存成功" : "创建成功")
     emit("update:visible", false)
   } catch (error: any) {
-    const status = error?.response?.status
     const message = error?.response?.data?.message || error?.message || "保存失败"
-    if (status === 409 || String(message).includes("变更申请")) {
+    if (String(message).includes("变更申请")) {
       activeTab.value = "governance"
       ElMessage.warning("该工作项已进入 Sprint，请在「版本与变更」中提交变更申请")
-    } else {
+    } else if (!error?.mimoHandled) {
       ElMessage.error(message)
     }
   } finally { loading.value = false }

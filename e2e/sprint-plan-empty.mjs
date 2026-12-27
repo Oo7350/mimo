@@ -121,12 +121,14 @@ async function main() {
     );
 
     // ---------- 2. 建两张卡后：有候选，emptyReason 应为空 ----------
+    const board = await api("GET", "/board/" + projectId, null, token);
+    const columns = board.data.columns;
     const issueIds = [];
     for (const title of [`空态候选A${STAMP}`, `空态候选B${STAMP}`]) {
       const issue = await api(
         "POST",
         "/issues",
-        { projectId, type: "TASK", title, status: "TODO", priority: "MEDIUM" },
+        { projectId, type: "TASK", title, columnId: columns[0].id, priority: "MEDIUM" },
         token
       );
       if (issue?.code !== 200) throw new Error("建卡失败: " + JSON.stringify(issue).slice(0, 160));
@@ -155,6 +157,12 @@ async function main() {
 
     // ---------- 4. 全部完成：原因是 ALL_DONE ----------
     for (const id of issueIds) {
+      // 默认工作流禁止待办直接跳到完成，先走完中间节点。
+      for (const column of columns.slice(1)) {
+        if (column.isTerminal) break;
+        const step = await api("PUT", "/board/issue/move", { issueId: id, targetColumnId: column.id, sortOrder: 0 }, token);
+        if (step.code !== 200) throw new Error("推进任务失败: " + JSON.stringify(step));
+      }
       const done = await api("PUT", "/issues", { id, status: "DONE" }, token);
       if (done?.code !== 200) throw new Error("标记完成失败: " + JSON.stringify(done).slice(0, 160));
     }

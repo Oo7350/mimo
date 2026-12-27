@@ -92,7 +92,7 @@ import { useUserStore } from '@/store/user'
 import { usePermissionStore } from '@/store/permission'
 import type { IssueReview } from '@/types/governance'
 
-const props = defineProps<{ issueId: number }>()
+const props = defineProps<{ issueId: number; completed: boolean }>()
 const emit = defineEmits(['updated', 'loaded'])
 
 const reviews = ref<IssueReview[]>([])
@@ -129,7 +129,7 @@ const isAdmin = computed(
  */
 const canSubmit = computed(() => {
   const i = issue.value
-  if (!i || myId.value == null) return true // 还没加载到就当能点，避免闪一下
+  if (!i || myId.value == null || props.completed || reviews.value.some(r => r.status === 'PENDING')) return false
   if (i.assigneeId) return i.assigneeId === myId.value || isAdmin.value
   return i.reporterId === myId.value || isAdmin.value
 })
@@ -137,6 +137,8 @@ const canSubmit = computed(() => {
 const submitBlocker = computed(() => {
   const i = issue.value
   if (!i) return ''
+  if (props.completed) return '任务已完成，移出终态列后可再次提交验收'
+  if (reviews.value.some(r => r.status === 'PENDING')) return '本轮已提交，请等待验收结论'
   if (!i.assigneeId) return '未指派的任务只能由报告人或管理员提交验收'
   return `只有任务负责人（${i.assigneeName || '负责人'}）或管理员可以提交验收`
 })
@@ -219,7 +221,11 @@ async function approve(item: IssueReview) {
     emit('updated')
   } catch (error: any) {
     if (error === 'cancel' || error === 'close') return
-    ElMessage.error(error?.response?.data?.message || error?.message || '操作失败')
+    if (error?.response?.status === 409) {
+      await load()
+      emit('updated')
+    }
+    if (!error?.mimoHandled) ElMessage.error(error?.message || '操作失败')
   }
 }
 
@@ -237,7 +243,11 @@ async function reject(item: IssueReview) {
     emit('updated')
   } catch (error: any) {
     if (error === 'cancel' || error === 'close') return
-    ElMessage.error(error?.response?.data?.message || error?.message || '操作失败')
+    if (error?.response?.status === 409) {
+      await load()
+      emit('updated')
+    }
+    if (!error?.mimoHandled) ElMessage.error(error?.message || '操作失败')
   }
 }
 

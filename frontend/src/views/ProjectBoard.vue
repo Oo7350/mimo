@@ -494,6 +494,7 @@ import { useUserStore } from "@/store/user"
 import { getBoard, moveIssue, updateColumn, createColumn, deleteColumn, sortColumns } from "@/api/board"
 import { getProjectById } from "@/api/project"
 import { getAvailableTransitions } from "@/api/workflow"
+import { chooseCompletionColumn } from "@/utils/completion"
 import { updateIssue } from "@/api/issue"
 import { avatarGradient } from "@/utils/color"
 import draggable from "vuedraggable"
@@ -955,10 +956,9 @@ function handleQuickReport(cmd: string) {
   }
 }
 
-function columnToStatus(colName: string): string {
-  if (colName.includes('待办') || colName.includes('todo')) return 'TODO'
-  if (colName.includes('完成') || colName.includes('done')) return 'DONE'
-  return 'IN_PROGRESS'
+function columnToStatus(column: any): string {
+  if (column.isTerminal) return 'DONE'
+  return /进行|progress/i.test(column.name) ? 'IN_PROGRESS' : 'TODO'
 }
 
 /**
@@ -991,9 +991,9 @@ async function handleDragChange(evt: any, targetColId: number) {  // 跨列拖�
     if (!targetCol) return
     // 先更新本地状态（状态更新）
     if (issue.type === 'BUG') {
-      issue.bugStatus = bugStatusToColumn(targetCol.name)
+      issue.bugStatus = bugStatusToColumn(targetCol)
     } else {
-      issue.status = columnToStatus(targetCol.name)
+      issue.status = columnToStatus(targetCol)
     }
     try {
       await moveIssue({ issueId: issue.id, targetColumnId: targetColId, sortOrder: evt.added.newIndex ?? 0 })
@@ -1037,12 +1037,8 @@ async function handleDragChange(evt: any, targetColId: number) {  // 跨列拖�
   }
 }
 
-// BUG 的 bugStatus → 列名映射（反向）- 保留兼容
-function bugStatusToColumn(colName: string): string {
-  const lower = (colName || '').toLowerCase()
-  if (lower.includes('done') || lower.includes('完成')) return 'CLOSED'
-  if (lower.includes('progress') || lower.includes('进行中')) return 'IN_PROGRESS'
-  return 'NEW' // 待办 → NEW/CONFIRMED
+function bugStatusToColumn(column: any): string {
+  return column.isTerminal ? 'CLOSED' : columnToStatus(column) === 'IN_PROGRESS' ? 'IN_PROGRESS' : 'NEW'
 }
 
 // 缺陷在独立状态列间拖拽（更新 bugStatus）
@@ -1050,13 +1046,17 @@ async function handleBugDragChange(evt: any, targetBugStatus: string) {
   if (!evt.added) return
   const issue = evt.added.element
   if (!issue?.id || issue.type !== 'BUG') return
-  // 状态更新
+  if (targetBugStatus === 'CLOSED') {
+    await quickComplete(issue)
+    await fetchBoard()
+    return
+  }
   issue.bugStatus = targetBugStatus
   try {
     await updateIssue({
       id: issue.id,
       bugStatus: targetBugStatus,
-      status: targetBugStatus === 'CLOSED' ? 'DONE' : 'IN_PROGRESS',
+      status: 'IN_PROGRESS',
     })
   } catch (e: any) {
     const msg = e?.response?.data?.message || e?.message || "状态更新失败"
@@ -1067,24 +1067,12 @@ async function handleBugDragChange(evt: any, targetBugStatus: string) {
 
 async function quickComplete(issue: any) {
   try {
-    if (issue.type === 'BUG') {
-      // 缺陷：标记为已关闭（CLOSED）
-      await updateIssue({ id: issue.id, bugStatus: 'CLOSED', status: 'DONE' })
-    } else {
-      // 故事/任务：拖到"完成"列
-      const doneCol = columns.value.find((c: any) => {
-        const n = (c.name || '').toLowerCase()
-        return n.includes('done') || n.includes('完成')
-      })
-      await updateIssue({
-        id: issue.id,
-        status: 'DONE',
-        columnId: doneCol?.id ?? issue.columnId,
-      })
-    }
+    const columnId = await chooseCompletionColumn(issue.id)
+    if (columnId == null) return
+    await updateIssue({ id: issue.id, status: 'DONE', columnId })
     ElMessage.success(`${issue.issueKey} 已标记完成`)
     await fetchBoard()
-  } catch { /* handled */ }
+  } catch { /* 请求拦截器展示原因 */ }
 }
 
 function handleBoardSync(event: any) {
@@ -1105,10 +1093,10 @@ function handleBoardSync(event: any) {
           movedIssue.columnId = event.targetColumnId
           // BUG 类型同步 bugStatus，其他类型同步 status
           if (movedIssue.type === 'BUG') {
-            movedIssue.bugStatus = bugStatusToColumn(targetCol.name)
-            movedIssue.status = columnToStatus(targetCol.name)
+            movedIssue.bugStatus = bugStatusToColumn(targetCol)
+            movedIssue.status = columnToStatus(targetCol)
           } else {
-            movedIssue.status = columnToStatus(targetCol.name)
+            movedIssue.status = columnToStatus(targetCol)
           }
           targetCol.issues?.push(movedIssue)
         }

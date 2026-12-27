@@ -64,7 +64,7 @@ class BoardServiceTest {
     @Test
     void shouldMoveStoryAndSyncGenericStatus() {
         Issue issue = issue("STORY");
-        when(issueMapper.selectById(10L)).thenReturn(issue);
+        when(issueMapper.lockForTransition(10L)).thenReturn(issue);
         when(boardColumnMapper.selectById(2L)).thenReturn(column(2L, "进行中"));
         when(boardColumnMapper.selectById(1L)).thenReturn(column(1L, "待办"));
         when(workflowService.validateTransition(issue, 1L, 2L, 9L)).thenReturn(true);
@@ -89,7 +89,7 @@ class BoardServiceTest {
     @Test
     void shouldBlockMoveToDoneWhenLatestReviewIsNotApproved() {
         Issue issue = issue("STORY");
-        when(issueMapper.selectById(10L)).thenReturn(issue);
+        when(issueMapper.lockForTransition(10L)).thenReturn(issue);
         when(boardColumnMapper.selectById(2L)).thenReturn(column(2L, "已完成"));
         when(workflowService.validateTransition(issue, 1L, 2L, 9L)).thenReturn(true);
         IssueReview pending = new IssueReview();
@@ -108,7 +108,7 @@ class BoardServiceTest {
     void shouldRejectIllegalBugStatusRollback() {
         Issue issue = issue("BUG");
         issue.setBugStatus("RESOLVED");
-        when(issueMapper.selectById(10L)).thenReturn(issue);
+        when(issueMapper.lockForTransition(10L)).thenReturn(issue);
         when(boardColumnMapper.selectById(2L)).thenReturn(column(2L, "待办"));
         when(workflowService.validateTransition(issue, 1L, 2L, 9L)).thenReturn(true);
 
@@ -123,7 +123,7 @@ class BoardServiceTest {
     void shouldCloseVerifiedBugAndMapGenericStatusToDone() {
         Issue issue = issue("BUG");
         issue.setBugStatus("VERIFIED");
-        when(issueMapper.selectById(10L)).thenReturn(issue);
+        when(issueMapper.lockForTransition(10L)).thenReturn(issue);
         when(boardColumnMapper.selectById(2L)).thenReturn(column(2L, "已完成"));
         when(boardColumnMapper.selectById(1L)).thenReturn(column(1L, "待办"));
         when(workflowService.validateTransition(issue, 1L, 2L, 9L)).thenReturn(true);
@@ -145,7 +145,7 @@ class BoardServiceTest {
     @Test
     void movingIssueShouldShiftOthersToMakeRoom() {
         Issue issue = issue("STORY");
-        when(issueMapper.selectById(10L)).thenReturn(issue);
+        when(issueMapper.lockForTransition(10L)).thenReturn(issue);
         when(boardColumnMapper.selectById(2L)).thenReturn(column(2L, "进行中"));
         when(boardColumnMapper.selectById(1L)).thenReturn(column(1L, "待办"));
         when(workflowService.validateTransition(issue, 1L, 2L, 9L)).thenReturn(true);
@@ -160,7 +160,7 @@ class BoardServiceTest {
     @Test
     void movingWithoutSortOrderShouldNotShiftAnything() {
         Issue issue = issue("STORY");
-        when(issueMapper.selectById(10L)).thenReturn(issue);
+        when(issueMapper.lockForTransition(10L)).thenReturn(issue);
         when(boardColumnMapper.selectById(2L)).thenReturn(column(2L, "进行中"));
         when(boardColumnMapper.selectById(1L)).thenReturn(column(1L, "待办"));
         when(workflowService.validateTransition(issue, 1L, 2L, 9L)).thenReturn(true);
@@ -366,6 +366,61 @@ class BoardServiceTest {
         verify(boardColumnMapper, never()).updateById(any(BoardColumn.class));
     }
 
+    @Test
+    void completionUsesFlagsAndChecksWorkflowWithoutMovingIssue() {
+        Issue issue = issue("TASK");
+        BoardColumn ordinary = column(1L, "完成准备");
+        ordinary.setIsTerminal(0);
+        BoardColumn allowed = column(2L, "已上线");
+        allowed.setIsTerminal(1);
+        BoardColumn blocked = column(3L, "发布");
+        blocked.setIsTerminal(1);
+        when(issueMapper.selectById(10L)).thenReturn(issue);
+        when(boardColumnMapper.selectList(any())).thenReturn(List.of(ordinary, blocked, allowed));
+        when(workflowService.validateTransition(issue, 1L, 3L, 9L))
+                .thenThrow(new BusinessException(com.mimo.common.ResultCode.FORBIDDEN, "责任人不符"));
+
+        assertThat(service().completionOptions(10L, 9L))
+                .containsExactly(new BoardService.CompletionOption(2L, "已上线"));
+        assertThat(issue.getColumnId()).isEqualTo(1L);
+        verify(issueMapper, never()).updateById(any());
+    }
+
+    @Test
+    void noColumnUsesSameOriginAsBoardForWorkflowValidation() {
+        Issue issue = issue("TASK");
+        issue.setColumnId(null);
+        when(issueMapper.lockForTransition(10L)).thenReturn(issue);
+        when(boardColumnMapper.selectOne(any())).thenReturn(column(1L, "待办"));
+        when(boardColumnMapper.selectById(2L)).thenReturn(column(2L, "进行中"));
+        when(userMapper.selectById(9L)).thenReturn(user(9L, "张三"));
+
+        service().moveIssue(10L, 2L, 0, 9L);
+        verify(workflowService).validateTransition(issue, 1L, 2L, 9L);
+        assertThat(issue.getInProgressStartedAt()).isNotNull();
+    }
+
+    @Test
+    void reviewedAgainAfterPreviewCannotComplete() {
+        Issue issue = issue("TASK");
+        BoardColumn done = column(2L, "已发布");
+        done.setIsTerminal(1);
+        IssueReview pending = new IssueReview();
+        pending.setStatus("PENDING");
+        when(issueMapper.selectById(10L)).thenReturn(issue);
+        when(issueMapper.lockForTransition(10L)).thenReturn(issue);
+        when(boardColumnMapper.selectList(any())).thenReturn(List.of(done));
+        when(boardColumnMapper.selectById(2L)).thenReturn(done);
+        when(issueReviewService.latest(10L)).thenReturn(null, pending);
+
+        BoardService board = service();
+        assertThat(board.completionOptions(10L, 9L)).hasSize(1);
+        assertThatThrownBy(() -> board.moveIssue(10L, 2L, 0, 9L))
+                .isInstanceOf(BusinessException.class).hasMessageContaining("最新验收");
+        verify(issueMapper, never()).updateById(any());
+        verify(webSocketService, never()).sendBoardUpdate(any(), any());
+    }
+
     private BoardService service() {
         return new BoardService(boardColumnMapper, issueMapper, issueLabelMapper, userMapper,
                 activityLogMapper, activityLogService, notificationService, webSocketService, workflowService,
@@ -412,7 +467,7 @@ class BoardServiceTest {
     @Test
     void shouldRejectMoveToColumnOfAnotherProject() {
         Issue issue = issue("STORY");
-        when(issueMapper.selectById(10L)).thenReturn(issue);
+        when(issueMapper.lockForTransition(10L)).thenReturn(issue);
         BoardColumn foreign = column(7L, "别的项目的列");
         foreign.setProjectId(3L + 100L);
         when(boardColumnMapper.selectById(7L)).thenReturn(foreign);

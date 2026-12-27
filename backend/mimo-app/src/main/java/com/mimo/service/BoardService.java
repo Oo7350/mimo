@@ -207,23 +207,82 @@ public class BoardService {
 
     @Transactional
     public void moveIssue(Long issueId, Long targetColumnId, Integer sortOrder, Long operatorId) {
-        Issue issue = issueMapper.selectById(issueId);
+        Issue issue = issueMapper.lockForTransition(issueId);
         if (issue == null) throw new BusinessException(ResultCode.ISSUE_NOT_FOUND);
 
         Long oldColumnId = issue.getColumnId();
-        String oldStatus = issue.getStatus();
+        BoardColumn target = prepareMove(issue, targetColumnId, sortOrder, operatorId);
+        issueMapper.updateById(issue);
+        RowCaches.invalidateAll();
+        recordMove(issue, oldColumnId, target, operatorId);
+    }
 
-        // v2.22.30（BUG-211）：先确认目标列是这个项目的列，再谈工作流。
-        // 顺序是有意的：列都不属于本项目时，validateTransition 会按"本项目没有这条转换"报一句
-        // 让人摸不着头脑的错，甚至直接放行（项目还没配工作流时），最后把卡写进别人项目的列。
-        BoardColumn targetColumn = boardColumnMapper.selectById(targetColumnId);
-        if (targetColumn == null) throw new BusinessException(ResultCode.NOT_FOUND, "看板列不存在");
-        if (!java.util.Objects.equals(targetColumn.getProjectId(), issue.getProjectId())) {
+    public record CompletionOption(Long id, String name) {}
+
+    public List<CompletionOption> completionOptions(Long issueId, Long operatorId) {
+        Issue issue = issueMapper.selectById(issueId);
+        if (issue == null) throw new BusinessException(ResultCode.ISSUE_NOT_FOUND);
+        return completionOptions(issue, operatorId);
+    }
+
+    // 只返回此人现在能进入的终态。预览不替代写入时的重新校验。
+    private List<CompletionOption> completionOptions(Issue issue, Long operatorId) {
+        enforceReviewGate(issue);
+        List<CompletionOption> choices = new ArrayList<>();
+        BusinessException blocked = null;
+        for (BoardColumn col : boardColumnMapper.selectList(new LambdaQueryWrapper<BoardColumn>()
+                .eq(BoardColumn::getProjectId, issue.getProjectId()).orderByAsc(BoardColumn::getSortOrder))) {
+            if (!BoardColumnRules.isTerminal(col)) continue;
+            try {
+                validateMove(issue, col, operatorId);
+                choices.add(new CompletionOption(col.getId(), col.getName()));
+            } catch (BusinessException e) {
+                if (blocked == null) blocked = e;
+            }
+        }
+        if (choices.isEmpty()) {
+            if (blocked != null) throw blocked;
+            throw new BusinessException(ResultCode.CONFLICT, "看板没有终态列，请先在列设置中指定终态");
+        }
+        return choices;
+    }
+
+    Long uniqueCompletionColumn(Issue issue, Long operatorId) {
+        List<CompletionOption> choices = completionOptions(issue, operatorId);
+        if (choices.size() != 1) throw new BusinessException(ResultCode.CONFLICT, "有多个可用终态，请选择目标列");
+        return choices.get(0).id();
+    }
+
+    private void validateMove(Issue issue, BoardColumn target, Long operatorId) {
+        Long source = issue.getColumnId();
+        if (source == null) {
+            // 无归属卡在 getBoard 中显示在第一列。按同一位置校验，不能从 null 跳过工作流。
+            BoardColumn first = boardColumnMapper.selectOne(new LambdaQueryWrapper<BoardColumn>()
+                    .eq(BoardColumn::getProjectId, issue.getProjectId())
+                    .orderByAsc(BoardColumn::getSortOrder).last("LIMIT 1"));
+            if (first != null) source = first.getId();
+        }
+        workflowService.validateTransition(issue, source, target.getId(), operatorId);
+        if ("BUG".equals(issue.getType())) {
+            String from = issue.getBugStatus();
+            String to = columnToBugStatus(target);
+            if (from != null && !from.equals(to) && !isValidBugTransition(from, to)) {
+                throw new BusinessException(ResultCode.BAD_REQUEST,
+                        "不能将缺陷从「" + bugStatusLabel(from) + "」状态返回到「" + bugStatusLabel(to) + "」状态");
+            }
+        }
+    }
+
+    // 调用方持有工作项行锁。在其他字段修改前检查原工作流及责任人，保存后再记录事件。
+    BoardColumn prepareMove(Issue issue, Long targetColumnId, Integer sortOrder, Long operatorId) {
+        BoardColumn target = boardColumnMapper.selectById(targetColumnId);
+        if (target == null) throw new BusinessException(ResultCode.NOT_FOUND, "看板列不存在");
+        if (!Objects.equals(target.getProjectId(), issue.getProjectId())) {
             throw new BusinessException(ResultCode.BAD_REQUEST, "看板列不属于这个任务所在的项目");
         }
-
-        // 工作流校验：如果项目定义了该类型的工作流，检查转换是否合法
-        workflowService.validateTransition(issue, oldColumnId, targetColumnId, operatorId);
+        validateMove(issue, target, operatorId);
+        if (BoardColumnRules.isTerminal(target)) enforceReviewGate(issue);
+        Long issueId = issue.getId();
 
         // 这里**没有**再加一把列锁（v2.22.15 量过之后决定不加）。
         // 曾经担心"两张卡同时拖到第 0 位会都写成 0"（并列排序位），于是加过
@@ -242,45 +301,19 @@ public class BoardService {
             issueMapper.shiftSortOrdersFrom(targetColumnId, sortOrder, issueId);
         }
 
+        String oldStatus = issue.getStatus();
         issue.setColumnId(targetColumnId);
-        issue.setSortOrder(sortOrder);
-
-        // 同步 status 字段（STORY/TASK）和 bugStatus 字段（BUG）
-        BoardColumn targetCol = targetColumn;
-        if (targetCol != null) {
-            if (isTerminalColumn(targetCol)) {
-                enforceReviewGate(issue);
-            }
-            if ("BUG".equals(issue.getType())) {
-                // BUG 类型：根据目标列名映射 bugStatus
-                String newBugStatus = columnToBugStatus(targetCol);
-                // 验证 BUG 状态转换是否合法
-                String oldBugStatus = issue.getBugStatus();
-                if (oldBugStatus != null && !oldBugStatus.equals(newBugStatus)) {
-                    if (!isValidBugTransition(oldBugStatus, newBugStatus)) {
-                        // 状态回退不合法，返回明确错误信息供前端显示toast
-                        throw new BusinessException(ResultCode.BAD_REQUEST,
-                            "不能将缺陷从「" + bugStatusLabel(oldBugStatus) + "」状态返回到「" + bugStatusLabel(newBugStatus) + "」状态");
-                    }
-                }
-                issue.setBugStatus(newBugStatus);
-                // 同步通用 status 字段以便看板统一展示
-                issue.setStatus(bugStatusToGenericStatus(newBugStatus));
-            } else {
-                // STORY/TASK 类型：映射通用 status
-                String newStatus = columnToStatus(targetCol);
-                issue.setStatus(newStatus);
-            }
-        }
-
-        // 进行中自动计时：进入进行中开始计时，离开时把本轮时长累加进 inProgressSeconds
+        if (sortOrder != null) issue.setSortOrder(sortOrder);
+        issue.setStatus(columnToStatus(target));
+        if ("BUG".equals(issue.getType())) issue.setBugStatus(columnToBugStatus(target));
         IssueTimerUtil.apply(issue, oldStatus);
+        return target;
+    }
 
-        issueMapper.updateById(issue);
-        RowCaches.invalidateAll(); // 行缓存：写完就清，别让同一请求里的读拿到旧行
-        logMoveActivity(issue, oldColumnId, targetCol, operatorId);
+    void recordMove(Issue issue, Long oldColumnId, BoardColumn target, Long operatorId) {
+        logMoveActivity(issue, oldColumnId, target, operatorId);
         refreshSnapshotAfterCommit(issue.getProjectId());
-        broadcastMove(issue.getProjectId(), issueId, targetColumnId, sortOrder);
+        broadcastMove(issue.getProjectId(), issue.getId(), target.getId(), issue.getSortOrder());
     }
 
     /**
@@ -316,12 +349,6 @@ public class BoardService {
         } else {
             refresh.run();
         }
-    }
-
-    private boolean isTerminalColumn(BoardColumn column) {
-        // 口径统一在 BoardColumnRules（趋势统计也要用同一把尺子，别各写一遍）。
-        // v2.22.13 起看列上的 is_terminal，不再猜列名（BUG-171）。
-        return BoardColumnRules.isTerminal(column);
     }
 
     /**
@@ -420,21 +447,6 @@ public class BoardService {
         String lower = column.getName() == null ? "" : column.getName().toLowerCase();
         if (lower.contains("progress") || lower.contains("进行")) return "IN_PROGRESS";
         return "NEW"; // 待办列默认 NEW
-    }
-
-    /**
-     * BUG 的 bugStatus → 通用 status 映射（用于看板统一展示）
-     */
-    private String bugStatusToGenericStatus(String bugStatus) {
-        if (bugStatus == null) return "TODO";
-        switch (bugStatus) {
-            case "CLOSED":
-            case "VERIFIED":
-            case "RESOLVED": return "DONE";
-            case "IN_PROGRESS":
-            case "CONFIRMED": return "IN_PROGRESS";
-            default: return "TODO"; // NEW, REOPENED → TODO
-        }
     }
 
     private IssueVO toIssueVO(Issue issue, Map<Long, User> userMap, Map<Long, List<IssueLabelVO>> labelMap) {
