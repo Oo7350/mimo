@@ -2,12 +2,7 @@
   <AuthLayout>
     <div class="auth-form">
       <h2 class="auth-form__title">
-        <ShinyText
-          text="欢迎回来"
-          color="#0f172a"
-          shine-color="#7c3aed"
-          :speed="3"
-        />
+        欢迎回来
       </h2>
       <p class="auth-form__desc">登录你的 Mimo 账号，继续团队协作</p>
 
@@ -65,7 +60,7 @@ import { ElMessage } from "element-plus"
 import { useUserStore } from "@/store/user"
 import type { FormInstance, FormRules } from "element-plus"
 import AuthLayout from "@/components/layout/AuthLayout.vue"
-import ShinyText from "@/components/common/ShinyText.vue"
+import { wasReported } from "@/api/request"
 
 const userStore = useUserStore()
 const formRef = ref<FormInstance>()
@@ -104,10 +99,12 @@ const rules: FormRules = {
 
 async function handleLogin() {
   const valid = await formRef.value?.validate().catch(() => false)
-  if (!valid) return
+  if (!valid || loading.value) return
   loading.value = true
   try {
     await userStore.login(form.username, form.password)
+  } catch (error) {
+    if (!wasReported(error)) throw error
   } finally {
     loading.value = false
   }

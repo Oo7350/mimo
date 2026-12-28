@@ -1,17 +1,12 @@
 <template>
-  <el-container class="mimo-layout" :class="{ 'compact-profile': compactProfile }">
+  <el-container class="mimo-layout" :class="{ 'compact-profile': compactNavigation }">
     <!-- 顶栏 -->
     <el-header class="mimo-header" height="56px">
       <div class="mimo-header__left">
-        <div class="mimo-header__logo" @click="$router.push('/')">
-          <svg class="mimo-header__logo-icon" viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg">
-            <rect width="32" height="32" rx="8" fill="var(--color-primary-solid)" />
-            <rect x="7" y="8" width="5" height="16" rx="2" fill="white" opacity="0.95" />
-            <rect x="14" y="8" width="5" height="11" rx="2" fill="white" opacity="0.75" />
-            <rect x="21" y="8" width="5" height="14" rx="2" fill="white" opacity="0.55" />
-          </svg>
+        <button type="button" class="mimo-header__logo" @click="$router.push('/')">
+          <img class="mimo-header__logo-icon" src="/midi.png" alt="" />
           <span>Mimo</span>
-        </div>
+        </button>
         <BreadcrumbNav />
         <!-- 项目切换下拉（仅在看板/Sprint/报告页面显示） -->
         <div v-if="isProjectPage" class="project-switcher" style="margin-left: 12px">
@@ -40,15 +35,14 @@
       </div>
       <div class="mimo-header__right">
         <el-tooltip :content="appStore.darkMode ? '切换浅色模式' : '切换深色模式'" placement="bottom">
-          <el-icon :size="20" class="mimo-header__theme-toggle" @click="appStore.toggleDarkMode()">
-            <Sunny v-if="appStore.darkMode" />
-            <Moon v-else />
-          </el-icon>
+          <button type="button" aria-label="切换主题" class="mimo-header__theme-toggle" @click="appStore.toggleDarkMode()">
+            <el-icon :size="18"><Sunny v-if="appStore.darkMode" /><Moon v-else /></el-icon>
+          </button>
         </el-tooltip>
         <el-badge :value="unreadCount" :max="99" :hidden="unreadCount === 0">
-          <el-icon :size="20" class="mimo-header__bell" @click="toggleNotifications">
-            <Bell />
-          </el-icon>
+          <button type="button" :aria-expanded="showNotifications" aria-label="查看通知" class="mimo-header__bell" @click="toggleNotifications">
+            <el-icon :size="18"><Bell /></el-icon>
+          </button>
         </el-badge>
         <div v-if="showNotifications" class="notification-dropdown" @click.stop>
           <div class="notification-dropdown__header">
@@ -59,6 +53,9 @@
           </div>
           <div v-if="notifLoading" class="notification-dropdown__empty">
             加载中...
+          </div>
+          <div v-else-if="notifFailed" class="notification-dropdown__empty">
+            通知加载失败 <el-button link type="primary" @click="fetchNotifications">重试</el-button>
           </div>
           <div v-else-if="!notifications.length" class="notification-dropdown__empty">
             <el-empty description="暂无通知" :image-size="60" />
@@ -109,7 +106,7 @@
             :default-active="activeMenu"
             :collapse="isCollapsed"
             router
-            class="mimo-sidebar__menu"
+            :collapse-transition="false" class="mimo-sidebar__menu"
           >
             <!-- 进入项目后：左侧切换成项目内导航，不再显示全局功能清单 -->
             <template v-if="currentProjectId">
@@ -120,7 +117,7 @@
               <div v-show="!isCollapsed" class="mimo-nav-project">{{ currentProjectName }}</div>
               <el-menu-item v-for="item in projectNavItems" :key="item.path" :index="item.path">
                 <MimoIcon :name="item.icon" :size="18" />
-                <span>{{ item.label }}</span>
+                <template #title>{{ item.label }}</template>
               </el-menu-item>
             </template>
 
@@ -130,18 +127,18 @@
                 <div v-show="!isCollapsed" class="mimo-nav-label">{{ group.label }}</div>
                 <el-menu-item v-for="item in group.items" :key="item.path" :index="item.path">
                   <MimoIcon :name="item.icon" :size="18" />
-                  <span>{{ item.label }}</span>
+                  <template #title>{{ item.label }}</template>
                 </el-menu-item>
               </template>
             </template>
           </el-menu>
 
-          <div class="mimo-sidebar__toggle" @click="toggleSidebar">
+          <button type="button" :aria-label="isCollapsed ? '展开导航' : '收起导航'" class="mimo-sidebar__toggle" @click="toggleSidebar">
             <el-icon :size="18">
               <Fold v-if="!isCollapsed" />
               <Expand v-else />
             </el-icon>
-          </div>
+          </button>
         </div>
       </el-aside>
 
@@ -159,7 +156,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, watch } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue'
 import { useMediaQuery } from '@vueuse/core'
 import { useRoute, useRouter } from 'vue-router'
 import { useUserStore } from '@/store/user'
@@ -167,7 +164,6 @@ import { useAppStore } from '@/store/app'
 import { usePermissionStore } from '@/store/permission'
 import { ElMessage, ElMessageBox, ElNotification } from 'element-plus'
 import { getMyProjects } from '@/api/project'
-import { getNotifications } from '@/api/notification'
 import type { ProjectVO } from '@/types'
 import BreadcrumbNav from './BreadcrumbNav.vue'
 import AdminBadge from '@/components/common/AdminBadge.vue'
@@ -189,18 +185,18 @@ const router = useRouter()
 const userStore = useUserStore()
 const appStore = useAppStore()
 const { startTour, maybeAutoTour } = useTour()
-const { unreadCount, notifications, loading: notifLoading, fetchNotifications, handleMarkRead, handleMarkAllRead } = useNotifications()
+const { unreadCount, notifications, loading: notifLoading, failed: notifFailed, fetchNotifications, handleMarkRead, handleMarkAllRead } = useNotifications()
 const { connect: wsConnect, disconnect: wsDisconnect } = useWebSocket()
 const { open: openCommandPalette } = useCommandPalette()
 
-// 窄屏设置页给表单留出空间，临时展开导航不修改其他页面的偏好。
+// 窄屏默认收起导航，给正文留出空间，临时展开导航不修改其他页面的偏好。
 const narrowScreen = useMediaQuery('(max-width: 640px)')
-const compactProfile = computed(() => narrowScreen.value && route.path === '/profile')
-const profileNavOpen = ref(false)
-watch(compactProfile, () => { profileNavOpen.value = false })
-const isCollapsed = computed(() => compactProfile.value ? !profileNavOpen.value : appStore.sidebarCollapsed)
+const compactNavigation = computed(() => narrowScreen.value)
+const mobileNavOpen = ref(false)
+watch([compactNavigation, () => route.path], () => { mobileNavOpen.value = false })
+const isCollapsed = computed(() => compactNavigation.value ? !mobileNavOpen.value : appStore.sidebarCollapsed)
 function toggleSidebar() {
-  if (compactProfile.value) profileNavOpen.value = !profileNavOpen.value
+  if (compactNavigation.value) mobileNavOpen.value = !mobileNavOpen.value
   else appStore.toggleSidebar()
 }
 const sidebarWidth = computed(() => isCollapsed.value ? '64px' : '230px')
@@ -399,7 +395,7 @@ async function fetchMyProjects() {
 
 function handleClickOutside(e: MouseEvent) {
   const target = e.target as HTMLElement
-  if (!target.closest('.mimo-header__bell') && !target.closest('.notification-dropdown')) {
+  if (!target.closest('.mimo-header__bell') && !target.closest('.notification-dropdown') && !target.closest('.el-notification')) {
     showNotifications.value = false
   }
 }
@@ -421,28 +417,37 @@ onMounted(() => {
   if (!permissionStore.loaded) permissionStore.fetch()
 })
 
-/** 检查是否有未读的审批通知，有则弹窗提示 */
+let activeLayout = true
+let closeReminder: (() => void) | undefined
+onBeforeUnmount(() => {
+  activeLayout = false
+  closeReminder?.()
+  document.removeEventListener('click', handleClickOutside)
+})
+
+// 只汇总提醒一次。消息正文仍在通知列表，不改变已读状态。
 async function checkApprovalNotifications() {
-  try {
-    const res = await getNotifications(10)
-    const list = res.data || []
-    const approvalNotifs = list.filter((n: any) =>
-      !n.isRead && n.type?.startsWith('APPROVAL_')
-    )
-    if (approvalNotifs.length > 0) {
-      approvalNotifs.forEach((n: any, idx: number) => {
-        setTimeout(() => {
-          ElNotification({
-            title: n.title,
-            message: n.content,
-            type: n.type === 'APPROVAL_APPROVED' ? 'success' : 'warning',
-            duration: 6000,
-            position: 'top-right',
-          })
-        }, idx * 500) // 错开显示，避免重叠
-      })
-    }
-  } catch { /* ignore */ }
+  await fetchNotifications()
+  if (!activeLayout || notifFailed.value) return
+  const approvals = notifications.value.filter(n => !n.isRead && n.type?.startsWith('APPROVAL_'))
+  if (!approvals.length) return
+  const key = 'mimo.approvals.' + (approvals[0].userId ?? userStore.userInfo?.id ?? 'session')
+  const signature = approvals.map(n => n.id).join(',')
+  if (sessionStorage.getItem(key) === signature) return
+  sessionStorage.setItem(key, signature)
+  const reminder = ElNotification({
+    title: approvals.length === 1 ? approvals[0].title : '有 ' + approvals.length + ' 条未读审批通知',
+    message: approvals.length === 1 ? approvals[0].content : '点击查看审批详情',
+    type: 'info',
+    duration: 5000,
+    position: 'bottom-left',
+    onClick: () => {
+      reminder.close()
+      showNotifications.value = true
+      fetchNotifications()
+    },
+  })
+  closeReminder = () => reminder.close()
 }
 
 watch(() => route.path, () => {

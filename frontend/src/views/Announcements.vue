@@ -91,6 +91,8 @@
 </template>
 
 <script setup lang="ts">
+import { wasReported } from '@/api/request'
+
 import PageHint from "@/components/common/PageHint.vue"
 import { ref, onMounted, computed } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -133,7 +135,7 @@ async function loadList() {
     const res = await listAnnouncements(1, 50)
     list.value = res.data || []
   } catch (e: any) {
-    ElMessage.error('加载失败：' + (e?.message || ''))
+    if (!wasReported(e)) ElMessage.error('加载失败：' + (e?.message || ''))
   } finally {
     loading.value = false
   }
@@ -183,7 +185,7 @@ async function handleSave() {
     editorVisible.value = false
     await loadList()
   } catch (e: any) {
-    ElMessage.error('保存失败：' + (e?.message || ''))
+    if (!wasReported(e)) ElMessage.error('保存失败：' + (e?.message || ''))
   } finally {
     saving.value = false
   }
@@ -202,7 +204,7 @@ async function handleDelete(a: AnnouncementVO) {
     ElMessage.success('已删除')
     await loadList()
   } catch (e: any) {
-    ElMessage.error('删除失败：' + (e?.message || ''))
+    if (!wasReported(e)) ElMessage.error('删除失败：' + (e?.message || ''))
   }
 }
 

@@ -110,6 +110,8 @@
 </template>
 
 <script setup lang="ts">
+import { wasReported } from '@/api/request'
+
 import { ref, reactive, onMounted } from 'vue'
 import { getAllUserLevels, setUserLevel } from '@/api/user-level'
 import { ElMessage } from 'element-plus'
@@ -223,7 +225,7 @@ async function handleLevelChange(userId: number, newLevel: number) {
     ElMessage.success(`已更新为 ${label}`)
     await fetchData()
   } catch (e: any) {
-    ElMessage.error(e?.response?.data?.message || '设置失败')
+    if (!wasReported(e)) ElMessage.error(e?.response?.data?.message || '设置失败')
   }
 }
 

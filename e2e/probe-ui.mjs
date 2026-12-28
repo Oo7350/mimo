@@ -292,7 +292,7 @@ const SURFACES = [
     open: async (page) => {
       await page.goto(`${BASE}/projects/1/board`, { waitUntil: "domcontentloaded" });
       await page.waitForTimeout(1800);
-      await page.locator(".board__toolbar-actions .el-button--primary").first().click();
+      await page.locator(".board__toolbar-actions").getByRole("button", { name: /快捷操作/ }).click();
       // 页面上同时存在好几个 .el-dropdown-menu（别的下拉的隐藏容器，高度 0），
       // 只有点开的那个有高度——按"attached"等会立刻返回，量到的就是隐藏层。
       await page.locator(".el-dropdown-menu:visible").first().waitFor({ timeout: 8000 });

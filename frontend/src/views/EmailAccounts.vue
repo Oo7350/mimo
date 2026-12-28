@@ -155,6 +155,8 @@
 </template>
 
 <script setup lang="ts">
+import { wasReported } from '@/api/request'
+
 import PageHint from "@/components/common/PageHint.vue"
 import { ref, onMounted, reactive } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -218,7 +220,7 @@ async function loadAccounts() {
     const res = await listEmailAccounts()
     accounts.value = res.data || []
   } catch (e: any) {
-    ElMessage.error('加载失败：' + (e?.message || ''))
+    if (!wasReported(e)) ElMessage.error('加载失败：' + (e?.message || ''))
   }
 }
 
@@ -272,7 +274,7 @@ async function handleBind() {
     bindVisible.value = false
     await loadAccounts()
   } catch (e: any) {
-    ElMessage.error('绑定失败：' + (e?.message || ''))
+    if (!wasReported(e)) ElMessage.error('绑定失败：' + (e?.message || ''))
   } finally {
     binding.value = false
   }
@@ -287,7 +289,7 @@ async function handleTest() {
     await testEmailConnection({ ...bindForm })
     ElMessage.success('连接成功：IMAP 凭据有效')
   } catch (e: any) {
-    ElMessage.error('连接失败：' + (e?.message || ''))
+    if (!wasReported(e)) ElMessage.error('连接失败：' + (e?.message || ''))
   } finally {
     testing.value = false
   }
@@ -306,7 +308,7 @@ async function handleUnbind(row: EmailAccountVO) {
     ElMessage.success('已解绑')
     await loadAccounts()
   } catch (e: any) {
-    ElMessage.error('解绑失败：' + (e?.message || ''))
+    if (!wasReported(e)) ElMessage.error('解绑失败：' + (e?.message || ''))
   }
 }
 
@@ -342,7 +344,7 @@ async function handleSaveNotify() {
     notifyVisible.value = false
     await loadAccounts()
   } catch (e: any) {
-    ElMessage.error('保存失败：' + (e?.message || ''))
+    if (!wasReported(e)) ElMessage.error('保存失败：' + (e?.message || ''))
   } finally {
     savingNotify.value = false
   }
@@ -356,7 +358,7 @@ async function handleSendTest() {
     const res = await sendTestNotification(notifyForm.accountId)
     ElMessage.success(res.message || '测试邮件已发送')
   } catch (e: any) {
-    ElMessage.error('发送失败：' + (e?.message || '请检查 SMTP 配置或授权码'))
+    if (!wasReported(e)) ElMessage.error('发送失败：' + (e?.message || '请检查 SMTP 配置或授权码'))
   } finally {
     sendingTest.value = false
   }
@@ -367,7 +369,7 @@ async function handleDebug(row: EmailAccountVO) {
     const res = await request.get(`/email/accounts/${row.id}/debug`)
     ElMessage.success(res.data || '无数据')
   } catch (e: any) {
-    ElMessage.error('诊断失败：' + (e?.message || ''))
+    if (!wasReported(e)) ElMessage.error('诊断失败：' + (e?.message || ''))
   }
 }
 

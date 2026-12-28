@@ -3,6 +3,7 @@
 
     <div class="dash-hero">
       <div class="dash-hero__text">
+        <div class="dispatch-date">{{ new Date().toLocaleDateString('zh-CN', {month:'long',day:'numeric',weekday:'long'}) }}</div>
         <h1>{{ greeting }}，{{ userStore.username }}</h1>
         <p>
           <!-- 管理员身份在页面第一屏就要看得出来，否则"我能看全员"这件事没人知道 -->
@@ -13,10 +14,10 @@
           <template v-if="tasks.length">
             当前共有 <strong>{{ tasks.length }}</strong> 项个人任务
           </template>
-          <template v-else-if="!loading && dashboard?.myProjects?.length">
+          <template v-else-if="!loading && !workbenchFailed && dashboard?.myProjects?.length">
             当前没有待办任务
           </template>
-          <template v-else-if="!loading">
+          <template v-else-if="!loading && !dashboardFailed && !workbenchFailed">
             加入或创建团队，开始第一个项目
           </template>
           <template v-if="pendingCount > 0">
@@ -43,7 +44,12 @@
     </div>
 
     <!-- 统计卡片 — 数字滚动入场 -->
-    <div class="dash-stats">
+    <el-alert v-if="dashboardFailed || workbenchFailed" type="error" :closable="false" show-icon>
+      <template #title>部分工作台数据未能加载
+        <el-button link type="primary" @click="retryDashboard">重新加载</el-button>
+      </template>
+    </el-alert>
+    <div v-if="!workbenchFailed" class="dash-stats" v-loading="workbenchLoading">
       <div class="dash-stat">
         <span class="dash-stat__value">
           <CountUp :to="tasks.length" :duration="1.4" />
@@ -79,7 +85,8 @@
       空库时给三步上手清单（建项目 → 建迭代 → 拉任务），有数据时给优先级最高的三件事。
       以前这些信息散在下面四五个面板里，用户得自己扫一遍才知道先干哪个。
     -->
-    <div v-if="!loading" class="dash-next">
+    <div class="dispatch-row">
+    <div v-if="!loading && !dashboardFailed && !workbenchFailed" class="dash-next">
       <div class="dash-next__hd">
         <span class="dash-next__title">接下来做什么</span>
         <span class="dash-next__hint">{{ nextUpHint }}</span>
@@ -153,7 +160,7 @@
           <span class="dash-next__item-go">去处理 →</span>
         </button>
         <div v-if="!nextUps.length" class="dash-next__empty">
-          没有卡在你这儿的事。
+          暂无待处理事项。
           <el-button size="small" type="primary" link @click="$router.push('/projects')">
             去项目里挑一件
           </el-button>
@@ -162,7 +169,9 @@
     </div>
 
     <!-- 快捷操作 — 纯文字按钮，无边框图标 -->
-    <div class="dash-shortcuts">
+
+
+    <div class="dash-shortcuts"><strong>常用入口</strong>
       <button
         v-for="qa in quickActions"
         :key="qa.label"
@@ -174,7 +183,7 @@
         {{ qa.label }}
       </button>
     </div>
-
+    </div>
     <!-- Sprint 提示 -->
     <div v-if="dashboard?.activeSprints?.length" class="dash-banner">
       当前有 {{ dashboard.activeSprints.length }} 个活跃 Sprint：
@@ -921,7 +930,14 @@ function formatTime(value?: string) {
 let dashboardReqId = 0
 let workbenchReqId = 0
 
+const dashboardFailed = ref(false)
+const workbenchFailed = ref(false)
+function retryDashboard() {
+  if (dashboardFailed.value) fetchDashboard()
+  if (workbenchFailed.value) fetchWorkbench()
+}
 async function fetchDashboard() {
+  dashboardFailed.value = false
   const reqId = ++dashboardReqId
   loading.value = true
   try {
@@ -929,13 +945,14 @@ async function fetchDashboard() {
     if (reqId !== dashboardReqId) return // 有更新的请求在路上，这份是旧的
     dashboard.value = response.data
   } catch {
-    if (reqId === dashboardReqId) dashboard.value = null
+    if (reqId === dashboardReqId) dashboardFailed.value = true
   } finally {
     if (reqId === dashboardReqId) loading.value = false
   }
 }
 
 async function fetchWorkbench() {
+  workbenchFailed.value = false
   const reqId = ++workbenchReqId
   workbenchLoading.value = true
   try {
@@ -943,7 +960,7 @@ async function fetchWorkbench() {
     if (reqId !== workbenchReqId) return // 同上：迟到的旧响应不许覆盖新数据
     workbench.value = response.data
   } catch {
-    if (reqId === workbenchReqId) workbench.value = null
+    if (reqId === workbenchReqId) workbenchFailed.value = true
   } finally {
     if (reqId === workbenchReqId) workbenchLoading.value = false
   }
@@ -977,7 +994,6 @@ async function approvePending(item: PendingWorkbenchReview) {
     })
     actingReviewId.value = item.id
     await approveIssueReview(item.id, result.value)
-    ElMessage.closeAll() // request 拦截器已经弹过一条，避免两层提示
     ElMessage.success(`已通过 ${item.issueKey} 的验收`)
     await fetchWorkbench()
   } catch (error: any) {
@@ -1000,7 +1016,6 @@ async function rejectPending(item: PendingWorkbenchReview) {
     })
     actingReviewId.value = item.id
     await rejectIssueReview(item.id, result.value)
-    ElMessage.closeAll()
     ElMessage.success(`已打回 ${item.issueKey}，提交人会收到通知`)
     await fetchWorkbench()
   } catch (error: any) {

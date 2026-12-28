@@ -100,6 +100,8 @@
 </template>
 
 <script setup lang="ts">
+import { wasReported } from '@/api/request'
+
 import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue'
 import { ElMessage, ElMessageBox, FormInstance, FormRules } from 'element-plus'
 import {
@@ -208,7 +210,7 @@ async function load() {
     const res = await listWorkLogsByIssue(props.issueId)
     logs.value = (res.data || []) as WorkLogVO[]
   } catch (e: any) {
-    ElMessage.error(e?.response?.data?.message || e?.message || '工时加载失败')
+    if (!wasReported(e)) ElMessage.error(e?.response?.data?.message || e?.message || '工时加载失败')
   }
 }
 
@@ -234,7 +236,7 @@ async function handleCreate() {
     showCreate.value = false
     await load()
   } catch (e: any) {
-    ElMessage.error(e?.response?.data?.message || e?.message || '保存失败')
+    if (!wasReported(e)) ElMessage.error(e?.response?.data?.message || e?.message || '保存失败')
   } finally {
     creating.value = false
   }
@@ -249,7 +251,7 @@ async function handleDelete(id: number) {
     ElMessage.success('已删除')
     await load()
   } catch (e: any) {
-    ElMessage.error(e?.response?.data?.message || e?.message || '删除失败')
+    if (!wasReported(e)) ElMessage.error(e?.response?.data?.message || e?.message || '删除失败')
   }
 }
 

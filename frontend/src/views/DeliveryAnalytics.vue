@@ -108,6 +108,8 @@
 </template>
 
 <script setup lang="ts">
+import { wasReported } from '@/api/request'
+
 import { computed, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
@@ -164,7 +166,7 @@ async function loadCfd() {
     })
     cfdData.value = response.data
   } catch (error: any) {
-    ElMessage.error(error?.response?.data?.message || error?.message || '累积流图加载失败')
+    if (!wasReported(error)) ElMessage.error(error?.response?.data?.message || error?.message || '累积流图加载失败')
   } finally {
     cfdLoading.value = false
   }
@@ -196,7 +198,7 @@ async function refreshAll() {
     await loadCfd()
     ElMessage.success('交付分析已刷新')
   } catch (error: any) {
-    ElMessage.error(error?.response?.data?.message || error?.message || '交付分析加载失败')
+    if (!wasReported(error)) ElMessage.error(error?.response?.data?.message || error?.message || '交付分析加载失败')
   } finally {
     refreshing.value = false
   }

@@ -1,7 +1,18 @@
 import request from "./request";
 
+// 导航、项目列表和命令面板同时挂载时，共享本次请求，不缓存结果。
+let pendingProjects: ReturnType<typeof request.get<any>> | undefined;
+let pendingSession: string | null;
 export function getMyProjects() {
-  return request.get("/projects/my");
+  const session = localStorage.getItem("token");
+  if (!pendingProjects || pendingSession !== session) {
+    pendingSession = session;
+    const fetch = request.get("/projects/my").finally(() => {
+      if (pendingProjects === fetch) pendingProjects = undefined;
+    });
+    pendingProjects = fetch;
+  }
+  return pendingProjects;
 }
 
 export function getProjectById(id: number) {

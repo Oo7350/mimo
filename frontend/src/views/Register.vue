@@ -2,12 +2,7 @@
   <AuthLayout>
     <div class="auth-form">
       <h2 class="auth-form__title">
-        <ShinyText
-          text="创建账号"
-          color="#0f172a"
-          shine-color="#7c3aed"
-          :speed="3"
-        />
+        创建账号
       </h2>
       <p class="auth-form__desc">注册 Mimo，开启高效的项目协作之旅</p>
 
@@ -87,7 +82,7 @@ import { ref, reactive } from "vue"
 import { useUserStore } from "@/store/user"
 import type { FormInstance, FormRules } from "element-plus"
 import AuthLayout from "@/components/layout/AuthLayout.vue"
-import ShinyText from "@/components/common/ShinyText.vue"
+import { wasReported } from "@/api/request"
 
 const userStore = useUserStore()
 const formRef = ref<FormInstance>()
@@ -150,7 +145,7 @@ const rules: FormRules = {
 
 async function handleRegister() {
   const valid = await formRef.value?.validate().catch(() => false)
-  if (!valid) return
+  if (!valid || loading.value) return
   loading.value = true
   try {
     await userStore.register({
@@ -158,6 +153,8 @@ async function handleRegister() {
       password: form.password,
       email: form.email,
     })
+  } catch (error) {
+    if (!wasReported(error)) throw error
   } finally {
     loading.value = false
   }

@@ -398,6 +398,8 @@
 </template>
 
 <script setup lang="ts">
+import { wasReported } from '@/api/request'
+
 import { ref, reactive, computed, nextTick, onMounted, onUnmounted } from "vue"
 import { useRoute, useRouter } from "vue-router"
 import { getTeamById, getMembers, getTeamPresence, inviteMember, removeMember, getTeamRole, leaveTeam, transferOwner, setMemberAdmin, unsetMemberAdmin } from "@/api/team"
@@ -493,7 +495,7 @@ async function handleReject(approval: any) {
     ElMessage.success(`已拒绝: ${approval.title}`)
     await fetchPendingApprovals()
   } catch (e: any) {
-    if (e !== 'cancel') throw e
+    if (e !== 'cancel' && e !== 'close' && !wasReported(e)) throw e
   }
 }
 
@@ -535,7 +537,7 @@ async function handleLeaveTeam() {
     // 跳转到团队列表
     router.push('/teams')
   } catch (e: any) {
-    if (e !== 'cancel') throw e
+    if (e !== 'cancel' && e !== 'close' && !wasReported(e)) throw e
   }
 }
 
@@ -553,7 +555,7 @@ async function handleTransferOwner(member: any) {
       await fetchData()
     }
   } catch (e: any) {
-    if (e !== 'cancel') throw e
+    if (e !== 'cancel' && e !== 'close' && !wasReported(e)) throw e
   }
 }
 
@@ -889,7 +891,7 @@ async function handleCreateProject() {
       })
     } catch (e) {
       console.error('创建审批请求失败:', e)
-      ElMessage.error('提交审批请求失败，请稍后重试')
+      if (!wasReported(e)) ElMessage.error('提交审批请求失败，请稍后重试')
       return
     }
     showCreateProject.value = false
@@ -938,7 +940,7 @@ async function handleDeleteProject(p: any) {
         await requestApproval('PROJECT_DELETE', `删除项目: ${p.name}`, { projectId: p.id })
       } catch (e) {
         console.error('创建审批请求失败:', e)
-        ElMessage.error('提交审批请求失败，请稍后重试')
+        if (!wasReported(e)) ElMessage.error('提交审批请求失败，请稍后重试')
         return
       }
       return
@@ -958,7 +960,7 @@ async function handleDeleteProject(p: any) {
       throw e
     }
   } catch (e: any) {
-    if (e !== 'cancel') throw e
+    if (e !== 'cancel' && e !== 'close' && !wasReported(e)) throw e
   }
 }
 

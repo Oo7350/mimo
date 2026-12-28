@@ -67,10 +67,17 @@ export const useUserStore = defineStore("user", () => {
     router.push("/login");
   }
 
-  async function fetchUserInfo() {
+  let pendingProfile: Promise<void> | undefined;
+  function fetchUserInfo() {
+    return pendingProfile ??= loadProfile().finally(() => { pendingProfile = undefined });
+  }
+
+  async function loadProfile() {
+    const session = token.value;
     if (!token.value) return;
     try {
       const res = await getUserProfile();
+      if (session !== token.value) return;
       userInfo.value = res.data;
       // 已登录但权限未加载时，顺便拉权限
       const permStore = usePermissionStore();

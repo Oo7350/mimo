@@ -141,6 +141,8 @@
 </template>
 
 <script setup lang="ts">
+import { wasReported } from '@/api/request'
+
 import { ref, reactive, computed, nextTick } from 'vue'
 import { ElMessage } from 'element-plus'
 import { MagicStick, Loading, Check, Refresh, InfoFilled } from '@element-plus/icons-vue'
@@ -234,7 +236,7 @@ async function handleParse() {
 
     step.value = 'preview'
   } catch (e: any) {
-    ElMessage.error('AI 解析失败: ' + (e.message || '未知错误'))
+    if (!wasReported(e)) ElMessage.error('AI 解析失败: ' + (e.message || '未知错误'))
   } finally {
     parsing.value = false
   }
@@ -265,7 +267,7 @@ async function handleCreate() {
     emit('created')
     emit('update:visible', false)
   } catch (e: any) {
-    ElMessage.error('创建失败: ' + (e.message || '未知错误'))
+    if (!wasReported(e)) ElMessage.error('创建失败: ' + (e.message || '未知错误'))
     step.value = 'preview'
   } finally {
     creating.value = false

@@ -6,7 +6,7 @@
           <span>邮件发送日志</span>
           <el-tag size="small" type="info" style="margin-left: 8px">v2.13.6</el-tag>
           <div class="header-actions">
-            <el-button :loading="loading" @click="load">刷新</el-button>
+            <el-button :loading="loading" @click="refresh">刷新</el-button>
           </div>
         </div>
       </template>
@@ -60,7 +60,10 @@
         </el-form-item>
       </el-form>
 
-      <el-table :data="logs" v-loading="loading" style="margin-top: 12px" stripe>
+      <el-alert v-if="loadFailed" type="error" :closable="false">
+        <template #title>未能刷新列表 <el-button link type="primary" @click="refresh">重试</el-button></template>
+      </el-alert>
+      <el-table v-else :data="logs" v-loading="loading" style="margin-top: 12px" stripe>
         <el-table-column prop="id" label="ID" width="70" />
         <el-table-column prop="userId" label="用户ID" width="80" />
         <el-table-column prop="toEmail" label="收件人" min-width="200" show-overflow-tooltip />
@@ -100,6 +103,8 @@
 </template>
 
 <script setup lang="ts">
+import { wasReported } from '@/api/request'
+
 import PageHint from "@/components/common/PageHint.vue"
 import { ref, reactive, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
@@ -150,7 +155,11 @@ const filters = reactive({
   endTime: '',
 })
 
+const loadFailed = ref(false)
+let requestId = 0
 async function load() {
+  const id = ++requestId
+  loadFailed.value = false
   loading.value = true
   try {
     const params: any = {
@@ -164,26 +173,35 @@ async function load() {
     if (filters.endTime) params.endTime = filters.endTime
 
     const res = await request.get('/email-send-logs', { params })
-    const d = res.data?.data || {}
+    if (id !== requestId) return
+    const d = res.data || {}
     logs.value = d.records || []
     total.value = d.total || 0
   } catch (e: any) {
-    ElMessage.error('加载失败：' + (e.response?.data?.message || e.message || e))
+    if (id !== requestId) return
+    loadFailed.value = true
+    if (!wasReported(e)) ElMessage.error('加载失败：' + (e.response?.data?.message || e.message || e))
   } finally {
-    loading.value = false
+    if (id === requestId) loading.value = false
   }
 }
 
 async function loadStats() {
+  const id = requestId
   try {
     const params: any = {}
     if (filters.startTime) params.startTime = filters.startTime
     if (filters.endTime) params.endTime = filters.endTime
     const res = await request.get('/email-send-logs/stats', { params })
-    stats.value = res.data?.data
+    if (id === requestId) stats.value = res.data
   } catch {
-    stats.value = null
+    if (id === requestId) stats.value = null
   }
+}
+
+function refresh() {
+  load()
+  loadStats()
 }
 
 function onSearch() {

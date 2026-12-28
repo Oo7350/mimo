@@ -164,6 +164,8 @@
 </template>
 
 <script setup lang="ts">
+import { wasReported } from '@/api/request'
+
 import { ref, computed, nextTick, watch, onMounted, onBeforeUnmount } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
@@ -481,7 +483,7 @@ async function rebuildKnowledgeIndex() {
     const response = await rebuildProjectKnowledgeIndex(projectId.value)
     ElMessage.success(`知识索引已重建：${response.data.totalChunks} 个文本片段`)
   } catch (error: any) {
-    ElMessage.error(error?.response?.data?.message || error?.message || '索引重建失败')
+    if (!wasReported(error)) ElMessage.error(error?.response?.data?.message || error?.message || '索引重建失败')
   } finally {
     indexing.value = false
   }

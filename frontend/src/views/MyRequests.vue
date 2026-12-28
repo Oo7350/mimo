@@ -212,6 +212,8 @@
 </template>
 
 <script setup lang="ts">
+import { wasReported } from '@/api/request'
+
 import { ref, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -290,7 +292,7 @@ async function loadChanges() {
       return loadChanges()
     }
   } catch (e: any) {
-    ElMessage.error(e?.response?.data?.message || e?.message || '变更申请加载失败')
+    if (!wasReported(e)) ElMessage.error(e?.response?.data?.message || e?.message || '变更申请加载失败')
     changes.value = []
     changeTotal.value = 0
   } finally {
@@ -328,7 +330,7 @@ async function loadApprovals() {
       return loadApprovals()
     }
   } catch (e: any) {
-    ElMessage.error(e?.response?.data?.message || e?.message || '审批申请加载失败')
+    if (!wasReported(e)) ElMessage.error(e?.response?.data?.message || e?.message || '审批申请加载失败')
     approvals.value = []
     approvalTotal.value = 0
   } finally {
@@ -397,7 +399,7 @@ async function withdrawChange(row: IssueChangeRequest) {
     ElMessage.success('已撤回')
     await Promise.all([loadChanges(), loadChangeCounts()])
   } catch (e: any) {
-    ElMessage.error(e?.response?.data?.message || e?.message || '撤回失败')
+    if (!wasReported(e)) ElMessage.error(e?.response?.data?.message || e?.message || '撤回失败')
   } finally {
     busyId.value = ''
   }
@@ -417,7 +419,7 @@ async function withdrawApprovalReq(row: ApprovalRow) {
     ElMessage.success('已撤回')
     await Promise.all([loadApprovals(), loadApprovalCounts()])
   } catch (e: any) {
-    ElMessage.error(e?.response?.data?.message || e?.message || '撤回失败')
+    if (!wasReported(e)) ElMessage.error(e?.response?.data?.message || e?.message || '撤回失败')
   } finally {
     busyId.value = ''
   }

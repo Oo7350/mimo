@@ -228,6 +228,8 @@ router.beforeEach(async (to, _from, next) => {
   // 团队管理员有"管账号"的能力却没有对应权限码，按码判就会把他挡在自己的页面外面。
   if (to.meta.requiresManager) {
     if (!userStore.userInfo) await userStore.fetchUserInfo();
+    // 请求失败已由请求层说明，尚未拿到身份时不能推断为无权限。
+    if (!userStore.userInfo) return next({ name: "Dashboard" });
     if (!userStore.isManager) {
       ElMessage.error("只有管理员或团队管理员能打开这一页");
       next({ name: "Dashboard" });
@@ -250,6 +252,7 @@ router.beforeEach(async (to, _from, next) => {
     // 与后端 AccessControlService.isSystemAdmin 的口径保持一致：RBAC 权限码 ∪ 旧字段管理员。
     // 只判 RBAC 会出现"设置菜单里有、点进去被弹回工作台"——菜单按并集显示，守卫也必须按并集放行。
     const isLegacyAdmin = userStore.userInfo?.role === "ROLE_ADMIN";
+    if (!permStore.loaded && !isLegacyAdmin) return next({ name: "Dashboard" });
     if (!permStore.has(code) && !isLegacyAdmin) {
       ElMessage.error("无访问权限：" + code);
       next({ name: "Dashboard" });

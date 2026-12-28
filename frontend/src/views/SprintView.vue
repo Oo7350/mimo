@@ -22,7 +22,7 @@
     </div>
 
     <div v-else-if="sprints.length === 0" class="sprint-page__empty">
-      <div class="sprint-page__empty-icon">🚀</div>
+      <div class="sprint-page__empty-icon"><img width="144" height="96" src="/inbox.png" alt="米递" /></div>
       <h3>还没有 Sprint</h3>
       <p>创建你的第一个 Sprint，开始敏捷迭代</p>
       <RippleButton variant="primary" size="large" @click="showCreateDialog = true">
@@ -515,6 +515,8 @@
 </template>
 
 <script setup lang="ts">
+import { wasReported } from '@/api/request'
+
 import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox, FormInstance, FormRules } from 'element-plus'
@@ -670,7 +672,7 @@ async function loadSprints() {
       }
     }
   } catch (e: any) {
-    ElMessage.error(e?.response?.data?.message || e?.message || '加载失败')
+    if (!wasReported(e)) ElMessage.error(e?.response?.data?.message || e?.message || '加载失败')
   } finally {
     loading.value = false
   }
@@ -683,7 +685,7 @@ async function loadBurndown(sprintId: number) {
     burndownData.value = res.data
   } catch (e: any) {
     burndownData.value = null
-    ElMessage.warning(e?.response?.data?.message || e?.message || '燃尽图加载失败')
+    if (!wasReported(e)) ElMessage.warning(e?.response?.data?.message || e?.message || '燃尽图加载失败')
   } finally {
     burndownLoading.value = false
   }
@@ -708,7 +710,7 @@ async function loadHealth(sprintId: number, silent = false) {
   } catch (e: any) {
     if (!silent) {
       healthData.value = null
-      ElMessage.warning(e?.response?.data?.message || e?.message || '健康度加载失败')
+      if (!wasReported(e)) ElMessage.warning(e?.response?.data?.message || e?.message || '健康度加载失败')
     }
   } finally {
     if (!silent) healthLoading.value = false
@@ -728,7 +730,7 @@ async function loadAiSummary() {
     aiSummary.value = res.data
   } catch (e: any) {
     aiSummary.value = null
-    ElMessage.warning(e?.response?.data?.message || e?.message || 'AI 解读暂不可用')
+    if (!wasReported(e)) ElMessage.warning(e?.response?.data?.message || e?.message || 'AI 解读暂不可用')
   } finally {
     aiLoading.value = false
   }
@@ -778,7 +780,7 @@ async function handleCreate() {
       loadHealth(selectedId.value)
     }
   } catch (e: any) {
-    ElMessage.error(e?.response?.data?.message || e?.message || '创建失败')
+    if (!wasReported(e)) ElMessage.error(e?.response?.data?.message || e?.message || '创建失败')
   } finally {
     creating.value = false
   }
@@ -794,7 +796,7 @@ async function handleStart(id: number) {
     loadBurndown(id)
     loadHealth(id)
   } catch (e: any) {
-    ElMessage.error(e?.response?.data?.message || e?.message || '启动失败')
+    if (!wasReported(e)) ElMessage.error(e?.response?.data?.message || e?.message || '启动失败')
   } finally {
     startingId.value = null
   }
@@ -838,7 +840,7 @@ async function handleComplete(id: number) {
     completeChoice.value = completeInfo.value.nextSprintId ? 'NEXT' : 'BACKLOG'
     completeDialog.value = true
   } catch (e: any) {
-    ElMessage.error(e?.response?.data?.message || e?.message || '读取迭代状态失败')
+    if (!wasReported(e)) ElMessage.error(e?.response?.data?.message || e?.message || '读取迭代状态失败')
   } finally {
     completingId.value = null
   }
@@ -867,7 +869,7 @@ async function submitComplete(silentConfirm = false) {
     loadBurndown(info.sprintId)
     loadHealth(info.sprintId)
   } catch (e: any) {
-    ElMessage.error(e?.response?.data?.message || e?.message || '完成失败')
+    if (!wasReported(e)) ElMessage.error(e?.response?.data?.message || e?.message || '完成失败')
   } finally {
     completeBusy.value = false
   }
@@ -893,7 +895,7 @@ async function handleDelete(s: { id: number; name: string }) {
     const status = e?.response?.status
     const message = e?.response?.data?.message || e?.message || '删除失败'
     if (status !== 409) {
-      ElMessage.error(message)
+      if (!wasReported(e)) ElMessage.error(message)
       deletingId.value = null
       return
     }
@@ -918,7 +920,7 @@ async function handleDelete(s: { id: number; name: string }) {
       )
       await afterDelete(s.id)
     } catch (e2: any) {
-      ElMessage.error(e2?.response?.data?.message || e2?.message || '删除失败')
+      if (!wasReported(e2)) ElMessage.error(e2?.response?.data?.message || e2?.message || '删除失败')
     } finally {
       deletingId.value = null
     }
@@ -942,7 +944,7 @@ async function handleSnapshot(id: number) {
     loadBurndown(id)
     loadHealth(id)
   } catch (e: any) {
-    ElMessage.error(e?.response?.data?.message || e?.message || '生成失败')
+    if (!wasReported(e)) ElMessage.error(e?.response?.data?.message || e?.message || '生成失败')
   } finally {
     snapshottingId.value = null
   }
@@ -979,7 +981,7 @@ async function generatePlan() {
     selectedIssueIds.value = response.data.recommendedTasks.map((task) => task.id)
   } catch (error: any) {
     planData.value = null
-    ElMessage.error(error?.response?.data?.message || error?.message || 'Sprint 规划建议生成失败')
+    if (!wasReported(error)) ElMessage.error(error?.response?.data?.message || error?.message || 'Sprint 规划建议生成失败')
   } finally {
     planLoading.value = false
   }
@@ -1011,7 +1013,7 @@ async function applyPlan() {
     loadBurndown(sprintId)
     loadHealth(sprintId)
   } catch (error: any) {
-    ElMessage.error(error?.response?.data?.message || error?.message || '加入 Sprint 失败')
+    if (!wasReported(error)) ElMessage.error(error?.response?.data?.message || error?.message || '加入 Sprint 失败')
   } finally {
     applyingPlan.value = false
   }

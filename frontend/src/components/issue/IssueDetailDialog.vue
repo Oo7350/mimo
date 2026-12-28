@@ -324,6 +324,8 @@
 </template>
 
 <script setup lang="ts">
+import { wasReported } from '@/api/request'
+
 import { ref, reactive, watch, computed, nextTick } from "vue"
 import { chooseCompletionColumn } from "@/utils/completion"
 import { useRouter } from "vue-router"
@@ -662,7 +664,7 @@ async function handleClaim() {
     emit("updated")
   } catch (error: any) {
     const message = error?.response?.data?.message || error?.message || "认领失败"
-    ElMessage.error(message)
+    if (!wasReported(error)) ElMessage.error(message)
   } finally {
     claiming.value = false
   }
@@ -771,7 +773,7 @@ async function handlePolish() {
   polishedText.value = ""
   try {
     polishedText.value = await polishDescription(form.description.trim())
-  } catch (e: any) { ElMessage.error(e.message || "AI 润色失败") }
+  } catch (e: any) { if (!wasReported(e)) ElMessage.error(e.message || "AI 润色失败") }
   finally { polishing.value = false }
 }
 
@@ -786,7 +788,7 @@ async function handleAnalyzePriority() {
   aiPriority.value = null
   try {
     aiPriority.value = await analyzePriority(form.title.trim(), (form.description || "").trim())
-  } catch (e: any) { ElMessage.error(e.message || "AI 分析失败") }
+  } catch (e: any) { if (!wasReported(e)) ElMessage.error(e.message || "AI 分析失败") }
   finally { analyzingPriority.value = false }
 }
 
@@ -1014,7 +1016,7 @@ async function handleSave() {
     const message = error?.response?.data?.message || error?.message || "保存失败"
     if (String(message).includes("变更申请")) {
       activeTab.value = "governance"
-      ElMessage.warning("该工作项已进入 Sprint，请在「版本与变更」中提交变更申请")
+      if (!wasReported(error)) ElMessage.warning("该工作项已进入 Sprint，请在「版本与变更」中提交变更申请")
     } else if (!error?.mimoHandled) {
       ElMessage.error(message)
     }
@@ -1037,7 +1039,7 @@ async function handleDelete() {
     emit("update:visible", false)
     emit("updated")
   } catch (e: any) {
-    ElMessage.error(e?.response?.data?.message || e?.message || "删除失败")
+    if (!wasReported(e)) ElMessage.error(e?.response?.data?.message || e?.message || "删除失败")
   }
 }
 

@@ -1,6 +1,6 @@
 <template>
   <div class="empty-guide">
-    <el-icon v-if="icon" class="empty-guide__icon"><component :is="icon" /></el-icon>
+    <img v-if="icon" src="/inbox.png" alt="" width="126" height="84" />
     <h4 v-if="title" class="empty-guide__title">{{ title }}</h4>
     <p v-if="reason" class="empty-guide__reason">{{ reason }}</p>
     <div v-if="actionLabel || secondaryLabel || $slots.actions" class="empty-guide__actions">

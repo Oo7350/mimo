@@ -1,5 +1,22 @@
-import axios from "axios";
+import axios, { type AxiosRequestConfig } from "axios";
 import { ElMessage } from "element-plus";
+
+declare module "axios" {
+  interface AxiosRequestConfig {
+    explainFailure?: (message: string) => Promise<string>;
+  }
+}
+
+export function wasReported(error: unknown): boolean {
+  return !!(error as { mimoHandled?: boolean } | null)?.mimoHandled;
+}
+
+// 同一消息的并发失败由 Element Plus 显示次数，独立错误保留各自的内容。
+async function report(message: string, config?: AxiosRequestConfig) {
+  const detail = config?.explainFailure ? await config.explainFailure(message) : message;
+  ElMessage({ type: "error", message: detail, grouping: true, showClose: true,
+    duration: detail === message ? 3000 : 6000 });
+}
 
 const request = axios.create({
   baseURL: "/api",
@@ -72,15 +89,18 @@ request.interceptors.request.use(
 
 // 响应拦截器
 request.interceptors.response.use(
-  (response) => {
+  async (response) => {
     // 文件下载等 blob 响应直接返回原始 response（真正的文件在 response.data 里）
     if (response.config.responseType === "blob") {
       return response;
     }
     const res = response.data;
-    if (res.code !== 200) {
-      ElMessage.error(res.message || "请求失败");
-      return Promise.reject(new Error(res.message));
+    if (res?.code !== 200) {
+      const message = res?.message || "请求失败";
+      await report(message, response.config);
+      return Promise.reject(Object.assign(new Error(message), {
+        mimoHandled: true, response, config: response.config,
+      }));
     }
     return res;
   },
@@ -89,12 +109,21 @@ request.interceptors.response.use(
       const status = error.response.status;
       const url: string = error.config?.url || "";
       const serverMsg = await serverMessage(error);
+      if (serverMsg) error.message = serverMsg;
+      const sentToken = error.config?.headers?.Authorization;
+      const current = localStorage.getItem("token");
+      // 旧会话迟到的 401/停用响应不能清除新会话。
+      if ((status === 401 || (status === 403 && error.response.data?.code === 1007))
+          && !isAuthEndpoint(url) && sentToken && sentToken !== 'Bearer ' + current) {
+        error.mimoHandled = true;
+        return Promise.reject(error);
+      }
       if (status === 401 && !isAuthEndpoint(url)) {
         localStorage.removeItem("token");
         localStorage.removeItem("user");
         if (Date.now() - kickedAt > 2000) {
           kickedAt = Date.now();
-          ElMessage.error(serverMsg || "登录已过期，请重新登录");
+          // 登录页根据 expired 参数解释原因，跳转前不重复提示。
           // 必须整页跳：只 router.push("/login") 会被路由守卫挡回去 ——
           // 守卫看到 Pinia 里 token 还在（localStorage 清了、store 没清），就把 /login 重定向回工作台，
           // 结果"提示登录已过期"却停在首页（实测就是这样）。整页跳同时把 store 一起重置。
@@ -117,14 +146,14 @@ request.interceptors.response.use(
           }
         }
       } else if (status === 403) {
-        ElMessage.error(serverMsg || "无操作权限");
+        await report(serverMsg || "无操作权限", error.config);
       } else if (status >= 500) {
-        ElMessage.error(serverMsg || `服务器错误 (${status})`);
+        await report(serverMsg || `服务器错误 (${status})`, error.config);
       } else {
-        ElMessage.error(serverMsg || `请求失败 (${status})`);
+        await report(serverMsg || `请求失败 (${status})`, error.config);
       }
     } else {
-      ElMessage.error("网络连接异常");
+      await report(error.code === "ECONNABORTED" ? "请求超时，请重试" : "网络连接异常，请检查连接后重试");
     }
     // 已经弹过一次了：调用方自己的 catch 里别再弹一遍（同一个错误说两次，用户只会更糊涂）
     if (error && typeof error === "object") {

@@ -348,6 +348,8 @@
 </template>
 
 <script setup lang="ts">
+import { wasReported } from '@/api/request'
+
 import { ref, reactive, computed, onMounted } from "vue"
 import { ElMessage, ElMessageBox } from "element-plus"
 import {
@@ -494,8 +496,8 @@ async function handleAvatarChange(e: Event) {
     try {
       await updateUserProfile({ avatar: base64 })
       ElMessage.success("头像已更新")
-    } catch {
-      ElMessage.error("头像保存失败")
+    } catch (cause) {
+      if (!wasReported(cause)) ElMessage.error("头像保存失败")
       avatarPreview.value = ""
     }
   }

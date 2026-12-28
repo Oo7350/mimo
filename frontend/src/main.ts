@@ -12,6 +12,7 @@ import router from "./router";
 import "driver.js/dist/driver.css";
 import "./styles/variables.css";
 import "./styles/global.css";
+import "./styles/dispatch.css";
 import { useAppStore } from "./store/app";
 import permissionDirective from "./directives/permission";
 

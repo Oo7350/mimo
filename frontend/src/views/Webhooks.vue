@@ -23,14 +23,17 @@
       <PageHint>工作项新建 / 更新 / 删除时，Mimo 会 POST 一条 JSON 到你填的地址，用于对接 CI、IM 机器人等外部系统。当前只覆盖这三种事件。</PageHint>
 
       <EmptyGuide
-        v-if="list.length === 0 && !loading"
+        v-if="list.length === 0 && !loading && !loadFailed"
         :icon="Connection"
         title="还没有配置 Webhook"
         reason="配一个地址，Mimo 就会在工作项新建 / 更新 / 删除时 POST 一条 JSON 过去——用来接 CI、IM 机器人、你自己的自动化脚本。没配也不影响系统本身，只是外部系统收不到消息。"
         action-label="创建第一个 Webhook"
         @action="openCreate"
       />
-      <el-table :data="list" v-loading="loading" stripe>
+      <el-alert v-if="loadFailed" type="error" :closable="false">
+        <template #title>未能刷新列表 <el-button link type="primary" @click="load">重试</el-button></template>
+      </el-alert>
+      <el-table v-else :data="list" v-loading="loading" stripe>
         <el-table-column prop="id" label="ID" width="60" />
         <el-table-column prop="name" label="名称" min-width="160" />
         <el-table-column prop="url" label="URL" min-width="240" show-overflow-tooltip>
@@ -182,6 +185,9 @@
 </template>
 
 <script setup lang="ts">
+import { wasReported } from '@/api/request'
+import { getMyProjects } from '@/api/project'
+
 import PageHint from "@/components/common/PageHint.vue"
 import { ref, reactive, onMounted, computed } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -198,7 +204,6 @@ import {
   type WebhookConfig,
   type WebhookDeliveryLog,
 } from '@/api/webhook'
-import request from '@/api/request'
 
 interface ProjectVO {
   id: number
@@ -246,14 +251,18 @@ async function loadProjects() {
   try {
     // 后端没有 GET /api/projects（列表只有 /projects/my 与 /projects/team/{id}），
     // 之前请求 /projects?size=200 会 405，导致「生效范围=项目」的下拉永远为空
-    const res = await request.get('/projects/my')
-    projects.value = res.data?.data?.records || res.data?.data || []
+    const res = await getMyProjects()
+    projects.value = res.data?.records || res.data || []
   } catch {
     projects.value = []
   }
 }
 
+const loadFailed = ref(false)
+let requestId = 0
 async function load() {
+  const id = ++requestId
+  loadFailed.value = false
   loading.value = true
   try {
     const res = await listWebhooks({
@@ -263,13 +272,16 @@ async function load() {
       teamId: filters.teamId,
       includeDisabled: filters.includeDisabled,
     })
-    const d = res.data?.data || {}
+    if (id !== requestId) return
+    const d = res.data || {}
     list.value = d.records || []
     total.value = d.total || 0
   } catch (e: any) {
-    ElMessage.error('加载失败：' + (e.message || e))
+    if (id !== requestId) return
+    loadFailed.value = true
+    if (!wasReported(e)) ElMessage.error('加载失败：' + (e.message || e))
   } finally {
-    loading.value = false
+    if (id === requestId) loading.value = false
   }
 }
 
@@ -322,7 +334,7 @@ async function handleSave() {
   try {
     if (formMode.value === 'create') {
       const res = await createWebhook({ ...form })
-      ElMessage.success('已创建 #' + (res.data?.data?.id || '?'))
+      ElMessage.success('已创建 #' + (res.data?.id || '?'))
     } else {
       await updateWebhook(form.id!, { ...form })
       ElMessage.success('已更新')
@@ -330,7 +342,7 @@ async function handleSave() {
     formVisible.value = false
     load()
   } catch (e: any) {
-    ElMessage.error('保存失败：' + (e.response?.data?.message || e.message || e))
+    if (!wasReported(e)) ElMessage.error('保存失败：' + (e.response?.data?.message || e.message || e))
   } finally {
     saving.value = false
   }
@@ -343,7 +355,7 @@ async function handleDelete(row: WebhookConfig) {
     ElMessage.success('已删除')
     load()
   } catch (e: any) {
-    if (e !== 'cancel') ElMessage.error('删除失败：' + (e.message || e))
+    if (e !== 'cancel') if (!wasReported(e)) ElMessage.error('删除失败：' + (e.message || e))
   }
 }
 
@@ -351,14 +363,14 @@ async function handleTest(row: WebhookConfig) {
   testingId.value = row.id!
   try {
     const res = await testWebhook(row.id!)
-    const d = res.data?.data || {}
-    if (d.success === 1 || d.statusCode) {
+    const d = res.data || {}
+    if (d.success === 1 || d.success === true) {
       ElMessage.success(`测试投递完成：HTTP ${d.statusCode || '-'}`)
     } else {
       ElMessage.warning(`测试失败：${d.error || '未知'}`)
     }
   } catch (e: any) {
-    ElMessage.error('测试失败：' + (e.response?.data?.message || e.message || e))
+    if (!wasReported(e)) ElMessage.error('测试失败：' + (e.response?.data?.message || e.message || e))
   } finally {
     testingId.value = null
   }
@@ -370,10 +382,10 @@ async function openDeliveries(row: WebhookConfig) {
   deliveriesLoading.value = true
   try {
     const res = await listDeliveries(row.id!, { page: 1, size: 20 })
-    const d = res.data?.data || {}
+    const d = res.data || {}
     deliveries.value = d.records || []
   } catch (e: any) {
-    ElMessage.error('加载日志失败：' + (e.message || e))
+    if (!wasReported(e)) ElMessage.error('加载日志失败：' + (e.message || e))
   } finally {
     deliveriesLoading.value = false
   }

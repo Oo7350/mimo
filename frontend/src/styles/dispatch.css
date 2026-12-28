@@ -1,0 +1,222 @@
+/* 米递 · 邮包、分拣栏与回执。状态颜色继续由业务组件控制。 */
+:root:not([data-theme="dark"]) {
+  --color-primary:#006b63; --color-primary-light:#148379; --color-primary-dark:#004f4a;
+  --color-primary-lighter:#d7f0e9; --color-accent:#ad4c1c;
+  --bg-page:#f4f6f3; --bg-column:#e9eeea; --bg-hover:#e5efeb;
+  --bg-subtle:#f0f5f2; --bg-subtle-strong:#dceae5;
+  --text-primary:#122f32; --text-regular:#29474a; --text-secondary:#52696b;
+  --text-muted:#607575; --border-color:#dae3de; --border-color-light:#e6ece8;
+  --el-color-primary:#006b63; --el-color-primary-light-3:#188178;
+  --el-color-primary-light-5:#579e94; --el-color-primary-light-7:#a0cfc5;
+  --el-color-primary-light-8:#cce9e2; --el-color-primary-light-9:#e6f4ef;
+  --el-color-primary-dark-2:#004e46;
+}
+html[data-theme="dark"] {
+  --color-primary:#66daca; --color-primary-light:#58bcb0; --color-primary-dark:#8ce7d8;
+  --color-accent:#ffac74; --bg-page:#0e1b1e; --bg-card:#17292c;
+  --bg-column:#122326; --bg-subtle:#203639; --bg-hover:#284146;
+  --border-color:#31474b; --border-color-light:#283f42;
+  --text-secondary:#afc6c6; --text-muted:#9fb6b7;
+  --el-color-primary:#62d5c4; --el-color-primary-light-9:#213e40;
+  --el-bg-color:#17292c; --el-bg-color-overlay:#17292c;
+}
+html:root {
+  --color-primary-solid:#006b63; --color-primary-solid-hover:#00564f;
+  --color-primary-solid-active:#00453f; --gradient-primary:linear-gradient(110deg,#006b63,#13746c);
+  --font-family:system-ui,"Microsoft YaHei","PingFang SC",sans-serif;
+  --surface-gap:clamp(14px,1.4vw,22px);
+}
+body .el-button--primary:not(.is-link,.is-text,.is-plain) {
+  --el-button-bg-color:var(--color-primary-solid); --el-button-border-color:var(--color-primary-solid);
+  --el-button-hover-bg-color:var(--color-primary-solid-hover); --el-button-hover-border-color:var(--color-primary-solid-hover);
+  --el-button-text-color:white; --el-button-hover-text-color:white;
+}
+body .el-button:not(.is-link,.is-text,.is-circle),body .ripple-btn { border-radius:8px; font-weight:600 }
+body .el-button:active:not(:disabled) { transform:translateY(1px) }
+body :is(button,a,[tabindex]):focus-visible { outline:2px solid var(--color-primary);outline-offset:3px }
+body .auth-form__title { font-size:32px;letter-spacing:-1px }
+body .auth-form__title:before { content:"";display:block;width:34px;height:5px;background:#ee8745;margin-bottom:20px }
+body .auth-form .el-input__wrapper { min-height:44px;background:var(--bg-subtle);border-radius:9px }
+body .auth-form .auth-form__submit { background:var(--color-primary-solid);color:white }
+#app .mimo-layout .mimo-header { background:var(--bg-card);border-color:var(--border-color);padding-inline:20px }
+#app .mimo-layout .mimo-header__logo,.mimo-layout .mimo-sidebar__toggle { border:none;background:none;font:inherit }
+#app .mimo-layout .mimo-header__logo span { color:var(--text-primary); -webkit-text-fill-color:currentColor; background:none;font-size:22px }
+#app .mimo-layout .mimo-header__logo-icon { width:36px;height:36px;border-radius:50% }
+#app .mimo-layout .mimo-sidebar { background:#083f40;border:0 }
+#app .mimo-layout .mimo-sidebar__menu .el-menu-item { color:#d2e6df;gap:2px; margin-bottom:3px }
+#app .mimo-layout .mimo-sidebar__menu .el-menu-item:hover { background:#154e4e;color:white }
+#app .mimo-layout .mimo-sidebar__menu .el-menu-item.is-active { background:#fff0d7!important;color:#123d3c!important;box-shadow:inset 4px 0 #fb8b44 }
+#app .mimo-layout .mimo-sidebar .mimo-nav-label { color:#a6c9c0; font-size:12px; padding:18px 16px 8px }
+#app .mimo-layout .mimo-sidebar .mimo-nav-project { color:white; padding:12px 16px;border-bottom:1px dashed #49706b;margin-bottom:12px }
+#app .mimo-layout .mimo-sidebar :is(.mimo-nav-back,.mimo-sidebar__toggle) {color:#cae3db}
+#app .mimo-layout .mimo-sidebar__toggle {height:44px;flex-shrink:0;border-top:1px solid #32605e}
+#app .mimo-layout .mimo-sidebar__toggle:hover { background:#185755;color:white }
+#app .mimo-layout .mimo-content { padding:var(--surface-gap);min-width:0 }
+#app .dashboard .dash-hero {
+  padding:26px clamp(18px,2vw,32px);background:#003e3d;margin-bottom:0;
+  border-radius:16px 16px 0 0;position:relative;isolation:isolate;overflow:hidden;
+}
+#app .dashboard .dash-hero::before {
+  content:"";position:absolute;inset:0 0 0 auto;width:35%;z-index:-1;
+  background:url('/dispatch.png') center 20% / cover;
+  mask-image:linear-gradient(to right,transparent,black 28%);
+}
+#app .dashboard .dash-hero__text { max-width:59%;overflow-wrap:anywhere }
+#app .dashboard .dispatch-date {color:#f9c298; font-size:13px;font-weight:600;margin-bottom:8px;letter-spacing:1px}
+#app .dashboard .dash-hero h1 { color:#fff3dd }
+#app .dashboard .dash-hero p,.dashboard .dash-hero p strong {color:#d2ebe3}
+#app .dashboard .dash-hero p .text-danger {color:#ffb88d}
+#app .dashboard .dash-hero__actions {width:100%; flex-wrap:wrap}
+#app .dashboard .dash-hero__actions .ripple-btn--primary {background:#ffae70;color:#35200c}
+#app .dashboard .dash-hero__actions .ripple-btn--default {background:#155351;color:#fff;border:1px solid #669c91}
+#app .dashboard .dash-stats { gap:0;background:var(--bg-card);border:1px solid var(--border-color);border-radius:0 0 14px 14px; margin-bottom:var(--surface-gap);padding:12px 0 }
+#app .dashboard .dash-stat {border:0;background:none;border-radius:0;box-shadow:none;padding:4px 22px;grid-template-columns:auto 1fr}
+#app .dashboard .dash-stat + .dash-stat {border-left:1px dashed var(--border-color)}
+#app .dashboard .dash-stat__icon {grid-area:1/1/3;margin-right:6px}
+#app .dashboard .dash-stat__label {grid-area:1/2}
+#app .dashboard .dash-stat__value {grid-area:2/2;font-size:24px}
+#app .dispatch-row {display:grid;grid-template-columns:minmax(0,1.7fr) minmax(320px,1fr);gap:var(--surface-gap);margin-bottom:var(--surface-gap)}
+#app .dispatch-row .dash-next,.dispatch-row .dash-shortcuts {margin:0;min-width:0}
+#app .dispatch-row .dash-shortcuts {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));padding:14px;align-content:start}
+#app .dispatch-row .dash-shortcuts strong {grid-column:1/-1;font-size:14px}
+#app .dispatch-row .dash-sc {flex-direction:column;padding:8px 2px;gap:4px;font-size:12px;background:var(--bg-subtle);color:var(--text-regular)}
+#app .dispatch-row .dash-sc .el-icon {color:var(--color-primary);font-size:18px}
+#app .dispatch-row .dash-sc:hover {background:var(--bg-hover)}
+#app .dispatch-row .dash-next__empty {display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+#app .dashboard .dash-grid {gap:var(--surface-gap)}
+#app .dashboard .dash-panel {min-width:0}
+body .page-header {flex-wrap:wrap;gap:14px;border-bottom:1px solid var(--border-color);padding-bottom:18px}
+body .page-header__action {flex-wrap:wrap}
+#app .project-list .list-card,.team-page .team-card {position:relative;overflow:hidden;box-shadow:none;background:var(--bg-card);border:1px solid var(--border-color)}
+#app .project-list .project-stamp { font:600 12px ui-monospace,monospace;letter-spacing:1px;color:var(--color-primary);margin-bottom:16px;border-bottom:1px dashed var(--border-color);padding-bottom:10px }
+#app .project-list .list-card__actions {border-top:1px solid var(--border-color-light);padding-top:14px}
+#app .project-list .list-card__actions .el-button {margin:0}
+body .board .board__column {border:1px solid var(--border-color);background:var(--bg-column);border-radius:12px}
+body .board .board__column-header {border-top-width:4px;padding:12px 10px;flex-wrap:wrap}
+body .el-dialog { max-width:calc(100vw - 26px);padding:0;overflow-wrap:anywhere }
+body .el-dialog .el-dialog__header {display:flex;align-items:center;min-height:60px;border-bottom:1px solid var(--border-color);padding:16px 52px 16px 22px!important;margin:0}
+body .el-dialog__headerbtn {top:8px;right:6px}
+body .el-dialog .el-dialog__footer {border-top:1px solid var(--border-color);background:var(--bg-subtle);padding:14px 22px!important;border-radius:0 0 12px 12px}
+body .el-empty__image:not(:has(img)) { width:144px!important;height:96px;background:center / contain no-repeat url('/inbox.png') }
+body .el-empty__image>svg {display:none}
+body .el-loading-spinner {background:url('/midi.png') no-repeat center top / 34px}
+body .el-loading-spinner .circular {width:44px;height:44px;margin-top:-5px}
+@media(max-width:1150px){
+  #app .dispatch-row {grid-template-columns:100%}
+  #app .dispatch-row .dash-shortcuts {grid-template-columns:repeat(auto-fit,minmax(86px,1fr))}
+}
+@media(max-width:850px){
+  #app .dashboard .dash-hero::before {opacity:.2}
+  #app .dashboard .dash-hero__text {max-width:100%}
+  #app .dashboard .dash-stat {padding:8px 10px}
+  #app .dashboard .dash-stat:nth-child(odd) {border-left:0}
+  #app .mimo-layout .mimo-header {padding-inline:10px}
+}
+@media(prefers-reduced-motion:reduce){
+  *,*::before,*::after {transition-duration:0s!important;animation-duration:.01ms!important;animation-iteration-count:1!important}
+}
+
+#app .td-hero, #app .team-hero { background:#073f40; color:#fff1d7 }
+#app .td-hero__bg { opacity:.12 }
+#app .td-hero__desc, #app .team-hero__desc { color:#d5e8df }
+#app .project-stamp {display:flex;justify-content:space-between}
+#app .project-stamp::after {content:"";width:46px;background:repeating-linear-gradient(90deg,currentColor 0 2px,transparent 2px 5px,currentColor 5px 6px,transparent 6px 9px);opacity:.5}
+#app .ai-chat-panel__trigger {background:var(--color-primary-solid);box-shadow:0 4px 14px #003c402e}
+#app .shiny-text { background:none;-webkit-text-fill-color:currentColor;animation:none;color:inherit }
+#app .mimo-sidebar__menu.el-menu--collapse { width:100% }
+#app .dash-hero__actions { max-width:65% }
+#app .dispatch-row .dash-shortcuts { overflow:visible }
+#app .dispatch-row .dash-next__hd {flex-wrap:wrap}
+#app .dispatch-row:has(> :only-child) { grid-template-columns:100% }
+@media(max-width:900px){
+  #app .dash-hero__actions {max-width:100%}
+  #app .dash-hero::before {opacity:.18}
+  #app .dash-hero__text {max-width:100%}
+  #app .mimo-header__left .project-switcher .el-select {width:105px!important}
+  #app .mimo-header__left .breadcrumb {display:none}
+}
+@media(max-width:640px){
+  #app .mimo-header__left .breadcrumb, #app .mimo-header__logo span {display:none}
+  #app .mimo-sidebar {position:fixed;z-index:90;top:56px;bottom:0;left:0}
+  #app .mimo-content {margin-left:64px; padding:12px}
+  #app .dash-hero {padding:18px 14px}
+  #app .dash-hero h1 {font-size:21px}
+  #app .dash-hero__actions .ripple-btn {padding:9px}
+  #app .dash-panel__hd {flex-wrap:wrap;gap:8px}
+  #app .dash-next__item {flex-wrap:wrap}
+  #app .dash-next__item-meta {max-width:100%}
+  #app .dash-grid {grid-template-columns:minmax(0,1fr)}
+  #app .dash-stat {padding:8px}
+}
+
+#app .project-tools {display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:0 0 18px}
+#app .project-tools .el-input {width:min(100%,320px)}
+#app .project-tools .el-radio-group {margin-left:auto}
+#app .project-list__grid {grid-template-columns:repeat(auto-fill,minmax(min(345px,100%),1fr))}
+#app .project-list__grid.rows {grid-template-columns:100%;gap:10px}
+@media(min-width:1100px){
+  #app .rows .list-card {display:grid;align-items:center;grid-template-columns:minmax(60px,.6fr) minmax(180px,2fr) minmax(70px,1fr) auto;gap:18px;padding:16px}
+  #app .rows .list-card > * {margin:0;padding:0;border:none;min-width:0;overflow-wrap:anywhere}
+  #app .rows .project-stamp::after {display:none}
+}
+#app .team-page .team-hero { background:#073f40; border-radius:14px }
+#app .team-page .team-hero__title {color:#fff2de}
+#app .team-page .team-hero .ripple-btn {background:#ffb47c;color:#36230f}
+#app .mimo-sidebar .mimo-icon {flex-shrink:0}
+#app .board .board__filters {display:flex;gap:12px;padding:14px;flex-wrap:wrap;justify-content:flex-start}
+#app .board .board__presets {margin-left:auto}
+#app .board .board__type-filters {flex-wrap:wrap}
+#app .board .board__toolbar-actions {margin-left:auto}
+@media(max-width:680px){
+  #app .board :is(.board__toolbar,.board__toolbar-left,.board__toolbar-right,.board__presets,.board__toolbar-actions) {flex-wrap:wrap;margin-left:0;gap:8px}
+  #app .board .board__filters .el-select {width:100%}
+  #app .mimo-header .mimo-header__left {gap:4px}
+  #app .mimo-header .mimo-header__center {margin-left:8px}
+  #app .mimo-header .mimo-header__right {flex:0 0 auto}
+  #app .mimo-header .mimo-header__user {padding:0}
+}
+html[data-theme="dark"] .el-radio-button .el-radio-button__inner {
+  color:#dceeea;
+  background-color:#203639;
+}
+html[data-theme="dark"] .el-radio-button.is-active .el-radio-button__inner,
+html.dark .el-radio-button.is-active .el-radio-button__inner,
+html.dark .el-radio-button__original-radio:checked + .el-radio-button__inner {
+  color:white;
+  background:#006b63;
+  border-color:#2ba693;
+  box-shadow:none;
+}
+
+@media(max-width:760px) {
+  #app .page-header {flex-direction:column;align-items:stretch;gap:12px;margin-bottom:16px}
+  #app .page-header__action {justify-content:flex-start}
+  #app .page-header__action .ripple-btn {padding:8px 12px}
+  #app .project-tools .el-radio-group {margin-left:0}
+  #app .project-list .list-card {padding:16px}
+  #app .team-hero__content {flex-wrap:wrap;gap:14px}
+  #app .mimo-header__right .admin-badge {display:none}
+  #app .team-grid {grid-template-columns:minmax(0,1fr)}
+  #app .mimo-header__right {gap:8px}
+  #app .mimo-header__left {min-width:0}
+  #app .mimo-header__left .project-switcher {margin-left:3px!important}
+  #app .mimo-header__left .project-switcher .el-select {width:min(100px,25vw)!important}
+}
+html.dark .el-radio-button.is-active .el-radio-button__original-radio:not(:disabled) + .el-radio-button__inner {
+  background-color:var(--color-primary-solid);
+  border-color:#2ba693;
+  color:#fff;
+}
+
+#app .mimo-header :is(.mimo-header__bell,.mimo-header__theme-toggle) {
+  display:grid;place-items:center;border:0;background:transparent;width:34px;height:34px;padding:0;
+}
+#app .mimo-header :is(.mimo-header__bell,.mimo-header__theme-toggle):hover {background:var(--bg-hover)}
+#app .mimo-header .el-badge__content.is-fixed {
+  min-width:20px;height:20px;line-height:20px;top:3px;right:6px;
+  border-radius:12px;background:#b83a24;pointer-events:none;
+}
+#app .mimo-header__right .el-badge {margin-right:5px}
+#app .mimo-sidebar__menu.el-menu--collapse .el-menu-item .el-menu-tooltip__trigger {
+  padding:0!important;display:flex;justify-content:center;align-items:center;
+}

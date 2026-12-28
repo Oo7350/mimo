@@ -2,13 +2,7 @@
   <div class="team-page">
     <!-- 团队专属 Hero 区域 -->
     <div class="team-hero">
-      <Aurora
-        color1="#10b981"
-        color2="#059669"
-        color3="#a7f3d0"
-        :opacity="0.55"
-        speed="normal"
-      />
+
       <div class="team-hero__content">
         <div class="team-hero__text">
           <h1 class="team-hero__title">
@@ -28,7 +22,9 @@
     </div>
 
     <!-- 团队列表 -->
-    <div v-if="teams.length" class="team-grid">
+    <el-skeleton v-if="loading" animated :rows="4" />
+    <el-result v-else-if="failed" title="团队加载失败"><template #extra><el-button @click="fetchTeams">重试</el-button></template></el-result>
+    <div v-else-if="teams.length" class="team-grid">
       <div
         v-for="team in teams"
         :key="team.id"
@@ -101,6 +97,7 @@
 </template>
 
 <script setup lang="ts">
+import { wasReported } from "@/api/request"
 import { ref, reactive, onMounted } from "vue"
 import { useRouter } from "vue-router"
 import { createTeam, getMyTeams, deleteTeam } from "@/api/team"
@@ -109,7 +106,6 @@ import { Plus, User, ArrowRight, UserFilled, Delete } from "@element-plus/icons-
 import { avatarGradient } from "@/utils/color"
 import type { TeamVO } from "@/types"
 import ShinyText from "@/components/common/ShinyText.vue"
-import Aurora from "@/components/common/Aurora.vue"
 import RippleButton from "@/components/common/RippleButton.vue"
 
 const router = useRouter()
@@ -118,13 +114,25 @@ const showCreateDialog = ref(false)
 const creating = ref(false)
 const createForm = reactive({ name: "", description: "" })
 
+const failed = ref(false)
+const loading = ref(false)
 async function fetchTeams() {
-  const res = await getMyTeams()
-  teams.value = res.data || []
+  loading.value = true
+  failed.value = false
+  try {
+    const res = await getMyTeams()
+    teams.value = res.data || []
+  } catch (error) {
+    failed.value = true
+    if (!wasReported(error)) throw error
+  } finally {
+    loading.value = false
+  }
 }
 
 async function handleCreate() {
-  if (!createForm.name) {
+  if (creating.value) return
+  if (!createForm.name.trim()) {
     ElMessage.warning("请输入团队名称")
     return
   }
@@ -137,6 +145,8 @@ async function handleCreate() {
     createForm.name = ""
     createForm.description = ""
     await fetchTeams()
+  } catch (error) {
+    if (!wasReported(error)) throw error
   } finally {
     creating.value = false
   }
@@ -157,7 +167,7 @@ async function handleDelete(team: TeamVO) {
     ElMessage.success('团队已删除')
     await fetchTeams()
   } catch (e: any) {
-    if (e !== 'cancel') throw e
+    if (e !== 'cancel' && e !== 'close' && !wasReported(e)) throw e
   }
 }
 

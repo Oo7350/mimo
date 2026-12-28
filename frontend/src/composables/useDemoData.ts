@@ -1,3 +1,5 @@
+
+import { wasReported } from '@/api/request'
 import { ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { clearDemoData, generateDemoData, getDemoDataStatus } from '@/api/demo-data'
@@ -47,7 +49,7 @@ export function useDemoData() {
       await refreshStatus()
       if (onDone) await onDone()
     } catch (e: any) {
-      ElMessage.error(e?.response?.data?.message || e?.message || '生成失败')
+      if (!wasReported(e)) ElMessage.error(e?.response?.data?.message || e?.message || '生成失败')
     } finally {
       generating.value = false
     }
@@ -71,7 +73,7 @@ export function useDemoData() {
       await refreshStatus()
       if (onDone) await onDone()
     } catch (e: any) {
-      ElMessage.error(e?.response?.data?.message || e?.message || '清除失败')
+      if (!wasReported(e)) ElMessage.error(e?.response?.data?.message || e?.message || '清除失败')
     } finally {
       clearing.value = false
     }

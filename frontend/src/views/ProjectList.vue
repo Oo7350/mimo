@@ -27,13 +27,26 @@
       </template>
     </PageHeader>
 
-    <div v-if="projects.length" class="project-list__grid">
+    <div class="project-tools" v-if="projects.length && !failed">
+      <el-input v-model="query" clearable placeholder="搜索项目名、编号或团队" aria-label="搜索项目" prefix-icon="Search" />
+      <span aria-live="polite">{{ visibleProjects.length }} 个项目</span>
+      <el-radio-group v-model="layout" aria-label="项目布局">
+        <el-radio-button value="cards">卡片</el-radio-button>
+        <el-radio-button value="rows">列表</el-radio-button>
+      </el-radio-group>
+    </div>
+    <el-skeleton v-if="loading" animated :rows="4" />
+    <el-result v-else-if="failed" title="项目列表加载失败">
+      <template #extra><el-button @click="fetchProjects">重试</el-button></template>
+    </el-result>
+    <div v-else-if="visibleProjects.length" class="project-list__grid" :class="layout">
       <div
-        v-for="p in projects"
+        v-for="p in visibleProjects"
         :key="p.id"
-        class="list-card"
+        class="list-card" tabindex="0" @keydown.enter.self="$router.push(`/projects/${p.id}`)"
         @click="$router.push(`/projects/${p.id}`)"
       >
+        <div class="project-stamp">{{ p.key }}</div>
         <div class="list-card__header">
           <div class="list-card__avatar" :style="{ background: avatarGradient(p.name, 'project') }">
             {{ p.name.charAt(0).toUpperCase() }}
@@ -44,8 +57,7 @@
           </el-tag>
         </div>
         <p class="list-card__desc">
-          <span class="project-list__key">{{ p.key }}</span>
-          · {{ p.teamName }}
+          {{ p.teamName }}
         </p>
         <div class="list-card__actions">
           <el-button size="small" @click.stop="$router.push(`/projects/${p.id}/board`)">
@@ -68,6 +80,9 @@
       </div>
     </div>
 
+    <el-empty v-else-if="projects.length" description="没有匹配的项目">
+      <el-button @click="query = ''">清除搜索</el-button>
+    </el-empty>
     <el-empty v-else description="暂无参与的项目">
       <el-button type="primary" @click="$router.push('/teams')">前往团队创建</el-button>
     </el-empty>
@@ -75,7 +90,9 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted } from "vue"
+import { wasReported } from '@/api/request'
+
+import { computed, ref, onMounted } from "vue"
 import { getMyProjects, deleteProject } from "@/api/project"
 import { createApproval } from "@/api/approval"
 import { avatarGradient } from "@/utils/color"
@@ -93,13 +110,32 @@ const { generating, clearing, existed, refreshStatus, generate, clear } = useDem
 
 const userStore = useUserStore()
 const projects = ref<any[]>([])
+const query = ref('')
+const layout = ref('cards')
+const visibleProjects = computed(() => {
+  const term = query.value.trim().toLowerCase()
+  return projects.value.filter(p => [p.name, p.key, p.teamName].some(value =>
+    String(value ?? '').toLowerCase().includes(term)))
+})
 
 // 当前用户是否为系统管理员
 const isAdmin = () => userStore.userInfo?.role === 'ROLE_ADMIN'
 
+const loading = ref(false)
+const failed = ref(false)
 async function fetchProjects() {
-  const res = await getMyProjects()
-  projects.value = res.data || []
+  if (loading.value) return
+  loading.value = true
+  failed.value = false
+  try {
+    const res = await getMyProjects()
+    projects.value = res.data || []
+  } catch (error) {
+    failed.value = true
+    if (!wasReported(error)) throw error
+  } finally {
+    loading.value = false
+  }
 }
 
 async function handleDelete(p: any) {
@@ -128,7 +164,7 @@ async function handleDelete(p: any) {
         ElMessage.success('审批请求已提交，等待管理员审核')
       } catch (e) {
         console.error('创建审批请求失败:', e)
-        ElMessage.error('提交审批请求失败，请稍后重试')
+        if (!wasReported(e)) ElMessage.error('提交审批请求失败，请稍后重试')
       }
       return
     }
@@ -155,7 +191,7 @@ async function handleDelete(p: any) {
       throw e
     }
   } catch (e: any) {
-    if (e !== 'cancel') throw e
+    if (e !== 'cancel' && e !== 'close' && !wasReported(e)) throw e
   }
 }
 

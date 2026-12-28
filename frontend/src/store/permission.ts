@@ -18,6 +18,7 @@ export const usePermissionStore = defineStore("permission", () => {
   const loaded = ref(false);
   const loading = ref(false);
   /** 同一个会话里只拉一次；失败后允许重试，所以不缓存"已尝试"状态 */
+  let generation = 0;
   let inflight: Promise<void> | null = null;
 
   const isSuperAdmin = computed(() => codes.value.length >= ALL_PERMISSION_COUNT);
@@ -25,18 +26,22 @@ export const usePermissionStore = defineStore("permission", () => {
   async function fetch() {
     if (loaded.value) return;
     if (inflight) return inflight;
+    const session = generation;
     loading.value = true;
     inflight = (async () => {
       try {
         const res = await getMyPermissions();
+        if (session !== generation) return;
         codes.value = res.data || [];
         loaded.value = true;
       } catch (e) {
         // 静默失败 — 未登录或网络异常；下次调用还能重试
-        codes.value = [];
+        if (session === generation) codes.value = [];
       } finally {
-        loading.value = false;
-        inflight = null;
+        if (session === generation) {
+          loading.value = false;
+          inflight = null;
+        }
       }
     })();
     return inflight;
@@ -55,6 +60,8 @@ export const usePermissionStore = defineStore("permission", () => {
   }
 
   function reset() {
+    generation++;
+    loading.value = false;
     codes.value = [];
     loaded.value = false;
     inflight = null;

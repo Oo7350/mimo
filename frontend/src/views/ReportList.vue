@@ -135,6 +135,8 @@
 </template>
 
 <script setup lang="ts">
+import { wasReported } from '@/api/request'
+
 import { ref, onMounted, nextTick } from "vue";
 import * as echarts from "@/utils/echarts"
 import { useRoute } from "vue-router";
@@ -214,7 +216,7 @@ async function exportPdfFromView() {
     await (html2pdf() as any).set(opt).from(el).save();
     ElMessage.success("PDF 已导出");
   } catch (e) {
-    ElMessage.error("导出失败");
+    if (!wasReported(e)) ElMessage.error("导出失败");
   }
 }
 

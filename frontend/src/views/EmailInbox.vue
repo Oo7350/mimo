@@ -80,6 +80,8 @@
 </template>
 
 <script setup lang="ts">
+import { wasReported } from '@/api/request'
+
 import PageHint from "@/components/common/PageHint.vue"
 import { ref, computed, onMounted, watch } from 'vue'
 import { ElMessage } from 'element-plus'
@@ -121,7 +123,7 @@ async function loadAccounts() {
       selectedAccountId.value = defaultAcc.id
     }
   } catch (e: any) {
-    ElMessage.error('加载邮箱账户失败：' + (e?.message || ''))
+    if (!wasReported(e)) ElMessage.error('加载邮箱账户失败：' + (e?.message || ''))
   }
 }
 
@@ -135,7 +137,7 @@ async function reload() {
     currentAccount.value = res.data?.account
     messages.value = res.data?.messages || []
   } catch (e: any) {
-    ElMessage.error('拉取收件箱失败：' + (e?.message || ''))
+    if (!wasReported(e)) ElMessage.error('拉取收件箱失败：' + (e?.message || ''))
     messages.value = []
   } finally {
     loading.value = false
@@ -149,7 +151,7 @@ async function loadDetail(m: MailSummaryVO) {
     const res = await getMailDetail(selectedAccountId.value, m.messageSeq)
     detail.value = res.data
   } catch (e: any) {
-    ElMessage.error('加载邮件详情失败：' + (e?.message || ''))
+    if (!wasReported(e)) ElMessage.error('加载邮件详情失败：' + (e?.message || ''))
   }
 }
 

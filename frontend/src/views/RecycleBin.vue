@@ -219,6 +219,8 @@
 </template>
 
 <script setup lang="ts">
+import { wasReported } from '@/api/request'
+
 import { computed, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import PageHint from '@/components/common/PageHint.vue'
@@ -345,7 +347,7 @@ async function openPlan() {
     plan.value = res.data || []
     planVisible.value = true
   } catch (e: any) {
-    ElMessage.error(e?.response?.data?.message || e?.message || '读取清理计划失败')
+    if (!wasReported(e)) ElMessage.error(e?.response?.data?.message || e?.message || '读取清理计划失败')
   }
 }
 
@@ -355,7 +357,7 @@ async function openLedger() {
     ledger.value = res.data.records || []
     ledgerVisible.value = true
   } catch (e: any) {
-    ElMessage.error(e?.response?.data?.message || e?.message || '读取台账失败')
+    if (!wasReported(e)) ElMessage.error(e?.response?.data?.message || e?.message || '读取台账失败')
   }
 }
 
@@ -369,7 +371,7 @@ async function onRunPurge() {
     const res = await runPurge(true)
     preview = res.data
   } catch (e: any) {
-    ElMessage.error(e?.response?.data?.message || e?.message || '预览失败')
+    if (!wasReported(e)) ElMessage.error(e?.response?.data?.message || e?.message || '预览失败')
     return
   }
   if (!preview.planned) {
@@ -397,7 +399,7 @@ async function onRunPurge() {
     await load()
     if (ledgerVisible.value) await openLedger()
   } catch (e: any) {
-    ElMessage.error(e?.response?.data?.message || e?.message || '清理失败')
+    if (!wasReported(e)) ElMessage.error(e?.response?.data?.message || e?.message || '清理失败')
   } finally {
     purgeRunning.value = false
   }

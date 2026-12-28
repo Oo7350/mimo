@@ -1,5 +1,8 @@
 <template>
-  <div class="board">
+  <div class="board" v-loading="!boardReady && !boardFailed">
+    <el-alert v-if="boardFailed" type="error" :closable="false">
+      <template #title>看板未能刷新 <el-button link type="primary" @click="fetchBoard">重试</el-button></template>
+    </el-alert>
     <!-- 顶部工具栏 -->
     <div class="board__toolbar">
       <div class="board__toolbar-left">
@@ -487,6 +490,8 @@
 </template>
 
 <script setup lang="ts">
+import { wasReported } from '@/api/request'
+
 import { ref, computed, onMounted, watch } from "vue"
 import { useRoute } from "vue-router"
 import { useUserStore } from "@/store/user"
@@ -611,7 +616,7 @@ async function saveColumnOrder(ids: number[]) {
     await fetchBoard()
     ElMessage.success('列顺序已保存')
   } catch (e: any) {
-    ElMessage.error(e?.response?.data?.message || e?.message || '列顺序没保存成功，已恢复原来的顺序')
+    if (!wasReported(e)) ElMessage.error(e?.response?.data?.message || e?.message || '列顺序没保存成功，已恢复原来的顺序')
     await fetchBoard()
   }
 }
@@ -864,7 +869,7 @@ async function deleteCurrentColumn() {
     await fetchBoard()
     ElMessage.success(`「${form.name}」已删除`)
   } catch (e: any) {
-    ElMessage.error(e?.response?.data?.message || e?.message || "删不掉这一列，请先把卡片挪走")
+    if (!wasReported(e)) ElMessage.error(e?.response?.data?.message || e?.message || "删不掉这一列，请先把卡片挪走")
   }
 }
 
@@ -891,7 +896,7 @@ async function saveColumnSettings() {
         form.isTerminal ? `已新建终态列「${name}」：拖进来就算完成` : `已新建列「${name}」`
       )
     } catch (e: any) {
-      ElMessage.error(e?.response?.data?.message || e?.message || "新建列没成功，请重试")
+      if (!wasReported(e)) ElMessage.error(e?.response?.data?.message || e?.message || "新建列没成功，请重试")
     } finally {
       savingColumn.value = false
     }
@@ -917,19 +922,24 @@ async function saveColumnSettings() {
           : `「${name}」已取消终态：拖进来不再算完成`
     )
   } catch (e: any) {
-    ElMessage.error(e?.response?.data?.message || e?.message || "列设置没保存成功，请重试")
+    if (!wasReported(e)) ElMessage.error(e?.response?.data?.message || e?.message || "列设置没保存成功，请重试")
   } finally {
     savingColumn.value = false
   }
 }
 
+const boardFailed = ref(false)
+let boardRequest = 0
 async function fetchBoard() {
+  const id = ++boardRequest
+  boardFailed.value = false
   try {
     const [boardRes, projRes, reportRes] = await Promise.all([
       getBoard(projectId),
       getProjectById(projectId),
       getReports({ projectId }).catch(() => ({ data: [] })),
     ])
+    if (id !== boardRequest) return
     columns.value = boardRes.data?.columns || []
     projectName.value = projRes.data?.name || ""
     teamId.value = projRes.data?.teamId || 0
@@ -938,9 +948,10 @@ async function fetchBoard() {
       // 近 7 天的报告
       return d >= new Date(Date.now() - 7 * 86400000).toISOString().slice(0, 10)
     }).length
-  } finally {
-    // 失败也算"拉完了"：这时看板确实是空的，引导讲 4 步是实话；不能让引导一直等下去
     boardReady.value = true
+  } catch (error) {
+    if (id === boardRequest) boardFailed.value = true
+    if (!wasReported(error)) throw error
   }
 }
 
@@ -996,30 +1007,17 @@ async function handleDragChange(evt: any, targetColId: number) {  // 跨列拖�
       issue.status = columnToStatus(targetCol)
     }
     try {
-      await moveIssue({ issueId: issue.id, targetColumnId: targetColId, sortOrder: evt.added.newIndex ?? 0 })
+      await moveIssue(
+        { issueId: issue.id, targetColumnId: targetColId, sortOrder: evt.added.newIndex ?? 0 },
+        async message => {
+          if (!/工作流|负责|条件/.test(message)) return message
+          const hint = await whereCanIGo(issue)
+          if (!hint.text || hint.text === message) return message
+          return hint.ok ? message + '。当前可以从这里去：' + hint.text : message + '。' + hint.text
+        },
+      )
     } catch (e: any) {
-      const msg = e?.response?.data?.message || e?.message || "移动失败"
-      // 被工作流挡住时，只说"不允许"等于没说：告诉用户从这里还能去哪。
-      // （/api/workflow/transitions 这个接口后端一直有，前端从没用过。）
-      if (msg.includes("工作流") || msg.includes("负责") || msg.includes("条件")) {
-        const hint = await whereCanIGo(issue)
-        // 拦截器已经弹过后端那句原文，这里只在能补充信息时合并，避免同一句话叠两遍
-        const message = !hint.text
-          ? msg
-          : hint.ok
-            ? `${msg}。当前可以从这里去：${hint.text}`
-            : msg.includes("负责") || msg.includes("条件")
-              ? msg
-              : `${msg}。${hint.text}`
-        ElMessage.closeAll()
-        ElMessage.warning({
-          message,
-          duration: 6000,
-          showClose: true,
-        })
-      } else {
-        ElMessage.error(msg)
-      }
+      if (!wasReported(e)) ElMessage.error(e?.message || '移动失败')
       await fetchBoard()
     }
   }
@@ -1031,7 +1029,7 @@ async function handleDragChange(evt: any, targetColId: number) {  // 跨列拖�
     try {
       await moveIssue({ issueId: issue.id, targetColumnId: targetColId, sortOrder: evt.moved.newIndex ?? 0 })
     } catch (e: any) {
-      ElMessage.error("排序失败，正在恢复...")
+      if (!wasReported(e)) ElMessage.error("排序失败，正在恢复...")
       await fetchBoard()
     }
   }
@@ -1060,7 +1058,7 @@ async function handleBugDragChange(evt: any, targetBugStatus: string) {
     })
   } catch (e: any) {
     const msg = e?.response?.data?.message || e?.message || "状态更新失败"
-    ElMessage.error(msg)
+    if (!wasReported(e)) ElMessage.error(msg)
     await fetchBoard()
   }
 }

@@ -78,6 +78,8 @@
 </template>
 
 <script setup lang="ts">
+import { wasReported } from '@/api/request'
+
 import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
@@ -202,7 +204,7 @@ async function submit() {
     await load()
     emit('updated')
   } catch (error: any) {
-    ElMessage.error(error?.response?.data?.message || error?.message || '提交失败')
+    if (!wasReported(error)) ElMessage.error(error?.response?.data?.message || error?.message || '提交失败')
   } finally {
     submitting.value = false
   }

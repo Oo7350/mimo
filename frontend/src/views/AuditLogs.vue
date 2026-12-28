@@ -77,6 +77,8 @@
 </template>
 
 <script setup lang="ts">
+import { wasReported } from '@/api/request'
+
 import PageHint from "@/components/common/PageHint.vue"
 import { ref, reactive, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
@@ -135,7 +137,7 @@ async function load() {
     logs.value = res.data.records || []
     total.value = res.data.total || 0
   } catch (e: any) {
-    ElMessage.error('查询失败：' + (e?.message || ''))
+    if (!wasReported(e)) ElMessage.error('查询失败：' + (e?.message || ''))
   } finally {
     loading.value = false
   }
@@ -184,7 +186,7 @@ function exportCsv() {
     URL.revokeObjectURL(a.href)
     ElMessage.success(`已导出 ${rows.length} 条日志`)
   } catch (e) {
-    ElMessage.error('导出失败')
+    if (!wasReported(e)) ElMessage.error('导出失败')
   } finally {
     exporting.value = false
   }

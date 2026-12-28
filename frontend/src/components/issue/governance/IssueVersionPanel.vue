@@ -383,6 +383,8 @@
 </template>
 
 <script setup lang="ts">
+import { wasReported } from '@/api/request'
+
 import { computed, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -519,7 +521,7 @@ async function openResubmit(requestId: number) {
     })
     changeDialogVisible.value = true
   } catch (e: any) {
-    ElMessage.error(e?.response?.data?.message || e?.message || '拿不到这条申请的原始内容')
+    if (!wasReported(e)) ElMessage.error(e?.response?.data?.message || e?.message || '拿不到这条申请的原始内容')
   }
 }
 
@@ -600,7 +602,7 @@ async function submitChange() {
     await load()
     emit('updated')
   } catch (error: any) {
-    ElMessage.error(error?.response?.data?.message || error?.message || '提交失败')
+    if (!wasReported(error)) ElMessage.error(error?.response?.data?.message || error?.message || '提交失败')
   } finally {
     submitting.value = false
   }
@@ -619,7 +621,7 @@ async function approve(item: IssueChangeRequest) {
     emit('updated')
   } catch (error: any) {
     if (error === 'cancel' || error === 'close') return
-    ElMessage.error(error?.response?.data?.message || error?.message || '审批失败')
+    if (!wasReported(error)) ElMessage.error(error?.response?.data?.message || error?.message || '审批失败')
   }
 }
 
@@ -636,7 +638,7 @@ async function reject(item: IssueChangeRequest) {
     await load()
   } catch (error: any) {
     if (error === 'cancel' || error === 'close') return
-    ElMessage.error(error?.response?.data?.message || error?.message || '操作失败')
+    if (!wasReported(error)) ElMessage.error(error?.response?.data?.message || error?.message || '操作失败')
   }
 }
 
@@ -665,7 +667,7 @@ async function voidRequest(item: IssueChangeRequest) {
     ElMessage.success('已作废，这张卡现在可以重新提交变更')
     await load()
   } catch (e: any) {
-    ElMessage.error(e?.response?.data?.message || e?.message || '作废失败')
+    if (!wasReported(e)) ElMessage.error(e?.response?.data?.message || e?.message || '作废失败')
   }
 }
 
@@ -679,7 +681,7 @@ async function withdraw(item: IssueChangeRequest) {
     await load()
   } catch (error: any) {
     if (error === 'cancel' || error === 'close') return
-    ElMessage.error(error?.response?.data?.message || error?.message || '撤回失败')
+    if (!wasReported(error)) ElMessage.error(error?.response?.data?.message || error?.message || '撤回失败')
   }
 }
 
@@ -691,7 +693,7 @@ async function openImpact(item: IssueChangeRequest) {
     const res = await getIssueChangeRequestImpact(item.id)
     impact.value = res.data
   } catch (error: any) {
-    ElMessage.error(error?.response?.data?.message || error?.message || '影响分析加载失败')
+    if (!wasReported(error)) ElMessage.error(error?.response?.data?.message || error?.message || '影响分析加载失败')
     impactVisible.value = false
   } finally {
     impactLoading.value = false

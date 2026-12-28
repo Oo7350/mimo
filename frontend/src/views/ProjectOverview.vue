@@ -399,6 +399,8 @@
 </template>
 
 <script setup lang="ts">
+import { wasReported } from '@/api/request'
+
 import { ref, computed, onMounted, nextTick } from "vue"
 import { useRoute } from "vue-router"
 import * as echarts from "@/utils/echarts"
@@ -891,7 +893,7 @@ async function doImport() {
     importFile.value = null
     onIssueCreated()
   } catch (e: any) {
-    ElMessage.error('导入失败：' + (e?.message || ''))
+    if (!wasReported(e)) ElMessage.error('导入失败：' + (e?.message || ''))
   } finally {
     importing.value = false
   }

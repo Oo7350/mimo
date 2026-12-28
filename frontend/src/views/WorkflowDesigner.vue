@@ -288,6 +288,8 @@
 </template>
 
 <script setup lang="ts">
+import { wasReported } from '@/api/request'
+
 import { ref, onMounted, watch, computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -748,7 +750,7 @@ async function onSave() {
           : `已保存：这套工作流没有任何转换规则，看板上「${typeLabel.value}」将无法移动。`) + createdText,
     })
   } catch (e: any) {
-    ElMessage.error(e.response?.data?.message || '保存失败')
+    if (!wasReported(e)) ElMessage.error(e.response?.data?.message || '保存失败')
   } finally {
     saving.value = false
   }

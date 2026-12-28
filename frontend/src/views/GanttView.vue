@@ -40,6 +40,8 @@
 </template>
 
 <script setup lang="ts">
+import { wasReported } from '@/api/request'
+
 import { ref, computed, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
@@ -66,7 +68,7 @@ async function load() {
     const res = await getGanttByProject(projectId)
     items.value = res.data || []
   } catch (e: any) {
-    ElMessage.error(e?.response?.data?.message || e?.message || '加载失败')
+    if (!wasReported(e)) ElMessage.error(e?.response?.data?.message || e?.message || '加载失败')
     items.value = []
   } finally {
     loading.value = false

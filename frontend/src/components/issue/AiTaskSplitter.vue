@@ -86,6 +86,8 @@
 </template>
 
 <script setup lang="ts">
+import { wasReported } from '@/api/request'
+
 import { ref, computed, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Loading, Link } from '@element-plus/icons-vue'
@@ -133,7 +135,7 @@ async function handleSplit() {
     })
     tasks.value = result.map(t => ({ ...t, selected: true }))
   } catch (e: any) {
-    ElMessage.error('AI 拆分失败: ' + (e.message || '未知错误'))
+    if (!wasReported(e)) ElMessage.error('AI 拆分失败: ' + (e.message || '未知错误'))
   } finally {
     loading.value = false
   }
@@ -165,7 +167,7 @@ async function handleCreate() {
     emit('created')
     emit('update:visible', false)
   } catch (e: any) {
-    ElMessage.error('创建失败: ' + (e.message || '未知错误'))
+    if (!wasReported(e)) ElMessage.error('创建失败: ' + (e.message || '未知错误'))
   } finally {
     creating.value = false
   }
