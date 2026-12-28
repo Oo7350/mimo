@@ -1412,3 +1412,10 @@ node e2e/console-clean.mjs http://localhost:5173
 现在它自己造：优先挑名字带「进行中」的非终态列、`assigneeId` 给**别人**，收尾统一删掉；
 真造不出来就记一条 FAIL 并跳过那三条抽屉检查（不再超时打死其余 20 多条）。
 本机想练这条路（开发库常年有卡，平时走不到）：`E2E_FORCE_ANCHOR=1 node e2e/admin-flow.mjs`。
+
+### 迭代与卡片恢复回归
+
+仅在已初始化演示管理员和团队 1 的隔离库运行。将 `MIMO_TEST_BASE` 设为指向该库的前端地址，配置 Playwright 运行环境。两项测试均会新建项目并保留数据供复核。可设置 `SHOTS` 指向截图目录。
+
+- `node e2e/sprint-start.mjs` 检查并发启动、快捷启动、结项和已完成迭代保护。
+- `node e2e/restore-card.mjs` 删除测试卡的原列与原迭代，验证选列恢复、修改标题、重新排期和刷新看板后的唯一性。

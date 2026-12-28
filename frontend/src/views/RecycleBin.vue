@@ -110,7 +110,7 @@
 
         <el-table-column label="操作" width="220" fixed="right">
           <template #default="{ row }">
-            <el-button size="small" type="primary" :loading="busyKey === rowKey(row)" @click="onRestore(row)">
+            <el-button size="small" type="primary" :loading="busyKey === rowKey(row)" :disabled="!!busyKey" @click="onRestore(row)">
               恢复
             </el-button>
             <el-tooltip
@@ -126,7 +126,8 @@
               v-else
               size="small"
               type="danger"
-              :loading="busyKey === rowKey(row)"
+              :disabled="!!busyKey"
+              :loading="busyKey === 'purge:' + rowKey(row)"
               @click="onPurge(row)"
             >
               彻底删除
@@ -221,7 +222,7 @@
 <script setup lang="ts">
 import { wasReported } from '@/api/request'
 
-import { computed, onMounted, ref } from 'vue'
+import { h, computed, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import PageHint from '@/components/common/PageHint.vue'
 import EmptyGuide from '@/components/common/EmptyGuide.vue'
@@ -234,6 +235,7 @@ import {
   listRecycleBin,
   purgeFromRecycleBin,
   restoreFromRecycleBin,
+  getRestoreOptions,
   runPurge,
   type PurgeLedgerRow,
   type PurgePlanItem,
@@ -428,22 +430,44 @@ function onPage(p: number) {
 }
 
 async function onRestore(row: RecycleItem) {
-  const extra =
-    row.type === 'PROJECT'
-      ? '\n这次删除一起带走的工作项和迭代会一并还原回来。'
-      : ''
-  try {
-    await ElMessageBox.confirm(
-      `把「${row.name}」恢复到原来的位置？${extra}`,
-      '从回收站恢复',
-      { confirmButtonText: '恢复', cancelButtonText: '取消' }
-    )
-  } catch {
-    return
-  }
+  if (busyKey.value) return
   busyKey.value = rowKey(row)
   try {
-    const res = await restoreFromRecycleBin(row.type, row.id)
+    const options = row.type === 'ISSUE' ? (await getRestoreOptions(row.id)).data : undefined
+    if (options?.missingColumn && !options.columns.length) {
+      await ElMessageBox.alert('没有与卡片完成状态匹配的列。请先在项目看板创建对应的列，再来恢复。', '无法恢复到看板')
+      return
+    }
+    const column = ref<number>()
+    const needsColumn = ref(false)
+    const backlog = !!options?.missingSprint
+    await ElMessageBox.confirm(() => h('div', [
+      h('p', `恢复「${row.name}」？`),
+      row.type === 'PROJECT' && h('p', '随项目删除的工作项和迭代也将一并恢复。'),
+      options?.missingColumn && h('label', [
+        '原列已删除，请选择新的看板列',
+        h('select', {
+          style: 'width:100%;margin:10px 0;padding:9px;border:1px solid var(--el-border-color);border-radius:8px;color:inherit;background:var(--el-bg-color)',
+          value: column.value ?? '',
+          onChange: (e: Event) => { column.value = Number((e.target as HTMLSelectElement).value) },
+          'aria-invalid': needsColumn.value && !column.value,
+        }, [h('option', { value: '', disabled: true }, '请选择列'),
+          ...options.columns.map(c => h('option', { value: c.id }, c.name))]),
+        needsColumn.value && !column.value && h('span', { role: 'alert', style: 'color:var(--el-color-danger)' }, '请选择新的看板列'),
+      ]),
+      backlog && h('p', '原迭代不可用。若要保留排期，请取消并先恢复原迭代。'),
+    ]), '从回收站恢复', {
+      confirmButtonText: backlog ? '恢复并退回 Backlog' : '恢复',
+      cancelButtonText: '取消',
+      beforeClose(action, _instance, done) {
+        if (action === 'confirm' && options?.missingColumn && !column.value) {
+          needsColumn.value = true
+          return
+        }
+        done()
+      },
+    })
+    const res = await restoreFromRecycleBin(row.type, row.id, { targetColumnId: column.value, moveToBacklog: backlog })
     // 数字来自后端：删项目时带走多少，就还原回来多少
     const parts = [`已恢复「${res.data.name}」`]
     if (res.data.restoredIssues) parts.push(`工作项 ${res.data.restoredIssues} 个`)
@@ -453,6 +477,8 @@ async function onRestore(row: RecycleItem) {
     if (res.data.restoredRelated) parts.push(`连同从属记录 ${res.data.restoredRelated} 条一起回来`)
     ElMessage.success(parts.join('，'))
     await load()
+  } catch (error) {
+    if (error !== 'cancel' && error !== 'close' && !wasReported(error)) ElMessage.error('恢复失败，请刷新后重试')
   } finally {
     busyKey.value = ''
   }
@@ -469,7 +495,7 @@ async function onPurge(row: RecycleItem) {
   } catch {
     return
   }
-  busyKey.value = rowKey(row)
+  busyKey.value = 'purge:' + rowKey(row)
   try {
     const res = await purgeFromRecycleBin(row.type, row.id)
     const d = res.data

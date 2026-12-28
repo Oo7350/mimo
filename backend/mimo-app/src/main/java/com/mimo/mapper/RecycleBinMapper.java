@@ -1,6 +1,7 @@
 package com.mimo.mapper;
 
 import com.mimo.entity.Issue;
+import com.mimo.entity.BoardColumn;
 import com.mimo.entity.Project;
 import com.mimo.entity.Sprint;
 import org.apache.ibatis.annotations.Delete;
@@ -238,7 +239,7 @@ public interface RecycleBinMapper {
     @Select("SELECT * FROM sprints WHERE id = #{id} AND deleted = 1")
     Sprint selectDeletedSprint(@Param("id") Long id);
 
-    @Select("SELECT * FROM issues WHERE id = #{id} AND deleted = 1")
+    @Select("SELECT * FROM issues WHERE id = #{id} AND deleted = 1 FOR UPDATE")
     Issue selectDeletedIssue(@Param("id") Long id);
 
     // ═══════════════════ ⑤ 还原 ═══════════════════
@@ -246,11 +247,22 @@ public interface RecycleBinMapper {
     @Update("UPDATE projects SET deleted = 0, deleted_at = NULL, deleted_by = NULL WHERE id = #{id} AND deleted = 1")
     int restoreProjectRow(@Param("id") Long id);
 
+    @Select("SELECT id FROM sprints WHERE project_id = #{projectId} AND deleted = 0 "
+            + "AND (status = 'ACTIVE' OR is_active = 1) LIMIT 1 FOR UPDATE")
+    Long currentSprintId(@Param("projectId") Long projectId);
+
     @Update("UPDATE sprints SET deleted = 0, deleted_at = NULL, deleted_by = NULL WHERE id = #{id} AND deleted = 1")
     int restoreSprintRow(@Param("id") Long id);
 
-    @Update("UPDATE issues SET deleted = 0, deleted_at = NULL, deleted_by = NULL WHERE id = #{id} AND deleted = 1")
-    int restoreIssueRow(@Param("id") Long id);
+    @Select("SELECT * FROM board_columns WHERE project_id = #{projectId} ORDER BY sort_order, id FOR UPDATE")
+    List<BoardColumn> restoreColumns(@Param("projectId") Long projectId);
+
+    @Select("SELECT id FROM sprints WHERE id = #{id} AND project_id = #{projectId} AND deleted = 0 FOR UPDATE")
+    Long restoreSprintTarget(@Param("id") Long id, @Param("projectId") Long projectId);
+
+    @Update("UPDATE issues SET deleted = 0, deleted_at = NULL, deleted_by = NULL, "
+            + "column_id = #{columnId}, sprint_id = #{sprintId} WHERE id = #{id} AND deleted = 1")
+    int restoreIssueRow(@Param("id") Long id, @Param("columnId") Long columnId, @Param("sprintId") Long sprintId);
 
     /**
      * 把"删项目那一刻一起被带走"的工作项与原迭代还原回来。

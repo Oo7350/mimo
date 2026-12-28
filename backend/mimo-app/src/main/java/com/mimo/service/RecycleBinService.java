@@ -8,6 +8,8 @@ import com.mimo.common.ResultCode;
 import com.mimo.dto.RecycleBinDTO;
 import com.mimo.entity.ActivityLog;
 import com.mimo.entity.Issue;
+import com.mimo.entity.BoardColumn;
+import com.mimo.util.BoardColumnRules;
 import com.mimo.entity.Notification;
 import com.mimo.entity.Project;
 import com.mimo.entity.Sprint;
@@ -147,10 +149,15 @@ public class RecycleBinService {
      */
     @Transactional
     public RecycleBinDTO.RestoreResult restore(String type, Long id, Long me) {
+        return restore(type, id, me, null, false);
+    }
+
+    @Transactional
+    public RecycleBinDTO.RestoreResult restore(String type, Long id, Long me, Long targetColumnId, boolean moveToBacklog) {
         String t = normalizeType(type);
         if (TYPE_PROJECT.equals(t)) return restoreProject(id, me);
         if (TYPE_SPRINT.equals(t)) return restoreSprint(id, me);
-        return restoreIssue(id, me);
+        return restoreIssue(id, me, targetColumnId, moveToBacklog);
     }
 
     private RecycleBinDTO.RestoreResult restoreProject(Long id, Long me) {
@@ -207,6 +214,12 @@ public class RecycleBinService {
                     "这个迭代所属的项目还在回收站里。先恢复项目，再恢复它的迭代");
         }
         requireScope(p.getTeamId(), p.getOwnerId(), me, "恢复");
+        if ("ACTIVE".equals(s.getStatus()) || Integer.valueOf(1).equals(s.getIsActive())) {
+            if (projectMapper.lockForSprintStart(s.getProjectId()) == null
+                    || recycleBinMapper.currentSprintId(s.getProjectId()) != null) {
+                throw new BusinessException(ResultCode.CONFLICT, "无法恢复活动迭代，请检查项目并先完成当前迭代");
+            }
+        }
         int rows = recycleBinMapper.restoreSprintRow(id);
         if (rows == 0) {
             throw new BusinessException(ResultCode.CONFLICT, "这个迭代不在回收站里（可能刚被恢复过）");
@@ -217,7 +230,28 @@ public class RecycleBinService {
         return RecycleBinDTO.RestoreResults.sprint(id, s.getName());
     }
 
-    private RecycleBinDTO.RestoreResult restoreIssue(Long id, Long me) {
+    public record Destination(Long id, String name) {}
+    public record RestoreOptions(boolean missingColumn, boolean missingSprint, List<Destination> columns) {}
+
+    @Transactional
+    public RestoreOptions restoreOptions(Long id, Long me) {
+        return destinations(requireDeletedIssue(id, me));
+    }
+
+    private RestoreOptions destinations(Issue issue) {
+        Long project = issue.getProjectId();
+        List<BoardColumn> columns = recycleBinMapper.restoreColumns(project);
+        boolean missing = columns.stream().noneMatch(c -> c.getId().equals(issue.getColumnId()));
+        boolean detached = issue.getSprintId() != null
+                && recycleBinMapper.restoreSprintTarget(issue.getSprintId(), project) == null;
+        boolean done = "BUG".equals(issue.getType()) ? "CLOSED".equals(issue.getBugStatus())
+                : "DONE".equals(issue.getStatus());
+        return new RestoreOptions(missing, detached, columns.stream()
+                .filter(c -> missing && BoardColumnRules.isTerminal(c) == done)
+                .map(c -> new Destination(c.getId(), c.getName())).toList());
+    }
+
+    private Issue requireDeletedIssue(Long id, Long me) {
         Issue i = recycleBinMapper.selectDeletedIssue(id);
         if (i == null) {
             throw new BusinessException(ResultCode.NOT_FOUND,
@@ -229,16 +263,31 @@ public class RecycleBinService {
                     "这张卡所属的项目还在回收站里。先恢复项目，它名下的卡会一起回来");
         }
         requireScope(p.getTeamId(), p.getOwnerId(), me, "恢复");
+        return i;
+    }
+
+    private RecycleBinDTO.RestoreResult restoreIssue(Long id, Long me, Long targetColumnId, boolean moveToBacklog) {
+        Issue i = requireDeletedIssue(id, me);
+        RestoreOptions options = destinations(i);
+        if (options.missingColumn() ? options.columns().stream().noneMatch(c -> c.id().equals(targetColumnId))
+                : targetColumnId != null && !targetColumnId.equals(i.getColumnId())) {
+            throw new BusinessException(ResultCode.CONFLICT, "看板位置已变化，请重新选择同项目、完成状态匹配的列");
+        }
+        if (options.missingSprint() != moveToBacklog) {
+            throw new BusinessException(ResultCode.CONFLICT, options.missingSprint()
+                    ? "原迭代不可用，请先恢复迭代或确认退回 Backlog" : "迭代已变化，请重新确认恢复位置");
+        }
+        Long column = options.missingColumn() ? targetColumnId : i.getColumnId();
         // v2.22.45：先把"跟着一起回来"的条数数出来（删卡不再硬删子表，所以这里数到的就是真数）
         int related = recycleBinMapper.relatedRecordsOfIssue(id);
-        int rows = recycleBinMapper.restoreIssueRow(id);
+        int rows = recycleBinMapper.restoreIssueRow(id, column, moveToBacklog ? null : i.getSprintId());
         if (rows == 0) {
             throw new BusinessException(ResultCode.CONFLICT, "这张卡不在回收站里（可能刚被恢复过）");
         }
         RowCaches.invalidateAll();
         audit(me, "ISSUE", id, "RESTORE",
                 "从回收站恢复工作项：" + issueKeyOf(i) + "「" + i.getTitle() + "」（连同从属记录 "
-                        + related + " 条）");
+                        + related + " 条），列 #" + column + (moveToBacklog ? "，退回 Backlog" : ""));
         RecycleBinDTO.RestoreResult result = RecycleBinDTO.RestoreResults.issue(id, i.getTitle());
         result.setRestoredRelated(related);
         return result;

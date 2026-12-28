@@ -72,9 +72,20 @@ export function getRecycleCounts() {
   return request.get<any, { code: number; message: string; data: RecycleCounts }>("/recycle-bin/counts");
 }
 
-export function restoreFromRecycleBin(type: RecycleType, id: number) {
+interface RestoreOptions {
+  missingColumn: boolean;
+  missingSprint: boolean;
+  columns: { id: number; name: string }[];
+}
+
+export function getRestoreOptions(id: number) {
+  return request.get<any, { data: RestoreOptions }>(`/recycle-bin/ISSUE/${id}/restore-options`);
+}
+
+export function restoreFromRecycleBin(type: RecycleType, id: number,
+  params?: { targetColumnId?: number; moveToBacklog: boolean }) {
   return request.post<any, { code: number; message: string; data: RestoreResult }>(
-    `/recycle-bin/${type}/${id}/restore`
+    `/recycle-bin/${type}/${id}/restore`, null, { params }
   );
 }
 

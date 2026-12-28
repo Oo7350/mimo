@@ -71,8 +71,9 @@ public class SprintService {
     /**
      * 更新 Sprint 名称/目标/起止日期（KNOWN-009：以前建完只能启停，名字和日期都改不了）
      */
+    @Transactional
     public SprintVO updateSprint(Long sprintId, UpdateRequest request) {
-        Sprint sprint = sprintMapper.selectById(sprintId);
+        Sprint sprint = sprintMapper.lockById(sprintId);
         if (sprint == null) throw new BusinessException(ResultCode.SPRINT_NOT_FOUND);
         if ("COMPLETED".equals(sprint.getStatus())) {
             throw new BusinessException(ResultCode.BAD_REQUEST, "已结束的 Sprint 不能修改");
@@ -89,13 +90,29 @@ public class SprintService {
         return toVO(sprint);
     }
 
+    // 以项目行为互斥点，即使还没有任何迭代，也能串行化普通启动和快捷启动。
+    // 使用锁定读，等待其他事务提交后重新检查两种历史状态标记。
+    private void requireFreeProject(Long projectId) {
+        if (projectMapper.lockForSprintStart(projectId) == null) {
+            throw new BusinessException(ResultCode.PROJECT_NOT_FOUND);
+        }
+        Sprint current = sprintMapper.lockCurrent(projectId);
+        if (current != null) {
+            throw new BusinessException(ResultCode.CONFLICT,
+                    "「" + current.getName() + "」正在进行，请先完成该迭代");
+        }
+    }
+
+    @Transactional
     public void startSprint(Long sprintId) {
-        Sprint sprint = sprintMapper.selectById(sprintId);
+        Sprint candidate = sprintMapper.selectById(sprintId);
+        if (candidate == null) throw new BusinessException(ResultCode.SPRINT_NOT_FOUND);
+        requireFreeProject(candidate.getProjectId());
+        Sprint sprint = sprintMapper.lockById(sprintId);
         if (sprint == null) throw new BusinessException(ResultCode.SPRINT_NOT_FOUND);
-        // 将其他活跃 Sprint 置为完成
-        sprintMapper.selectList(new LambdaQueryWrapper<Sprint>()
-                .eq(Sprint::getProjectId, sprint.getProjectId()).eq(Sprint::getIsActive, 1))
-                .forEach(s -> { s.setIsActive(0); sprintMapper.updateById(s); });
+        if (!"PLANNING".equals(sprint.getStatus())) {
+            throw new BusinessException(ResultCode.CONFLICT, "只有规划中的迭代可以启动");
+        }
         sprint.setIsActive(1);
         sprint.setStatus("ACTIVE");
         sprintMapper.updateById(sprint);
@@ -131,7 +148,7 @@ public class SprintService {
     public com.mimo.dto.SprintDTO.CompleteResult complete(Long sprintId,
                                                          com.mimo.dto.SprintDTO.CompleteRequest request,
                                                          Long operatorId) {
-        Sprint sprint = sprintMapper.selectById(sprintId);
+        Sprint sprint = sprintMapper.lockById(sprintId);
         if (sprint == null) throw new BusinessException(ResultCode.SPRINT_NOT_FOUND);
         String name = sprint.getName() == null ? ("迭代 #" + sprintId) : sprint.getName();
 
@@ -264,6 +281,7 @@ public class SprintService {
     }
 
     /** 兼容入口（v2.22.40 之前只有这一个）：等价于"未完成项退回 Backlog"。 */
+    @Transactional
     public void completeSprint(Long sprintId) {
         complete(sprintId, null, null);
     }
@@ -286,7 +304,7 @@ public class SprintService {
      */
     @Transactional
     public DeleteSprintResult deleteSprint(Long sprintId, boolean force, Long operatorId) {
-        Sprint sprint = sprintMapper.selectById(sprintId);
+        Sprint sprint = sprintMapper.lockById(sprintId);
         if (sprint == null) throw new BusinessException(ResultCode.SPRINT_NOT_FOUND);
         String name = sprint.getName() == null ? ("迭代 #" + sprintId) : sprint.getName();
 
@@ -361,8 +379,9 @@ public class SprintService {
         private int detachedIssueCount;
     }
 
+    @Transactional
     public SprintVO createQuickSprint(Long projectId) {
-        // Create 2-week sprint starting today
+        requireFreeProject(projectId);
         Sprint sprint = new Sprint();
         sprint.setProjectId(projectId);
 
@@ -375,13 +394,6 @@ public class SprintService {
         sprint.setStatus("ACTIVE");
         sprintMapper.insert(sprint);
         RowCaches.invalidateAll(); // 行缓存：写完就清，别让同一请求里的读拿到旧行
-
-        // Deactivate other active sprints
-        sprintMapper.selectList(new LambdaQueryWrapper<Sprint>()
-            .eq(Sprint::getProjectId, projectId)
-            .eq(Sprint::getIsActive, 1)
-            .ne(Sprint::getId, sprint.getId()))
-            .forEach(s -> { s.setIsActive(0); sprintMapper.updateById(s); });
 
         // Find first (TODO) column
         List<BoardColumn> columns = boardColumnMapper.selectList(
@@ -436,6 +448,7 @@ public class SprintService {
      * <p>保留这个入口是因为 `frontend/src/api/sprint.ts` 早就封装了它（虽然没有任何界面调用，
      * 属于"写好了没接上"的死 API）。现在两条路走同一段代码，不会再有两套语义。
      */
+    @Transactional
     public void completeSprintWithMigration(Long sprintId, Long targetSprintId) {
         com.mimo.dto.SprintDTO.CompleteRequest req = new com.mimo.dto.SprintDTO.CompleteRequest();
         if (targetSprintId == null) {

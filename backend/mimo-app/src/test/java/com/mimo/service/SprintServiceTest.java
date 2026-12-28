@@ -70,7 +70,7 @@ class SprintServiceTest {
 
     @Test
     void shouldUpdateNameGoalAndDates() {
-        when(sprintMapper.selectById(4L)).thenReturn(sprint("PLANNING"));
+        when(sprintMapper.lockById(4L)).thenReturn(sprint("PLANNING"));
 
         SprintDTO.SprintVO vo = service().updateSprint(4L,
                 req(LocalDate.of(2026, 11, 3), LocalDate.of(2026, 11, 20)));
@@ -84,7 +84,7 @@ class SprintServiceTest {
 
     @Test
     void shouldRejectReversedDates() {
-        when(sprintMapper.selectById(4L)).thenReturn(sprint("PLANNING"));
+        when(sprintMapper.lockById(4L)).thenReturn(sprint("PLANNING"));
 
         assertThatThrownBy(() -> service().updateSprint(4L,
                 req(LocalDate.of(2026, 11, 20), LocalDate.of(2026, 11, 3))))
@@ -96,7 +96,7 @@ class SprintServiceTest {
 
     @Test
     void shouldRejectCompletedSprint() {
-        when(sprintMapper.selectById(4L)).thenReturn(sprint("COMPLETED"));
+        when(sprintMapper.lockById(4L)).thenReturn(sprint("COMPLETED"));
 
         assertThatThrownBy(() -> service().updateSprint(4L,
                 req(LocalDate.of(2026, 11, 3), LocalDate.of(2026, 11, 20))))
@@ -116,7 +116,7 @@ class SprintServiceTest {
     void 进行中的迭代不能删除_并告诉他先完成再删() {
         Sprint active = sprint("ACTIVE");
         active.setIsActive(1);
-        when(sprintMapper.selectById(4L)).thenReturn(active);
+        when(sprintMapper.lockById(4L)).thenReturn(active);
 
         assertThatThrownBy(() -> service().deleteSprint(4L, true, 9L))
                 .isInstanceOf(BusinessException.class)
@@ -130,7 +130,7 @@ class SprintServiceTest {
 
     @Test
     void 里面还有工作项时删除被拒绝_并说清有几个() {
-        when(sprintMapper.selectById(4L)).thenReturn(sprint("PLANNING"));
+        when(sprintMapper.lockById(4L)).thenReturn(sprint("PLANNING"));
         when(issueMapper.selectCount(any())).thenReturn(3L);
 
         assertThatThrownBy(() -> service().deleteSprint(4L, false, 9L))
@@ -145,7 +145,7 @@ class SprintServiceTest {
 
     @Test
     void 强制删除会把工作项退回Backlog_迭代只打墓碑快照留着() {
-        when(sprintMapper.selectById(4L)).thenReturn(sprint("PLANNING"));
+        when(sprintMapper.lockById(4L)).thenReturn(sprint("PLANNING"));
         when(issueMapper.selectCount(any())).thenReturn(3L);
         when(issueMapper.update(any(), any())).thenReturn(3);
         when(userMapper.selectById(9L)).thenReturn(null);
@@ -166,7 +166,7 @@ class SprintServiceTest {
 
     @Test
     void 空迭代可以直接删_日志里写着退回了几个() {
-        when(sprintMapper.selectById(4L)).thenReturn(sprint("COMPLETED"));
+        when(sprintMapper.lockById(4L)).thenReturn(sprint("COMPLETED"));
         when(issueMapper.selectCount(any())).thenReturn(0L);
         when(userMapper.selectById(9L)).thenReturn(null);
 
@@ -239,7 +239,7 @@ class SprintServiceTest {
 
     @Test
     void 完成迭代时未完成的卡退回Backlog并回报真实条数() {
-        when(sprintMapper.selectById(4L)).thenReturn(activeSprint());
+        when(sprintMapper.lockById(4L)).thenReturn(activeSprint());
         sprintHasTwoOpenOneDone();
         when(issueMapper.update(any(), any())).thenReturn(2);
         when(snapshotMapper.selectOne(any())).thenReturn(null);
@@ -257,7 +257,7 @@ class SprintServiceTest {
 
     @Test
     void 完成迭代可以选择留在本迭代_此时一个都不动但要说清留下几个() {
-        when(sprintMapper.selectById(4L)).thenReturn(activeSprint());
+        when(sprintMapper.lockById(4L)).thenReturn(activeSprint());
         when(issueMapper.openIssueIdsOfSprint(4L)).thenReturn(java.util.List.of(11L, 12L, 13L));
         when(issueMapper.countDoneIssuesOfSprint(4L)).thenReturn(0);
         when(snapshotMapper.selectOne(any())).thenReturn(null);
@@ -272,7 +272,7 @@ class SprintServiceTest {
 
     @Test
     void 选移到下个迭代但后面没有迭代时_拒绝并让他先建一个() {
-        when(sprintMapper.selectById(4L)).thenReturn(activeSprint());
+        when(sprintMapper.lockById(4L)).thenReturn(activeSprint());
         when(issueMapper.openIssueIdsOfSprint(4L)).thenReturn(java.util.List.of(11L));
         when(sprintMapper.selectOne(any())).thenReturn(null);
 
@@ -285,7 +285,7 @@ class SprintServiceTest {
 
     @Test
     void 移到别的项目的迭代被拒_工作项不能跨项目搬() {
-        when(sprintMapper.selectById(4L)).thenReturn(activeSprint());
+        when(sprintMapper.lockById(4L)).thenReturn(activeSprint());
         when(issueMapper.openIssueIdsOfSprint(4L)).thenReturn(java.util.List.of(11L));
         Sprint other = sprint("PLANNING");
         other.setId(8L);
@@ -300,7 +300,7 @@ class SprintServiceTest {
 
     @Test
     void 已完成的迭代再完成一次被拒_不静默成功() {
-        when(sprintMapper.selectById(4L)).thenReturn(sprint("COMPLETED"));
+        when(sprintMapper.lockById(4L)).thenReturn(sprint("COMPLETED"));
 
         assertThatThrownBy(() -> service().complete(4L, null, 9L))
                 .isInstanceOf(BusinessException.class)
@@ -310,7 +310,7 @@ class SprintServiceTest {
 
     @Test
     void 非法去向被拒并列出可选值() {
-        when(sprintMapper.selectById(4L)).thenReturn(activeSprint());
+        when(sprintMapper.lockById(4L)).thenReturn(activeSprint());
         when(issueMapper.openIssueIdsOfSprint(4L)).thenReturn(java.util.List.of(11L));
 
         assertThatThrownBy(() -> service().complete(4L, move("SOMEWHERE", null), 9L))
@@ -339,10 +339,41 @@ class SprintServiceTest {
 
     @Test
     void shouldRejectMissingSprint() {
-        when(sprintMapper.selectById(404L)).thenReturn(null);
+        when(sprintMapper.lockById(404L)).thenReturn(null);
 
         assertThatThrownBy(() -> service().updateSprint(404L,
                 req(LocalDate.of(2026, 11, 3), LocalDate.of(2026, 11, 20))))
                 .isInstanceOf(BusinessException.class);
+    }
+
+    @Test
+    void cannotStartOverLegacyActiveSprint() {
+        when(sprintMapper.selectById(4L)).thenReturn(sprint("PLANNING"));
+        when(projectMapper.lockForSprintStart(1L)).thenReturn(1L);
+        Sprint existing = sprint("ACTIVE");
+        existing.setId(7L);
+        when(sprintMapper.lockCurrent(1L)).thenReturn(existing);
+        assertThatThrownBy(() -> service().startSprint(4L))
+                .isInstanceOf(BusinessException.class).hasMessageContaining("Sprint 1");
+        verify(sprintMapper, never()).updateById(any(Sprint.class));
+    }
+
+    @Test
+    void quickStartChecksBeforeInserting() {
+        when(projectMapper.lockForSprintStart(1L)).thenReturn(1L);
+        when(sprintMapper.lockCurrent(1L)).thenReturn(activeSprint());
+        assertThatThrownBy(() -> service().createQuickSprint(1L))
+                .isInstanceOf(BusinessException.class).hasMessageContaining("请先完成");
+        verify(sprintMapper, never()).insert(any(Sprint.class));
+    }
+
+    @Test
+    void completedSprintCannotBeReopened() {
+        when(sprintMapper.selectById(4L)).thenReturn(sprint("COMPLETED"));
+        when(projectMapper.lockForSprintStart(1L)).thenReturn(1L);
+        when(sprintMapper.lockById(4L)).thenReturn(sprint("COMPLETED"));
+        assertThatThrownBy(() -> service().startSprint(4L))
+                .isInstanceOf(BusinessException.class).hasMessageContaining("规划中");
+        verify(sprintMapper, never()).updateById(any(Sprint.class));
     }
 }

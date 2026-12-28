@@ -66,10 +66,17 @@ public class RecycleBinController {
     }
 
     /** 还原。返回体里带"一起还原了多少工作项/迭代"，别只说一句"操作成功" */
+    @GetMapping("/ISSUE/{id}/restore-options")
+    public Result<RecycleBinService.RestoreOptions> options(@PathVariable Long id, Authentication auth) {
+        return Result.success(recycleBinService.restoreOptions(id, userId(auth)));
+    }
+
     @PostMapping("/{type}/{id}/restore")
     public Result<RestoreResult> restore(@PathVariable String type, @PathVariable Long id,
+                                         @RequestParam(required = false) Long targetColumnId,
+                                         @RequestParam(defaultValue = "false") boolean moveToBacklog,
                                          Authentication auth) {
-        return Result.success(recycleBinService.restore(type, id, userId(auth)));
+        return Result.success(recycleBinService.restore(type, id, userId(auth), targetColumnId, moveToBacklog));
     }
 
     /** 彻底删除（不可恢复）—— 只给系统管理员 / 团队管理员 */

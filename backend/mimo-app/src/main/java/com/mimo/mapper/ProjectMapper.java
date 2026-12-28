@@ -10,6 +10,9 @@ import java.util.List;
 
 @Mapper
 public interface ProjectMapper extends BaseMapper<Project> {
+    @Select("SELECT id FROM projects WHERE id = #{id} AND deleted = 0 FOR UPDATE")
+    Long lockForSprintStart(@Param("id") Long id);
+
 
     /**
      * 已经被逻辑删除的行也要看见。

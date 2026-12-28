@@ -21,6 +21,9 @@
       <SkeletonLoader variant="card" :count="3" />
     </div>
 
+    <el-result v-else-if="loadFailed" title="迭代列表加载失败">
+      <template #extra><el-button @click="retryList">重新加载</el-button></template>
+    </el-result>
     <div v-else-if="sprints.length === 0" class="sprint-page__empty">
       <div class="sprint-page__empty-icon"><img width="144" height="96" src="/inbox.png" alt="米递" /></div>
       <h3>还没有 Sprint</h3>
@@ -30,7 +33,19 @@
       </RippleButton>
     </div>
 
-    <div v-else class="sprint-page__grid">
+    <template v-else>
+      <section v-if="running.length" class="running" aria-label="当前迭代">
+        <div class="running__note">
+          <strong>{{ running.length > 1 ? '有多个迭代仍标记为进行中' : '当前迭代' }}</strong>
+          <span>可继续规划。启动下一轮前，请先完成当前迭代。</span>
+        </div>
+        <div v-for="item in running" :key="item.id" class="running__item">
+          <el-button link type="primary" @click="selectSprint(item.id)">{{ item.name }}</el-button>
+          <span>{{ item.endDate }} 截止</span>
+          <el-button size="small" :loading="completingId === item.id" @click="handleComplete(item.id)">结项确认</el-button>
+        </div>
+      </section>
+    <div class="sprint-page__grid">
       <!-- 左侧：Sprint 列表 -->
       <div class="sprint-list">
         <div
@@ -69,6 +84,8 @@
               size="small"
               type="primary"
               :loading="startingId === s.id"
+              :disabled="!!running.length || startingId !== null"
+              :title="running.length ? '请先完成「' + running[0].name + '」' : '启动迭代'"
               @click="handleStart(s.id)"
             >启动</el-button>
             <el-button
@@ -296,6 +313,7 @@
         </template>
       </div>
     </div>
+    </template>
 
     <!-- 新建 Sprint 对话框 -->
     <el-dialog v-model="showCreateDialog" title="新建 Sprint" width="480px" :close-on-click-modal="false">
@@ -582,6 +600,8 @@ const createRules: FormRules = {
   dateRange: [{ required: true, message: '请选择起止时间', trigger: 'change' }],
 }
 
+const loadFailed = ref(false)
+const running = computed(() => sprints.value.filter(s => s.status === 'ACTIVE' || s.isActive))
 const selectedSprint = computed(() => sprints.value.find(s => s.id === selectedId.value))
 const recommendedIds = computed(() =>
   new Set((planData.value?.recommendedTasks || []).map((task) => task.id)),
@@ -657,13 +677,20 @@ function formatHealthTime(value?: string) {
   return value.replace('T', ' ').slice(11, 16)
 }
 
+async function retryList() {
+  await loadSprints()
+  if (!loadFailed.value && selectedId.value) selectSprint(selectedId.value)
+}
+
 async function loadSprints() {
+  loadFailed.value = false
   loading.value = true
   try {
     const res = await getSprints(projectId)
     sprints.value = (res.data || []) as SprintVO[]
     // 自动选中：ACTIVE > 最新 COMPLETED
-    if (!selectedId.value) {
+    if (!selectedSprint.value) {
+      selectedId.value = null
       const active = sprints.value.find(s => s.status === 'ACTIVE')
       if (active) {
         selectedId.value = active.id
@@ -672,6 +699,7 @@ async function loadSprints() {
       }
     }
   } catch (e: any) {
+    loadFailed.value = true
     if (!wasReported(e)) ElMessage.error(e?.response?.data?.message || e?.message || '加载失败')
   } finally {
     loading.value = false
@@ -682,12 +710,14 @@ async function loadBurndown(sprintId: number) {
   burndownLoading.value = true
   try {
     const res = await getBurndown(sprintId)
+    if (selectedId.value !== sprintId) return
     burndownData.value = res.data
   } catch (e: any) {
+    if (selectedId.value !== sprintId) return
     burndownData.value = null
     if (!wasReported(e)) ElMessage.warning(e?.response?.data?.message || e?.message || '燃尽图加载失败')
   } finally {
-    burndownLoading.value = false
+    if (selectedId.value === sprintId) burndownLoading.value = false
   }
   loadWorkload(sprintId)
 }
@@ -695,8 +725,8 @@ async function loadBurndown(sprintId: number) {
 async function loadWorkload(sprintId: number) {
   try {
     const res = await getSprintWorkloadSummary(sprintId)
-    workloadData.value = res.data
-  } catch { workloadData.value = null }
+    if (selectedId.value === sprintId) workloadData.value = res.data
+  } catch { if (selectedId.value === sprintId) workloadData.value = null }
 }
 
 async function loadHealth(sprintId: number, silent = false) {
@@ -708,12 +738,12 @@ async function loadHealth(sprintId: number, silent = false) {
       aiSummary.value = null
     }
   } catch (e: any) {
-    if (!silent) {
+    if (!silent && selectedId.value === sprintId) {
       healthData.value = null
       if (!wasReported(e)) ElMessage.warning(e?.response?.data?.message || e?.message || '健康度加载失败')
     }
   } finally {
-    if (!silent) healthLoading.value = false
+    if (!silent && selectedId.value === sprintId) healthLoading.value = false
   }
 }
 
@@ -744,6 +774,8 @@ function workloadBarWidth(hours: number) {
 
 function selectSprint(id: number) {
   selectedId.value = id
+  burndownData.value = null
+  workloadData.value = null
   healthData.value = null
   aiSummary.value = null
   loadBurndown(id)
@@ -787,15 +819,15 @@ async function handleCreate() {
 }
 
 async function handleStart(id: number) {
+  if (startingId.value !== null || running.value.length) return
   startingId.value = id
   try {
     await startSprint(id)
     ElMessage.success('Sprint 已启动')
     await loadSprints()
-    selectedId.value = id
-    loadBurndown(id)
-    loadHealth(id)
+    selectSprint(id)
   } catch (e: any) {
+    if (e?.response?.status === 409 || e?.response?.data?.code === 409) await retryList()
     if (!wasReported(e)) ElMessage.error(e?.response?.data?.message || e?.message || '启动失败')
   } finally {
     startingId.value = null
@@ -818,6 +850,7 @@ const completeChoice = ref<SprintMoveTo>('BACKLOG')
 const completeBusy = ref(false)
 
 async function handleComplete(id: number) {
+  if (completingId.value !== null || completeBusy.value) return
   completingId.value = id
   try {
     const res = await getClosingPreview(id)
@@ -866,8 +899,7 @@ async function submitComplete(silentConfirm = false) {
     completeDialog.value = false
     completeInfo.value = null
     await loadSprints()
-    loadBurndown(info.sprintId)
-    loadHealth(info.sprintId)
+    selectSprint(info.sprintId)
   } catch (e: any) {
     if (!wasReported(e)) ElMessage.error(e?.response?.data?.message || e?.message || '完成失败')
   } finally {
@@ -1731,4 +1763,23 @@ onUnmounted(() => {
   line-height: 1.7;
   color: var(--el-text-color-secondary);
 }
+
+.running {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  align-items: center;
+  margin-bottom: 18px;
+  padding: 16px 20px;
+  border: 1px solid var(--border-color);
+  border-left: 4px solid var(--color-primary);
+  border-radius: 12px;
+  background: var(--bg-card);
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+.running__note { display: grid; gap: 5px; margin-right: auto; }
+.running__note strong { color: var(--text-primary); font-size: 15px; }
+.running__item { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; min-width: 0; }
+.running__item .el-button.is-link { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 </style>
