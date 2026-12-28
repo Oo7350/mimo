@@ -29,6 +29,8 @@
             <p>期末 · {{ labels[row.status] || row.status }} · {{ row.title }}</p>
             <p v-if="row.completedAt">完成于 {{ time(row.completedAt) }} · v{{ row.completionVersion }}
               · {{ row.approvedRound ? '第 ' + row.approvedRound + ' 轮验收通过' : '无通过记录' }}</p>
+            <p v-if="row.completedAt">完成列 · {{ row.completionColumnName || '未记录列名' }}<span
+              v-if="row.completionColumnId"> #{{ row.completionColumnId }}</span></p>
             <p>{{ row.completedAt ? '完成时' : '期末' }} · {{ row.sprintId ? '迭代 #' + row.sprintId : '未排期' }}
               · {{ row.assigneeId ? '指派人 #' + row.assigneeId : '未指派' }}</p>
             <h4>当前验收与变更</h4>

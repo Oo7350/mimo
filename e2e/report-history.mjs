@@ -1,4 +1,4 @@
-// 在已加载演示账号和团队的隔离实例运行。新建专用项目，保留测试数据供复核。
+// 默认使用隔离演示环境，--fresh 使用两个新注册的普通账号。新建专用项目，保留测试数据供复核。
 import { createRequire } from 'node:module'
 import assert from 'node:assert/strict'
 const base = process.env.MIMO_TEST_BASE
@@ -17,23 +17,61 @@ async function call(method, path, body, code = 200) {
   if (code !== null) assert.equal(result.code, code, path + ' ' + result.message)
   return result
 }
-token = (await call('POST', '/auth/login', {
-  username: process.env.MIMO_SEED_ADMIN_USERNAME || 'admin',
-  password: process.env.MIMO_SEED_ADMIN_PASSWORD || '123456',
-})).data.token
 const key = 'IT' + String(Date.now()).slice(-6)
+const fresh = process.argv.includes('--fresh')
+let teamId = 1, developer, sprintId, review
+if (fresh) {
+  assert.ok(!process.env.MIMO_REPORT_MYSQL)
+  assert.equal(base, 'http://localhost:5197')
+  const { randomUUID } = await import('node:crypto')
+  async function signup(username) {
+    const password = randomUUID()
+    await call('POST','/auth/register',{username,password,email:username+'@example.test'})
+    const user = (await call('POST','/auth/login',{username,password})).data
+    assert.equal(user.userInfo.role, 'ROLE_MEMBER')
+    return user
+  }
+  const owner = await signup('owner'+key)
+  developer = await signup('dev'+key)
+  token = owner.token
+  teamId = (await call('POST','/teams',{name:'交付团队'+key})).data.id
+  await call('POST','/teams/invite',{teamId,userId:developer.userInfo.id})
+} else {
+  token = (await call('POST', '/auth/login', {
+    username: process.env.MIMO_SEED_ADMIN_USERNAME || 'admin',
+    password: process.env.MIMO_SEED_ADMIN_PASSWORD || '123456',
+  })).data.token
+}
 const {id} = (await call('POST','/projects', {
-  teamId: 1, key, name: '报告验证 ' + key, template:'SCRUM',
+  teamId, key, name: '报告验证 ' + key, template:'SCRUM',
 })).data
 const generate = async (reportDate,type='DAILY') =>
   (await call('POST','/reports/generate',{projectId:id,type,reportDate})).data
 const { columns } = (await call('GET','/board/'+id)).data
 const [todo, doing, done] = columns.map(c=>c.id)
-const create = async title => (await call('POST','/issues',{projectId:id,columnId:todo,title,type:'TASK'})).data
-const task = await create('原始任务')
+if (fresh) {
+  const day = n => new Date(Date.now()+86400000*n).toISOString().slice(0,10)
+  sprintId = (await call('POST','/sprints',{projectId:id,name:'首期',startDate:day(0),endDate:day(7)})).data.id
+  await call('PUT','/sprints/'+sprintId+'/start')
+}
+const create = async (title, iteration) => (await call('POST','/issues',{
+  projectId:id, columnId:todo, title, type:'TASK', sprintId:iteration, assigneeId:developer?.userInfo.id,
+})).data
+const task = await create('原始任务',sprintId)
 const move = targetColumnId => call('PUT','/board/issue/move',{issueId:task.id,targetColumnId,sortOrder:0})
 await move(doing)
+if (fresh) {
+  const ownerToken = token
+  token = developer.token
+  review = (await call('POST','/issues/'+task.id+'/reviews',{completionNote:'自测通过'})).data
+  token = ownerToken
+  await call('PUT','/issue-reviews/'+review.id+'/approve',{note:'验收通过'})
+}
+await call('PUT','/board/column',{id:done,name:'交付确认'})
 await move(done)
+await call('PUT','/board/column',{id:done,name:'已归档'})
+if (fresh) await call('PUT','/sprints/'+sprintId+'/complete',{})
+
 await call('PUT','/issues',{id:task.id,title:'后来的标题'})
 await move(doing)
 await create('后来的任务')
@@ -72,8 +110,33 @@ const entry = original.find(item=>item.id===task.id)
 assert.equal(entry.status,'IN_PROGRESS')
 assert.equal(entry.completionTitle,'原始任务')
 assert.equal(entry.title,'后来的标题')
+assert.equal(entry.completionColumnName,'交付确认')
+assert.equal(entry.completionColumnId,done)
+if (fresh) {
+  assert.equal(entry.approvedRound,review.roundNo)
+  assert.equal(entry.sprintId,sprintId)
+  assert.equal(entry.assigneeId,developer.userInfo.id)
+  const ownerToken = token
+  token = developer.token
+  await call('GET',path+'/evidence',undefined,403)
+  token = ownerToken
+}
 assert.ok(entry.completedAt && entry.completionVersion)
-await call('PUT','/issues',{id:task.id,title:'生成后再次改名'})
+const title = '生成后再次改名'
+if (fresh) {
+  await call('PUT','/issues',{id:task.id,title},409)
+  const ownerToken = token
+  token = developer.token
+  const versions = (await call('GET','/issues/'+task.id+'/versions')).data
+  const change = (await call('POST','/issues/'+task.id+'/change-requests',{
+    baseVersion:Math.max(...versions.map(v=>v.versionNo)),
+    proposedChanges:{title}, changeReason:'补充交付说明',
+  })).data
+  token = ownerToken
+  await call('PUT','/issue-change-requests/'+change.id+'/approve',{note:'同意更新'})
+} else {
+  await call('PUT','/issues',{id:task.id,title})
+}
 const submit = () => call('PUT',path+'/submit',undefined,null)
 const edit = () => call('PUT','/reports',{id:today.id,content:'并发草稿'},null)
 const results = await Promise.all([submit(),submit(),edit()])
@@ -123,8 +186,16 @@ try {
   await drawer.getByText('生成后再次改名',{exact:true}).click()
   const link = drawer.getByRole('link',{name:/打开工作项/})
   await link.waitFor()
+  await drawer.getByText('完成列 · 交付确认 #'+done,{exact:true}).waitFor()
   assert.equal(await link.getAttribute('href'),'/projects/'+id+'/board?issue='+task.id)
   if(process.env.SHOTS) await page.screenshot({path:process.env.SHOTS+'/report-evidence.png',animations:'disabled'})
+  const popup = page.waitForEvent('popup')
+  await link.click()
+  const board = await popup
+  board.on('pageerror',e=>errors.push(e.message))
+  await board.locator('.el-dialog:visible').first().waitFor({timeout:15000})
+  await board.waitForFunction(t=>Array.from(document.querySelectorAll('.el-dialog input, .el-dialog textarea')).some(el=>el.value===t),title,{timeout:10000})
+  await board.close()
   await page.keyboard.press('Escape')
   await drawer.waitFor({state:'hidden'})
   const download = page.waitForEvent('download',{timeout:20000})

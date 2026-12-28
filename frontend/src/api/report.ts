@@ -35,6 +35,8 @@ export interface ReportEvidence {
   completedAt?: string
   completionVersion?: number
   completionTitle?: string
+  completionColumnId?: number | null
+  completionColumnName?: string | null
   approvedRound?: number
   sprintId?: number
   assigneeId?: number

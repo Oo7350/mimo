@@ -30,7 +30,9 @@ public class ReportService {
 
     private static final ObjectMapper JSON = new ObjectMapper();
 
-    private Issue atVersion(Issue card, IssueVersion version) {
+    private record VersionState(Issue issue, String columnName) {}
+
+    private VersionState atVersion(Issue card, IssueVersion version) {
         try {
             JsonNode data = JSON.readTree(version.getSnapshotJson());
             Issue view = new Issue();
@@ -41,7 +43,8 @@ public class ReportService {
             if (data.path("sprintId").isNumber()) view.setSprintId(data.get("sprintId").asLong());
             view.setBugStatus(data.path("bugStatus").asText());
             if (data.path("assigneeId").isNumber()) view.setAssigneeId(data.get("assigneeId").asLong());
-            return view;
+            if (data.path("columnId").isNumber()) view.setColumnId(data.get("columnId").asLong());
+            return new VersionState(view, data.path("completionColumnName").asText(null));
         } catch (com.fasterxml.jackson.core.JsonProcessingException ex) {
             throw new IllegalStateException("无法读取工作项历史版本 " + card.getIssueKey(), ex);
         }
@@ -49,7 +52,8 @@ public class ReportService {
 
     public record Evidence(Long id, String issueKey, String title, String status, String type, String bugStatus,
                            Integer version, String completedAt, Integer completionVersion, String completionTitle,
-                           Integer approvedRound, Long sprintId, Long assigneeId) {}
+                           Integer approvedRound, Long sprintId, Long assigneeId,
+                           Long completionColumnId, String completionColumnName) {}
 
     public JsonNode evidence(Long reportId) {
         String json = reportMapper.evidence(reportId);
@@ -91,11 +95,12 @@ public class ReportService {
         for (Issue card : cards) {
             IssueVersion snapshot = latest.get(card.getId());
             Issue state = card.getUpdatedAt() != null && card.getUpdatedAt().isBefore(end)
-                    ? card : snapshot == null ? null : atVersion(card, snapshot);
+                    ? card : snapshot == null ? null : atVersion(card, snapshot).issue();
             if (state == null) continue;
             allProjectIssues.add(state);
             IssueVersion event = completed.get(card.getId());
-            Issue atCompletion = event == null ? null : atVersion(card, event);
+            VersionState completion = event == null ? null : atVersion(card, event);
+            Issue atCompletion = completion == null ? null : completion.issue();
             Integer round = null;
             if (event != null) {
                 completedIssues.add(atCompletion);
@@ -108,7 +113,9 @@ public class ReportService {
                     event == null ? null : event.getCreatedAt().toString(),
                     event == null ? null : event.getVersionNo(), event == null ? null : atCompletion.getTitle(),
                     round, event == null ? state.getSprintId() : atCompletion.getSprintId(),
-                    event == null ? state.getAssigneeId() : atCompletion.getAssigneeId()));
+                    event == null ? state.getAssigneeId() : atCompletion.getAssigneeId(),
+                    completion == null ? null : atCompletion.getColumnId(),
+                    completion == null ? null : completion.columnName()));
         }
         long endDone = allProjectIssues.stream().filter(i -> "DONE".equals(i.getStatus())).count();
 

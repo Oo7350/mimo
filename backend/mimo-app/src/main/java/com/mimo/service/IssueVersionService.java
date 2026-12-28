@@ -11,6 +11,7 @@ import com.mimo.dto.IssueGovernanceDTO.IssueVersionVO;
 import com.mimo.entity.Issue;
 import com.mimo.entity.IssueVersion;
 import com.mimo.entity.User;
+import com.mimo.mapper.BoardColumnMapper;
 import com.mimo.mapper.IssueVersionMapper;
 import com.mimo.mapper.UserMapper;
 import lombok.RequiredArgsConstructor;
@@ -40,6 +41,7 @@ public class IssueVersionService {
     ));
 
     private final IssueVersionMapper issueVersionMapper;
+    private final BoardColumnMapper boardColumnMapper;
     private final UserMapper userMapper;
     private final ObjectMapper objectMapper;
 
@@ -175,7 +177,15 @@ public class IssueVersionService {
             IssueVersion version = new IssueVersion();
             version.setIssueId(issue.getId());
             version.setVersionNo(versionNo);
-            version.setSnapshotJson(objectMapper.writeValueAsString(snapshotMap(issue)));
+            // 仅用于历史展示，不参与变更申请的可编辑字段或差异计算。
+            Map<String, Object> snapshot = snapshotMap(issue);
+            if ("COMPLETED".equals(source) && issue.getColumnId() != null) {
+                var column = boardColumnMapper.selectById(issue.getColumnId());
+                if (column != null && Objects.equals(issue.getProjectId(), column.getProjectId())) {
+                    snapshot.put("completionColumnName", column.getName());
+                }
+            }
+            version.setSnapshotJson(objectMapper.writeValueAsString(snapshot));
             version.setSource(source);
             version.setChangeSummary(summary);
             version.setOperatorId(operatorId != null ? operatorId : issue.getReporterId());
