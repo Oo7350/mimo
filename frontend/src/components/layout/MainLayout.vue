@@ -5,7 +5,7 @@
       <div class="mimo-header__left">
         <div class="mimo-header__logo" @click="$router.push('/')">
           <svg class="mimo-header__logo-icon" viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg">
-            <rect width="32" height="32" rx="8" fill="rgba(255,255,255,0.2)" />
+            <rect width="32" height="32" rx="8" fill="var(--color-primary-solid)" />
             <rect x="7" y="8" width="5" height="16" rx="2" fill="white" opacity="0.95" />
             <rect x="14" y="8" width="5" height="11" rx="2" fill="white" opacity="0.75" />
             <rect x="21" y="8" width="5" height="14" rx="2" fill="white" opacity="0.55" />
@@ -495,7 +495,8 @@ watch(() => route.path, () => {
   &__logo-icon {
     width: 32px;
     height: 32px;
-    filter: drop-shadow(0 2px 6px rgba(79, 70, 229, 0.3));
+    box-shadow: 0 2px 4px rgb(15 23 42 / 10%);
+    border-radius: 8px;
   }
 
   &__logo span {
@@ -598,8 +599,8 @@ watch(() => route.path, () => {
    Sidebar — Premium Dark
    ═══════════════════════════════════════ */
 .mimo-sidebar {
-  background: #0f1117;
-  border-right: 1px solid rgba(255, 255, 255, 0.04);
+  background: var(--bg-card);
+  border-right: 1px solid var(--border-color);
   transition: width 0.25s ease;
   overflow: hidden;
 
@@ -613,17 +614,17 @@ watch(() => route.path, () => {
     flex: 1;
     overflow-y: auto;
     overflow-x: hidden;
-    padding: 12px 8px;
+    padding: 14px 10px;
     border-right: none !important;
     background: transparent !important;
 
     :deep(.el-menu-item),
     :deep(.el-sub-menu__title) {
-      color: rgba(255, 255, 255, 0.55);
-      border-radius: 12px;
+      color: var(--text-regular);
+      border-radius: 8px;
       margin-bottom: 4px;
-      height: 44px;
-      line-height: 44px;
+      height: 40px;
+      line-height: 40px;
       font-weight: 550;
       font-size: 14px;
       letter-spacing: -0.1px;
@@ -640,8 +641,8 @@ watch(() => route.path, () => {
       }
 
       &:hover {
-        background: rgba(255, 255, 255, 0.06);
-        color: rgba(255, 255, 255, 0.85);
+        background: var(--bg-subtle);
+        color: var(--text-primary);
 
         .el-icon { transform: scale(1.1); }
         .mimo-icon { transform: scale(1.1); }
@@ -649,11 +650,12 @@ watch(() => route.path, () => {
     }
 
     :deep(.el-menu-item.is-active) {
-      background: rgba(255, 255, 255, 0.1) !important;
-      color: #fff !important;
+      background: color-mix(in srgb, var(--color-primary) 12%, transparent) !important;
+      color: var(--color-primary) !important;
       font-weight: 700;
 
-      .el-icon { color: #fff; }
+      box-shadow: inset 3px 0 var(--color-primary);
+      .el-icon { color: inherit; }
     }
 
     /* 展开态：图标与文字之间留 10px（原来是 el-icon 的 24px 盒 + 5px 外边距）；
@@ -687,7 +689,7 @@ watch(() => route.path, () => {
     font-size: 12px;
     font-weight: 600;
     letter-spacing: 0.06em;
-    color: rgba(255, 255, 255, 0.32);
+    color: var(--text-secondary);
     text-transform: uppercase;
   }
 
@@ -697,18 +699,18 @@ watch(() => route.path, () => {
     gap: 8px;
     padding: 12px 20px 4px;
     font-size: 12px;
-    color: rgba(255, 255, 255, 0.5);
+    color: var(--text-secondary);
     cursor: pointer;
     transition: color 0.2s ease;
 
-    &:hover { color: #fff; }
+    &:hover { color: var(--text-primary); }
   }
 
   .mimo-nav-project {
     padding: 2px 20px 10px;
     font-size: 14px;
     font-weight: 700;
-    color: #fff;
+    color: var(--text-primary);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -719,14 +721,14 @@ watch(() => route.path, () => {
     align-items: center;
     justify-content: center;
     padding: 16px;
-    color: rgba(255, 255, 255, 0.3);
+    color: var(--text-secondary);
     cursor: pointer;
     transition: all 0.25s ease;
-    border-top: 1px solid rgba(255, 255, 255, 0.04);
+    border-top: 1px solid var(--border-color);
 
     &:hover {
-      color: rgba(255, 255, 255, 0.7);
-      background: rgba(255, 255, 255, 0.04);
+      color: var(--text-secondary);
+      background: var(--border-color);
     }
   }
 }
@@ -856,5 +858,13 @@ watch(() => route.path, () => {
       }
     }
   }
+}
+
+@media (max-width: 1100px) {
+  .mimo-content { padding: 20px 16px; }
+  .mimo-header { padding: 0 16px; }
+  .mimo-header__right { gap: 10px; }
+  .cmd-trigger { min-width: 0; padding: 8px; }
+  .cmd-trigger span, .cmd-trigger kbd { display: none; }
 }
 </style>

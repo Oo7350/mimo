@@ -96,64 +96,6 @@ a:hover { color: var(--color-primary-dark); }
 }
 .el-dropdown-menu__item { border-radius: 7px !important; transition: background 0.12s; }
 
-/* ═══ Sidebar — dark but flat ═══ */
-.mimo-sidebar {
-  background: #111319 !important;
-  border-right: 1px solid rgba(255,255,255,0.06) !important;
-}
-.mimo-sidebar .el-menu { border-right: none; background: transparent; }
-
-.mimo-sidebar .el-menu-item {
-  color: rgba(255,255,255,0.5) !important;
-  margin: 2px 8px;
-  border-radius: 10px;
-  height: 40px;
-  line-height: 40px;
-  font-weight: 550;
-  font-size: 13.5px;
-  transition: all 0.15s ease;
-}
-.mimo-sidebar .el-menu-item:hover {
-  background: rgba(255,255,255,0.06) !important;
-  color: rgba(255,255,255,0.8) !important;
-}
-.mimo-sidebar .el-menu-item.is-active {
-  background: rgba(255,255,255,0.08) !important;
-  color: #fff !important;
-  font-weight: 650;
-}
-.mimo-sidebar .el-menu-item.is-active::before {
-  content: '';
-  position: absolute;
-  left: 0; top: 50%;
-  transform: translateY(-50%);
-  width: 3px; height: 18px;
-  background: rgba(255,255,255,0.4);
-  border-radius: 0 3px 3px 0;
-}
-
-.mimo-sidebar .el-sub-menu__title {
-  color: rgba(255,255,255,0.5) !important;
-  margin: 2px 8px;
-  border-radius: 10px;
-  font-weight: 550;
-  font-size: 13.5px;
-  transition: all 0.15s ease;
-}
-.mimo-sidebar .el-sub-menu__title:hover {
-  background: rgba(255,255,255,0.06) !important;
-  color: rgba(255,255,255,0.8) !important;
-}
-.mimo-sidebar .el-sub-menu .el-menu-item { padding-left: 48px !important; height: 36px; line-height: 36px; font-size: 13px; }
-
-.mimo-sidebar__toggle {
-  display: flex; align-items: center; justify-content: center;
-  height: 44px; border-top: 1px solid rgba(255,255,255,0.04);
-  cursor: pointer; color: rgba(255,255,255,0.25);
-  transition: color 0.15s;
-}
-.mimo-sidebar__toggle:hover { color: rgba(255,255,255,0.6); }
-
 /* ═══ Card — flat with border ═══ */
 .el-card {
   border-radius: 12px !important;

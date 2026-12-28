@@ -3,7 +3,7 @@
   点击时从点击位置扩散圆形涟漪，克制、轻量、无障碍友好
 -->
 <template>
-  <button class="ripple-btn" :class="[`ripple-btn--${variant}`, `ripple-btn--${size}`]" @click="onClick" :disabled="disabled">
+  <button class="ripple-btn" :class="[`ripple-btn--${variant}`, `ripple-btn--size-${size}`]" @click="onClick" :disabled="disabled">
     <slot />
   </button>
 </template>
@@ -57,15 +57,15 @@ function onClick(e: MouseEvent) {
   white-space: nowrap;
 
   /* ===== 尺寸 ===== */
-  &--small {
+  &--size-small {
     padding: 6px 14px;
     font-size: 13px;
   }
-  &--default {
+  &--size-default {
     padding: 9px 20px;
     font-size: 14px;
   }
-  &--large {
+  &--size-large {
     padding: 12px 28px;
     font-size: 15px;
   }

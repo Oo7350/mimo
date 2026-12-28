@@ -1,16 +1,9 @@
 <template>
   <div class="dashboard">
-    <!-- Hero — 干净文字，无装饰背景 -->
+
     <div class="dash-hero">
       <div class="dash-hero__text">
-        <h1>
-          <ShinyText
-            :text="`${greeting}，${userStore.username}`"
-            color="var(--text-primary)"
-            shine-color="var(--color-accent)"
-            :speed="3.2"
-          />
-        </h1>
+        <h1>{{ greeting }}，{{ userStore.username }}</h1>
         <p>
           <!-- 管理员身份在页面第一屏就要看得出来，否则"我能看全员"这件事没人知道 -->
           <AdminBadge v-if="canSeeTeamFlow" size="medium" :label="adminBadgeLabel" class="dash-hero__badge" />
@@ -56,24 +49,28 @@
           <CountUp :to="tasks.length" :duration="1.4" />
         </span>
         <span class="dash-stat__label">我的待办</span>
+        <el-icon class="dash-stat__icon" style="--tone: var(--color-primary)" aria-hidden="true"><Tickets /></el-icon>
       </div>
       <div class="dash-stat">
         <span class="dash-stat__value">
           <CountUp :to="workbench?.dueToday?.length || 0" :duration="1.4" />
         </span>
         <span class="dash-stat__label">今日到期</span>
+        <el-icon class="dash-stat__icon" style="--tone: var(--color-warning)" aria-hidden="true"><Calendar /></el-icon>
       </div>
       <div class="dash-stat">
         <span class="dash-stat__value">
           <CountUp :to="pendingCount" :duration="1.4" />
         </span>
         <span class="dash-stat__label">待我处理</span>
+        <el-icon class="dash-stat__icon" style="--tone: var(--color-accent)" aria-hidden="true"><Finished /></el-icon>
       </div>
       <div class="dash-stat">
         <span class="dash-stat__value">
           {{ weeklySummary.workHours }}
         </span>
         <span class="dash-stat__label">本周工时</span>
+        <el-icon class="dash-stat__icon" style="--tone: var(--color-success)" aria-hidden="true"><Clock /></el-icon>
       </div>
     </div>
 
@@ -557,6 +554,7 @@ import { approveIssueReview, rejectIssueReview } from '@/api/issue-governance'
 import { PRIORITY_LABEL } from '@/utils/constants'
 import {
   Grid,
+  Tickets, Calendar, Finished, Clock,
   Plus,
   DataAnalysis,
   Document,
@@ -571,7 +569,6 @@ import type {
   WorkbenchWeeklySummary,
 } from '@/types/workbench'
 import SkeletonLoader from '@/components/common/SkeletonLoader.vue'
-import ShinyText from '@/components/common/ShinyText.vue'
 import CountUp from '@/components/common/CountUp.vue'
 import RippleButton from '@/components/common/RippleButton.vue'
 import AdminBadge from '@/components/common/AdminBadge.vue'
@@ -1034,10 +1031,8 @@ onMounted(() => {
 <style scoped lang="scss">
 /* ===== 全局：零阴影，中性灰调，Linear/Notion 风格 ===== */
 .dashboard {
-  position: relative;     // 让 Aurora 绝对定位有锚点
-  max-width: 1100px;
+  max-width: 1180px;
   margin: 0 auto;
-  padding: 0 24px;        // 给 Aurora 一些呼吸空间
 }
 
 /* --- Hero --- */
@@ -1045,7 +1040,9 @@ onMounted(() => {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: 36px 0 28px;
+  padding: 4px 0 22px;
+  flex-wrap: wrap;
+  gap: 16px;
 
   h1 {
     font-size: 26px;
@@ -1067,7 +1064,7 @@ onMounted(() => {
   &__actions {
     display: flex;
     gap: 10px;
-    flex-shrink: 0;
+    flex-wrap: wrap;
 
     .el-button {
       border-radius: 8px;
@@ -1088,31 +1085,39 @@ onMounted(() => {
 }
 
 .dash-stat {
-  padding: 20px 22px;
-  border-radius: 12px;
-  border: 1px solid var(--border-color);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 7px;
+  padding: 16px 18px;
   background: var(--bg-card);
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  transition: border-color 0.2s;
+  border: 1px solid var(--border-color);
+  border-radius: 12px;
+  box-shadow: 0 2px 4px rgb(15 23 42 / 3%);
 
-  &:hover { border-color: var(--text-muted); }
+  &__label {
+    grid-area: 1 / 1;
+    font-size: 13px;
+    font-weight: 550;
+    color: var(--text-secondary);
+  }
 
   &__value {
-    font-size: 32px;
-    font-weight: 800;
-    letter-spacing: -1px;
-    line-height: 1;
-    color: var(--text-primary);
+    grid-area: 2 / 1;
+    font-size: 28px;
+    font-weight: 700;
+    line-height: 1.1;
     font-variant-numeric: tabular-nums;
   }
 
-  &__label {
-    font-size: 12.5px;
-    color: var(--text-muted);
-    font-weight: 550;
-    margin-top: 4px;
+  &__icon {
+    grid-area: 1 / 2 / 3;
+    width: 38px;
+    height: 38px;
+    border-radius: 11px;
+    font-size: 20px;
+    color: var(--tone);
+    background: color-mix(in srgb, var(--tone) 11%, transparent);
   }
 }
 
@@ -1134,6 +1139,16 @@ onMounted(() => {
 }
 
 .dash-next__title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  &::before {
+    content: "";
+    width: 4px;
+    height: 14px;
+    background: var(--color-primary);
+    border-radius: 2px;
+  }
   font-size: 14px;
   font-weight: 600;
   color: var(--text-primary);
@@ -1222,10 +1237,10 @@ onMounted(() => {
   align-items: center;
   gap: 10px;
   width: 100%;
-  padding: 9px 10px;
+  padding: 10px 12px;
   border: 1px solid transparent;
   border-radius: 8px;
-  background: transparent;
+  background: var(--bg-subtle);
   text-align: left;
   cursor: pointer;
   font: inherit;
@@ -1274,7 +1289,7 @@ onMounted(() => {
   display: flex;
   gap: var(--space-2);
   margin-bottom: 24px;
-  padding: 14px 18px;
+  padding: 8px 10px;
   border: 1px solid var(--border-color);
   border-radius: 10px;
   background: var(--bg-card);
@@ -1711,11 +1726,17 @@ onMounted(() => {
 .task-list-enter-from { opacity: 0; transform: translateX(12px); }
 .task-list-leave-to { opacity: 0; transform: translateX(-12px); }
 
-@media (max-width: 900px) {
+@media (max-width: 1050px) {
   .dash-stats { grid-template-columns: repeat(2, 1fr); }
   .dash-grid { grid-template-columns: 1fr; }
   .dash-hero { flex-direction: column; align-items: flex-start; gap: 16px; }
   .weekly-metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .pending-time { display: none; }
+}
+@media (max-width: 650px) {
+  .dash-next__hd { flex-wrap: wrap; }
+  .dash-stat { padding: 12px; }
+  .dash-stat__icon { display: none; }
+  .dash-stats { gap: 10px; }
 }
 </style>

@@ -99,8 +99,8 @@
           <el-icon><Document /></el-icon>报告<span v-if="recentReportCount > 0" class="board__report-badge">{{ recentReportCount }}</span>
         </el-button>
         <el-dropdown trigger="click" @command="handleQuickReport">
-          <el-button type="primary">
-            <el-icon><Plus /></el-icon>新建工作项
+          <el-button>
+            快捷操作 <el-icon><ArrowDown /></el-icon>
           </el-button>
           <template #dropdown>
             <el-dropdown-menu>
@@ -504,7 +504,7 @@ import AiIssueCreator from "@/components/issue/AiIssueCreator.vue"
 import IssueCard from "@/components/issue/IssueCard.vue"
 import BugTableView from "@/components/issue/bug/BugTableView.vue"
 import StoryMap from "@/components/issue/story/StoryMap.vue"
-import { Search, Grid, List, Connection, Box, Document, WarningFilled, MagicStick, Files, Setting, Plus, Rank, ArrowLeft, ArrowRight } from "@element-plus/icons-vue"
+import { Search, Grid, List, Connection, Box, Document, WarningFilled, MagicStick, Files, Setting, Plus, Rank, ArrowDown, ArrowLeft, ArrowRight } from "@element-plus/icons-vue"
 import { useWebSocket } from "@/composables/useWebSocket"
 import { getReports, generateReport } from "@/api/report"
 
@@ -1263,32 +1263,16 @@ onMounted(async () => {
     border-radius: 7px; border: 1px solid var(--border-color);
   }
 
-  &__type-btn {
-    padding: 5px 12px; border-radius: 7px; font-size: 12px; font-weight: 600;
-    border: 1px solid var(--border-color);
-    background: var(--bg-page); color: var(--text-secondary);
-    cursor: pointer; transition: all 0.15s;
-
-    &:hover { border-color: var(--text-muted); color: var(--text-primary); }
-    &.is-active {
-      /* 「全部」这类没有类型色的按钮原来只改字色、底色还是页面色 —— 白字压在浅底上等于隐形 */
-      color: #fff !important; font-weight: 700;
-      background: var(--color-primary-solid); border-color: var(--color-primary-solid);
-    }
-    &--story.is-active { background: var(--type-story); border-color: var(--type-story); }
-    &--task.is-active { background: var(--type-task); border-color: var(--type-task); }
-    &--bug.is-active { background: var(--type-bug); border-color: var(--type-bug); }
-  }
-
   // 看板列
   &__columns {
-    display: flex; gap: 16px; overflow-x: auto;
+    display: flex; gap: 12px; overflow-x: auto;
     min-height: calc(70vh - 80px); padding-bottom: 16px;
     align-items: flex-start;
   }
 
   &__column {
-    flex: 0 0 310px;
+    flex: 1 0 max(276px, calc((100% - 36px) / 4));
+    max-width: 400px;
     background: var(--bg-column);
     border: 1px solid var(--border-color);
     border-radius: 11px;
@@ -1305,13 +1289,13 @@ onMounted(async () => {
   &__column-header {
     display: flex; justify-content: space-between; align-items: center;
     padding: 14px 16px 10px;
-    border-top: 3px solid;
+    border-top: 2px solid;
     border-radius: 11px 11px 0 0;
   }
 
-  &__column-title { display: flex; align-items: center; gap: 8px; }
+  &__column-title { min-width: 0; display: flex; align-items: center; gap: 8px; }
   &__column-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
-  &__column-name { font-weight: 700; font-size: 13.5px; color: var(--text-primary); letter-spacing: -0.15px; }
+  &__column-name { overflow-wrap: anywhere; font-weight: 700; font-size: 13.5px; color: var(--text-primary); letter-spacing: -0.15px; }
   /* 终态列的小标：告诉用户"拖进来就算完成"，多终态时也能一眼分开（12px 是版面探针的下限） */
   &__column-terminal {
     font-size: 12px; font-weight: 700; line-height: 1; padding: 3px 6px;
@@ -1347,7 +1331,8 @@ onMounted(async () => {
   &__column-tools { display: flex; align-items: center; gap: 8px; }
   &__column-count {
     font-size: 12px; font-weight: 700; color: var(--text-secondary);
-    background: var(--bg-page); padding: 2px 9px;
+    background: var(--bg-card); padding: 2px 8px;
+    font-variant-numeric: tabular-nums;
     border-radius: 8px; border: 1px solid var(--border-color);
   }
   /* 新建列：和列同宽同高，虚线框，一眼看出"这里能加一列" */
@@ -1454,7 +1439,7 @@ onMounted(async () => {
     .board__column {
       flex: 0 0 calc((100% - 60px) / 6); min-width: 150px;
       max-height: calc(100vh - 260px);
-      .board__column-header { padding: 10px 12px 8px; border-top-width: 3px; }
+      .board__column-header { padding: 10px 12px 8px; border-top-width: 2px; }
       .board__column-name { font-size: 12.5px; }
       /* 别把投放区压扁（v2.22.29，BUG-204）：45px 高的列表，用户把卡拖到泳道中下部
          就落在列表外面，卡片静默弹回。120px 让整条泳道的可视区域基本都在投放区内。 */
@@ -1588,7 +1573,6 @@ onMounted(async () => {
 
 /* 选中态：淡品牌底 + 品牌描边。不再用"只改字重"表示选中（对比度太低看不出来） */
 .board__preset-btn.is-active,
-.board__type-btn.is-active,
 .board__tab.is-active,
 .board__admin-flow.is-active {
   background: var(--bg-subtle);
@@ -1596,10 +1580,26 @@ onMounted(async () => {
   color: var(--color-primary);
 }
 
-/* 类型筛选各自带一点类型色，选中时用它自己的颜色（故事绿 / 任务靛 / 缺陷红） */
-.board__type-btn--story.is-active { border-color: var(--type-story); color: var(--type-story); }
-.board__type-btn--task.is-active { border-color: var(--type-task); color: var(--type-task); }
-.board__type-btn--bug.is-active { border-color: var(--type-bug); color: var(--type-bug); }
+.board__type-btn.is-active {
+  background: var(--color-primary-solid);
+  border-color: var(--color-primary-solid);
+  color: #fff;
+}
+
+/* 类型色只作标记，保持按钮文字对比度一致。 */
+.board__type-btn--story { --type-dot: var(--type-story); }
+.board__type-btn--task { --type-dot: var(--type-task); }
+.board__type-btn--bug { --type-dot: var(--type-bug); }
+.board__type-btn[class*="board__type-btn--"]::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--type-dot);
+}
+.board__type-btn.is-active::before {
+  background: currentColor;
+}
 
 /* tab 上的计数：等宽数字，避免数字变化时按钮宽度跳动 */
 .board__tab-count {
