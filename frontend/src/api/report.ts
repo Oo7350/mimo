@@ -45,3 +45,22 @@ export interface ReportEvidence {
 export function getReportEvidence(id: number) {
   return request.get<ReportEvidence[] | null>(`/reports/${id}/evidence`)
 }
+
+export interface RetroTopic {
+  code: string
+  label: string
+  issueIds: number[]
+  question: string
+}
+
+export interface ReportRetro {
+  mode: 'AI' | 'RULES' | 'EMPTY'
+  message?: string
+  model?: string
+  promptRef?: string
+  topics: RetroTopic[]
+}
+
+export function generateRetro(id: number) {
+  return request.post<ReportRetro>(`/reports/${id}/retrospective`, null, { timeout: 65000 })
+}

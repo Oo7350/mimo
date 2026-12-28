@@ -10,13 +10,39 @@
       <el-empty v-else-if="!items" description="这份旧报告未保存统计明细" />
       <el-empty v-else-if="!items.length" description="生成时没有可统计的工作项" />
       <template v-else>
-        <div class="metrics" role="group" aria-label="查看统计分组">
+        <section class="retro" aria-label="项目复盘" aria-live="polite">
+          <header>
+            <img src="/midi.png" alt="" width="34" height="34" />
+            <strong>{{ retro?.mode === 'RULES' ? '规则核对清单' : '米递 · 项目复盘' }}</strong>
+            <el-button v-if="!retro || retro.mode === 'RULES'" type="primary" :loading="thinking" @click="reflect">
+              {{ thinking ? '正在整理' : retro || retroFailed ? '重试 AI' : 'AI 复盘' }}
+            </el-button>
+            <el-button v-if="retro?.topics.length" text @click="collapsed = !collapsed">{{ collapsed ? '展开' : '收起' }}</el-button>
+          </header>
+          <p v-if="retroFailed" role="alert">复盘请求失败，可以重试或继续核对明细。</p>
+          <p v-else-if="!retro">仅发送快照分组和数量。生成讨论问题会使用 AI 额度，不改写报告。</p>
+          <template v-if="retro && !collapsed">
+            <p v-if="retro.mode === 'AI'">AI 讨论建议 · {{ retro.model }} · {{ retro.promptRef }}</p>
+            <p v-else>{{ retro.message }}</p>
+            <button v-for="topic in retro.topics" :key="topic.code" class="topic" type="button"
+              :aria-pressed="source?.code === topic.code" @click="inspectTopic(topic)">
+              <span>{{ topic.label }}<b>核对 {{ topic.issueIds.length }} 项 ↘</b></span>
+              {{ topic.question }}
+            </button>
+            <p v-if="retro.topics.length">同一工作项可能属于多个议题。点击议题查看依据。</p>
+          </template>
+        </section>
+        <div v-if="source" class="source" ref="sourceHeading" tabindex="-1">
+          <strong>{{ source.label }} · {{ source.issueIds.length }} 项</strong>
+          <el-button text type="primary" @click="choose('全部')">返回统计</el-button>
+        </div>
+        <div v-else class="metrics" role="group" aria-label="查看统计分组">
           <button v-for="group in groups" :key="group.name" type="button"
             :aria-pressed="selected === group.name" @click="choose(group.name)">
             <span>{{ group.name }}</span><strong>{{ group.rows.length }}</strong>
           </button>
         </div>
-        <p class="hint">期间完成按工作项去重。重开后仍计入期间完成，期末按当时状态归类。编辑正文不会更改这些数字。</p>
+        <p v-if="!source" class="hint">期间完成按工作项去重。重开后仍计入期间完成，期末按当时状态归类。编辑正文不会更改这些数字。</p>
         <el-input v-model="keyword" clearable placeholder="搜索编号或标题" aria-label="搜索统计明细" />
         <el-empty v-if="!visible.length" description="没有符合条件的工作项" :image-size="70" />
         <article v-for="row in visible" :key="row.id">
@@ -50,8 +76,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
-import { getReportEvidence, type ReportEvidence } from '@/api/report'
+import { computed, nextTick, onMounted, ref } from 'vue'
+import { generateRetro, getReportEvidence, type ReportEvidence, type ReportRetro, type RetroTopic } from '@/api/report'
 import { listIssueReviews, listIssueChangeRequests } from '@/api/issue-governance'
 import type { IssueReview, IssueChangeRequest } from '@/types/governance'
 
@@ -60,6 +86,33 @@ const emit = defineEmits<{ close: [] }>()
 const loading = ref(true)
 const failed = ref(false)
 const items = ref<ReportEvidence[] | null>(null)
+const retro = ref<ReportRetro>()
+const thinking = ref(false)
+const collapsed = ref(false)
+const retroFailed = ref(false)
+const source = ref<RetroTopic>()
+const sourceHeading = ref<HTMLElement>()
+async function reflect() {
+  if (thinking.value) return
+  thinking.value = true
+  retroFailed.value = false
+  try {
+    retro.value = (await generateRetro(props.report.id)).data
+    collapsed.value = false
+    if (source.value) choose('全部')
+  } catch {
+    retroFailed.value = true
+  } finally {
+    thinking.value = false
+  }
+}
+async function inspectTopic(topic: RetroTopic) {
+  choose('全部')
+  source.value = topic
+  await nextTick()
+  sourceHeading.value?.focus({preventScroll:true})
+  sourceHeading.value?.scrollIntoView({block:'nearest'})
+}
 const keyword = ref('')
 const selected = ref('期间完成')
 const expanded = ref<number>()
@@ -84,7 +137,9 @@ const groups = computed(() => {
 })
 const visible = computed(() => {
   const query = keyword.value.trim().toLowerCase()
-  return groups.value.find(g => g.name === selected.value)?.rows.filter(r =>
+  const ids = source.value && new Set(source.value.issueIds)
+  const rows = ids ? items.value?.filter(r => ids.has(r.id)) : groups.value.find(g => g.name === selected.value)?.rows
+  return rows?.filter(r =>
     [r.issueKey, r.title, r.completionTitle].join(' ').toLowerCase().includes(query)) || []
 })
 async function load() {
@@ -99,6 +154,7 @@ async function load() {
 let sequence = 0
 function choose(name: string) {
   sequence++
+  source.value = undefined
   selected.value = name
   expanded.value = undefined
   keyword.value = ''
@@ -126,6 +182,17 @@ onMounted(load)
 </script>
 
 <style scoped>
+.retro { background:var(--bg-subtle); border:1px solid var(--border-color); border-radius:16px; padding:14px; margin-bottom:16px; }
+.retro header,.source,.topic span { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+.retro header strong,.source strong { margin-right:auto; }
+.retro img { border-radius:50%; }
+.retro p { color:var(--text-secondary); font-size:13px; line-height:1.55; margin:9px 0 0; overflow-wrap:anywhere; }
+.retro .el-button { margin:0; }
+.topic { font:inherit; color:inherit; text-align:left; background:var(--bg-card); width:100%; padding:12px; border:1px solid var(--border-color); border-radius:10px; margin-top:10px; line-height:1.6; cursor:pointer; }
+.topic span { font-weight:600; justify-content:space-between; margin-bottom:4px; }
+.topic b { font-size:13px; color:var(--el-color-primary); }
+.topic:hover,.topic[aria-pressed=true] { border-color:var(--el-color-primary); }
+.source { margin:10px 0; }
 .evidence { color:var(--text-primary); font-size:14px; }
 .caption,.hint { margin:0 0 16px; line-height:1.6; color:var(--text-secondary); }
 .metrics { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; margin-bottom:16px; }

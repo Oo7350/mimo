@@ -119,6 +119,7 @@ if (fresh) {
   const ownerToken = token
   token = developer.token
   await call('GET',path+'/evidence',undefined,403)
+  await call('POST',path+'/retrospective',undefined,403)
   token = ownerToken
 }
 assert.ok(entry.completedAt && entry.completionVersion)
@@ -182,6 +183,55 @@ try {
   assert.equal(await editor.count(),0)
   await page.getByText('统计依据',{exact:true}).click()
   const drawer = page.locator('.evidence-drawer')
+  if (process.argv.includes('--retro-stub')) {
+    assert.ok(fresh)
+    // 仅供后端已明确指向本地测试替身的隔离环境。
+    const {createServer} = await import('node:http')
+    const savedEvidence = (await call('GET','/reports/'+saved.id+'/evidence')).data
+    const requests = []
+    const stub = createServer(async (req,res)=>{
+      let body = ''
+      for await (const chunk of req) body += chunk
+      requests.push(JSON.parse(body))
+      const code = requests.length === 1 ? 'BUG' : 'REOPENED'
+      const content = JSON.stringify([{code,question:'重开后应怎样补充验收条件？'}])
+      res.writeHead(200,{'Content-Type':'application/json'})
+      res.end(JSON.stringify({choices:[{message:{content}}]}))
+    })
+    await new Promise((resolve,reject)=>stub.once('error',reject).listen(8197,'127.0.0.1',resolve))
+    try {
+      assert.equal((await call('POST','/reports/'+(await generate('2001-01-01')).id+'/retrospective')).data.mode,'EMPTY')
+      assert.equal(requests.length,0)
+      await drawer.getByRole('button',{name:'AI 复盘'}).click()
+      await drawer.getByText('规则核对清单').waitFor()
+      await drawer.getByText(/未通过格式或来源校验/).waitFor()
+      await drawer.getByRole('button',{name:'重试 AI'}).click()
+      await drawer.getByText(/REPORT_RETRO@v1/).waitFor()
+      assert.equal(requests.length,2)
+      for (const body of requests) {
+        const groups = JSON.parse(body.messages[1].content)
+        assert.ok(groups.some(g=>g.code==='REOPENED' && g.count===1))
+        for (const group of groups) assert.deepEqual(Object.keys(group).sort(),['code','count','label'])
+      }
+      await drawer.getByRole('button',{name:/重开后应怎样/}).click()
+      assert.equal(await drawer.locator('.entry').count(),1)
+      await drawer.locator('.entry').click()
+      await drawer.getByText('完成列 · 交付确认 #'+done,{exact:true}).waitFor()
+      await drawer.getByRole('link',{name:/打开工作项/}).waitFor()
+      if (process.env.SHOTS) await page.screenshot({path:process.env.SHOTS+'/retro-demo.png',animations:'disabled'})
+      await page.setViewportSize({width:390,height:844})
+      await page.evaluate(()=>document.documentElement.setAttribute('data-theme','dark'))
+      await drawer.getByRole('button',{name:/重开后应怎样/}).scrollIntoViewIfNeeded()
+      assert.ok(await drawer.locator('.el-drawer__body').evaluate(el=>el.scrollWidth<=el.clientWidth))
+      if (process.env.SHOTS) await page.screenshot({path:process.env.SHOTS+'/retro-mobile.png',animations:'disabled'})
+      await page.evaluate(()=>document.documentElement.setAttribute('data-theme','light'))
+      await page.setViewportSize({width:1440,height:950})
+      await drawer.getByRole('button',{name:'返回统计'}).click()
+      assert.deepEqual((await call('GET','/reports/'+saved.id+'/evidence')).data,savedEvidence)
+      assert.equal((await call('GET','/reports/'+saved.id)).data.content,saved.content)
+      console.log('PASS local model fixture, fallback, retry, sources and unchanged report')
+    } finally { stub.close() }
+  }
   await drawer.getByRole('button',{name:/进行中/}).click()
   await drawer.getByText('生成后再次改名',{exact:true}).click()
   const link = drawer.getByRole('link',{name:/打开工作项/})

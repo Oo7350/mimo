@@ -23,7 +23,8 @@ class PromptRegistryTest {
     private static final List<PromptTemplate> STRUCTURED = List.of(
             PromptRegistry.PARSE_ISSUE,
             PromptRegistry.SUGGEST_TASKS,
-            PromptRegistry.ESTIMATE_POINTS);
+            PromptRegistry.ESTIMATE_POINTS,
+            PromptRegistry.REPORT_RETRO);
 
     @Test
     void everyPromptHasVersionedRef() {

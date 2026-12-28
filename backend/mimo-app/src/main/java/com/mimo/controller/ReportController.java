@@ -8,6 +8,7 @@ import com.mimo.dto.StatsDTO.*;
 import com.mimo.entity.Report;
 import com.mimo.mapper.ReportMapper;
 import com.mimo.service.ReportService;
+import com.mimo.service.ReportRetroService;
 import com.mimo.service.ProjectAccessService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.core.Authentication;
@@ -22,6 +23,7 @@ import java.util.List;
 public class ReportController {
 
     private final ReportService reportService;
+    private final ReportRetroService retroService;
     private final ReportMapper reportMapper;
     private final ProjectAccessService projectAccessService;
 
@@ -73,6 +75,14 @@ public class ReportController {
         Report report = assertReportOwner(id, userId);
         projectAccessService.requireProject(report.getProjectId(), userId);
         return Result.success(reportService.evidence(id));
+    }
+
+    @PostMapping("/{id}/retrospective")
+    public Result<ReportRetroService.Retro> retrospective(@PathVariable Long id, Authentication auth) {
+        Long userId = getLongPrincipal(auth);
+        Report report = assertReportOwner(id, userId);
+        projectAccessService.requireProject(report.getProjectId(), userId);
+        return Result.success(retroService.generate(reportService.evidence(id), userId));
     }
 
     @GetMapping("/stats/{projectId}")

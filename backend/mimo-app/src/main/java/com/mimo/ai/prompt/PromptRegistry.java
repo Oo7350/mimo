@@ -74,11 +74,18 @@ public final class PromptRegistry {
             "你是一个项目管理AI助手",
             0.7, 4096);
 
+    public static final PromptTemplate REPORT_RETRO = new PromptTemplate(
+            "REPORT_RETRO", "v1",
+            "你是敏捷复盘主持人。输入为报告快照的分组与数量，各组可能重叠。按讨论优先级选择最多三个不同分组。"
+            + "每组给一个可行动的简短中文问题，限六十字，以中文问号结尾，不写数字、编号、链接、姓名或未经证实的原因。"
+            + "只输出 JSON 数组，每项仅含 code（原样复制输入代码）和 question（讨论问题）。",
+            0.2, 480);
+
     private static final Map<String, PromptTemplate> BY_CODE = new LinkedHashMap<>();
 
     static {
         for (PromptTemplate t : new PromptTemplate[]{POLISH, PRIORITY, PARSE_ISSUE,
-                SUGGEST_TASKS, ESTIMATE_POINTS, CHAT}) {
+                SUGGEST_TASKS, ESTIMATE_POINTS, CHAT, REPORT_RETRO}) {
             BY_CODE.put(t.getCode(), t);
         }
     }
