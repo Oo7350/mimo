@@ -11,6 +11,9 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDate;
+import org.springframework.transaction.annotation.Transactional;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.JsonNode;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
 import java.util.stream.Collectors;
@@ -25,6 +28,25 @@ public class ReportService {
     private final ProjectMapper projectMapper;
     private final SprintMapper sprintMapper;
 
+    private static final ObjectMapper JSON = new ObjectMapper();
+
+    private Issue atVersion(Issue card, IssueVersion version) {
+        try {
+            JsonNode data = JSON.readTree(version.getSnapshotJson());
+            Issue view = new Issue();
+            view.setIssueKey(card.getIssueKey());
+            view.setTitle(data.path("title").asText(""));
+            view.setType(data.path("type").asText());
+            view.setStatus(data.path("status").asText());
+            view.setBugStatus(data.path("bugStatus").asText());
+            if (data.path("assigneeId").isNumber()) view.setAssigneeId(data.get("assigneeId").asLong());
+            return view;
+        } catch (com.fasterxml.jackson.core.JsonProcessingException ex) {
+            throw new IllegalStateException("无法读取工作项历史版本 " + card.getIssueKey(), ex);
+        }
+    }
+
+    @Transactional
     public ReportVO generateDraft(CreateRequest request, Long userId) {
         // 默认使用今天作为报告日期
         LocalDate reportDate = request.getReportDate() != null ? request.getReportDate() : LocalDate.now();
@@ -32,18 +54,32 @@ public class ReportService {
         if ("WEEKLY".equals(request.getType())) {
             startDate = startDate.minusDays(6);
         }
-        // lambda 需要 effectively final 变量
-        final LocalDate reportStart = startDate;
-
-        List<Issue> allProjectIssues = issueMapper.selectList(
-                new LambdaQueryWrapper<Issue>()
-                        .eq(Issue::getProjectId, request.getProjectId()));
-
-        // 已完成任务（按 updatedAt 在报告周期内筛选）
-        List<Issue> completedIssues = allProjectIssues.stream()
-                .filter(i -> "DONE".equals(i.getStatus()))
-                .filter(i -> i.getUpdatedAt() != null && !i.getUpdatedAt().toLocalDate().isBefore(reportStart))
-                .collect(Collectors.toList());
+        var start = startDate.atStartOfDay();
+        var end = reportDate.plusDays(1).atStartOfDay();
+        List<Issue> cards = issueMapper.selectList(new LambdaQueryWrapper<Issue>()
+                .eq(Issue::getProjectId, request.getProjectId()).lt(Issue::getCreatedAt, end)
+                .orderByAsc(Issue::getId));
+        Map<Long, IssueVersion> latest = new HashMap<>();
+        Map<Long, IssueVersion> completed = new HashMap<>();
+        for (IssueVersion v : reportMapper.history(request.getProjectId(), start, end)) {
+            latest.put(v.getIssueId(), v);
+            if ("COMPLETED".equals(v.getSource()) && !v.getCreatedAt().isBefore(start)) {
+                completed.put(v.getIssueId(), v);
+            }
+        }
+        List<Issue> allProjectIssues = new ArrayList<>();
+        List<Issue> completedIssues = new ArrayList<>();
+        for (Issue card : cards) {
+            IssueVersion snapshot = latest.get(card.getId());
+            if (card.getUpdatedAt() != null && card.getUpdatedAt().isBefore(end)) {
+                allProjectIssues.add(card);
+            } else if (snapshot != null) {
+                allProjectIssues.add(atVersion(card, snapshot));
+            }
+            IssueVersion event = completed.get(card.getId());
+            if (event != null) completedIssues.add(atVersion(card, event));
+        }
+        long endDone = allProjectIssues.stream().filter(i -> "DONE".equals(i.getStatus())).count();
 
         // 进行中的任务
         List<Issue> inProgressIssues = allProjectIssues.stream()
@@ -107,10 +143,14 @@ public class ReportService {
             content.append("- 已关闭: **").append(bugCount - openBugs).append("**\n");
         }
 
+        content.append("\n> 完成量按期内进入完成状态的工作项去重，重开后按期末状态分组。")
+                .append("仅统计当前未删除的工作项，旧记录缺少完成事件时不推算完成日期。")
+                .append("历史状态取最近可用快照，缺少期末依据的 ").append(cards.size() - allProjectIssues.size())
+                .append(" 项未纳入期末统计。\n");
         // 项目总览
         content.append("\n---\n\n");
-        content.append("**项目总览**: 共 **").append(allProjectIssues.size()).append("** 项任务 | ");
-        content.append("完成: **").append(completedIssues.size()).append("** | ");
+        content.append("**项目总览**（期末）: 共 **").append(allProjectIssues.size()).append("** 项任务 | ");
+        content.append("完成: **").append(endDone).append("** | ");
         content.append("进行中: **").append(inProgressIssues.size()).append("** | ");
         content.append("待办: **").append(todoIssues.size()).append("**\n");
 
@@ -126,17 +166,27 @@ public class ReportService {
         return toVO(report);
     }
 
-    public ReportVO updateContent(UpdateRequest request, Long userId) {
-        Report report = reportMapper.selectById(request.getId());
+    private Report requireDraft(Long id, Long userId) {
+        Report report = reportMapper.lockDraft(id);
         if (report == null) throw new BusinessException(ResultCode.NOT_FOUND);
+        if (!userId.equals(report.getUserId())) throw new BusinessException(ResultCode.FORBIDDEN);
+        if (!"DRAFT".equals(report.getStatus())) {
+            throw new BusinessException(ResultCode.CONFLICT, "报告已定稿，无法修改或重复提交");
+        }
+        return report;
+    }
+
+    @Transactional
+    public ReportVO updateContent(UpdateRequest request, Long userId) {
+        Report report = requireDraft(request.getId(), userId);
         report.setContent(request.getContent());
         reportMapper.updateById(report);
         return toVO(report);
     }
 
-    public void submit(Long reportId) {
-        Report report = reportMapper.selectById(reportId);
-        if (report == null) throw new BusinessException(ResultCode.NOT_FOUND);
+    @Transactional
+    public void submit(Long reportId, Long userId) {
+        Report report = requireDraft(reportId, userId);
         report.setStatus("SUBMITTED");
         reportMapper.updateById(report);
     }
@@ -163,19 +213,15 @@ public class ReportService {
 
         // 1. Weekly completed trend
         List<WeeklyItem> weeklyCompleted = new ArrayList<>();
-        List<Issue> doneIssues = issueMapper.selectList(
-            new LambdaQueryWrapper<Issue>()
-                .eq(Issue::getProjectId, projectId)
-                .eq(Issue::getStatus, "DONE")
-                .ge(Issue::getUpdatedAt, weekAgo.atStartOfDay())
-        );
-        Map<LocalDate, Long> dailyCount = doneIssues.stream()
-            .collect(Collectors.groupingBy(i -> i.getUpdatedAt().toLocalDate(), Collectors.counting()));
+        Map<LocalDate, Set<Long>> dailyCount = new HashMap<>();
+        for (IssueVersion v : reportMapper.completions(projectId, weekAgo.atStartOfDay(), today.plusDays(1).atStartOfDay())) {
+            dailyCount.computeIfAbsent(v.getCreatedAt().toLocalDate(), key -> new HashSet<>()).add(v.getIssueId());
+        }
         for (int i = 6; i >= 0; i--) {
             LocalDate d = today.minusDays(i);
             WeeklyItem item = new WeeklyItem();
             item.setDate(d.format(dateFmt));
-            item.setCount(dailyCount.getOrDefault(d, 0L).intValue());
+            item.setCount(dailyCount.getOrDefault(d, Set.of()).size());
             weeklyCompleted.add(item);
         }
 

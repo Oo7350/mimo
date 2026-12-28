@@ -40,6 +40,7 @@ public class BoardService {
     private final WorkflowService workflowService;
     private final IssueReviewService issueReviewService;
     private final DeliveryAnalyticsService deliveryAnalyticsService;
+    private final IssueVersionService versions;
 
     public BoardVO getBoard(Long projectId) {
         List<BoardColumn> columns = boardColumnMapper.selectList(
@@ -211,9 +212,14 @@ public class BoardService {
         if (issue == null) throw new BusinessException(ResultCode.ISSUE_NOT_FOUND);
 
         Long oldColumnId = issue.getColumnId();
+        String previous = issue.getStatus();
         BoardColumn target = prepareMove(issue, targetColumnId, sortOrder, operatorId);
         issueMapper.updateById(issue);
         RowCaches.invalidateAll();
+        if (!java.util.Objects.equals(oldColumnId, issue.getColumnId()) || !java.util.Objects.equals(previous, issue.getStatus())) {
+            boolean completed = !"DONE".equals(previous) && "DONE".equals(issue.getStatus());
+            versions.recordCurrent(issue, operatorId, completed ? "COMPLETED" : "BOARD_MOVE", "移动到" + target.getName());
+        }
         recordMove(issue, oldColumnId, target, operatorId);
     }
 

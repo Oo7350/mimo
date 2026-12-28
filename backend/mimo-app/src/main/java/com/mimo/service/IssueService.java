@@ -316,7 +316,8 @@ public class IssueService {
         if (clearFields.contains("fixedVersion")) issue.setFixedVersion(null);
 
         updateWithClearedFields(issue, clearFields);
-        issueVersionService.recordCurrent(issue, operatorId, versionSource, changeSummary);
+        boolean completed = !"DONE".equals(oldStatus) && "DONE".equals(issue.getStatus());
+        issueVersionService.recordCurrent(issue, operatorId, completed ? "COMPLETED" : versionSource, changeSummary);
 
         // Notifications
         if (operatorId != null) {

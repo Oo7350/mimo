@@ -97,7 +97,7 @@ class ReportServiceTest {
     @DisplayName("迭代速度：每轮的总量/完成量来自一次批量查询，不再每轮两条 count")
     void sprintVelocityCountsWithoutPerSprintQueries() {
         when(issueMapper.selectList(any())).thenReturn(List.of());
-        when(userMapper.selectBatchIds(anyCollection())).thenReturn(List.of());
+        // No completed members in this fixture, so the user query must not run.
         when(sprintMapper.selectList(any())).thenReturn(List.of(sprint(900L, "迭代一"), sprint(901L, "迭代二")));
         // 迭代一：3 条（2 条 DONE）；迭代二：2 条（0 条 DONE）
         when(issueMapper.selectList(any())).thenReturn(
@@ -139,6 +139,8 @@ class ReportServiceTest {
     @Test
     @DisplayName("趋势按天分桶，空的日子补 0（不是跳过）")
     void weeklyCompletedFillsEmptyDays() {
+        when(reportMapper.completions(any(), any(), any())).thenReturn(List.of(
+                completion(1L, 0), completion(1L, 0), completion(2L, 0), completion(3L, 3)));
         LocalDate today = LocalDate.now();
         when(issueMapper.selectList(any())).thenReturn(List.of(
                 doneIssue(1L, 100L, null, today.atTime(9, 0)),
@@ -156,6 +158,13 @@ class ReportServiceTest {
     }
 
     // ==================== 造数据 ====================
+
+    private com.mimo.entity.IssueVersion completion(Long id, int daysAgo) {
+        var event = new com.mimo.entity.IssueVersion();
+        event.setIssueId(id);
+        event.setCreatedAt(LocalDate.now().minusDays(daysAgo).atStartOfDay());
+        return event;
+    }
 
     private Issue doneIssue(Long id, Long assigneeId, Long sprintId) {
         return doneIssue(id, assigneeId, sprintId, LocalDateTime.now());

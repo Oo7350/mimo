@@ -11,6 +11,8 @@ public class ReportDTO {
     public static class CreateRequest {
         @NotNull
         private Long projectId;
+        @NotNull
+        @javax.validation.constraints.Pattern(regexp = "DAILY|WEEKLY")
         private String type = "DAILY";
         private LocalDate reportDate;
     }
@@ -19,6 +21,7 @@ public class ReportDTO {
     public static class UpdateRequest {
         @NotNull
         private Long id;
+        @javax.validation.constraints.NotBlank
         private String content;
     }
 

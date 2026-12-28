@@ -2,7 +2,7 @@
   <div class="report-page">
     <el-tabs v-model="activeTab" class="report-page__tabs">
       <el-tab-pane label="报告列表" name="list">
-        <PageHeader title="日报 / 周报" subtitle="生成、查看和导出项目报告">
+        <PageHeader title="日报 / 周报" subtitle="日报按当天统计，周报包含所选日期及前六天。提交后正文锁定。">
           <template #action>
             <div class="report-page__actions">
               <el-select v-model="filterType" style="width: 120px" @change="fetchReports">
@@ -19,7 +19,7 @@
 
         <div class="settings-card">
           <div class="settings-card__body settings-card__body--flush">
-            <el-table :data="reports" stripe>
+            <el-table v-loading="listing" :data="reports" stripe>
       <el-table-column prop="type" label="类型" width="80">
         <template #default="{ row }">
           <el-tag :type="row.type === 'DAILY' ? 'primary' : 'warning'" size="small">
@@ -28,7 +28,12 @@
         </template>
     </el-table-column>
       <el-table-column prop="reportDate" label="日期" width="130" />
-      <el-table-column prop="projectName" label="项目" width="150" />
+      <el-table-column prop="projectName" label="项目" width="130" show-overflow-tooltip />
+      <el-table-column label="正文摘要" min-width="180" show-overflow-tooltip>
+        <template #default="{ row }">
+          <span class="report-summary">{{ summary(row.content) }}</span>
+        </template>
+      </el-table-column>
       <el-table-column prop="status" label="状态" width="100">
         <template #default="{ row }">
           <el-tag :type="row.status === 'SUBMITTED' ? 'success' : 'info'" size="small">
@@ -36,10 +41,10 @@
           </el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="操作" width="280">
+      <el-table-column label="操作" width="210" fixed="right">
         <template #default="{ row }">
-          <el-button size="small" @click="viewReport(row)">查看</el-button>
-          <el-button v-if="row.status !== 'SUBMITTED'" size="small" type="success" @click="handleSubmit(row.id)">
+          <el-button size="small" @click="viewReport(row)">{{ row.status === 'DRAFT' ? '编辑' : '查看' }}</el-button>
+          <el-button v-if="row.status !== 'SUBMITTED'" size="small" type="success" :disabled="busy" @click="handleSubmit(row.id)">
             提交
           </el-button>
           <el-button size="small" @click="exportToPdf(row)">导出</el-button>
@@ -49,7 +54,7 @@
           </div>
         </div>
 
-    <el-empty v-if="reports.length === 0" description="暂无报告">
+    <el-empty v-if="!listing && !failed && reports.length === 0" description="暂无报告">
       <template #image>
         <el-icon :size="60" color="#c0c4cc"><Document /></el-icon>
       </template>
@@ -62,6 +67,9 @@
       </el-button>
     </el-empty>
 
+    <el-alert v-if="failed" type="error" :closable="false">
+      报告列表加载失败 <el-button link @click="fetchReports">重新加载</el-button>
+    </el-alert>
     <!-- 生成报告 Dialog -->
     <el-dialog v-model="showGenerate" title="生成报告" width="400px">
       <el-form label-position="top">
@@ -77,19 +85,28 @@
       </el-form>
       <template #footer>
         <el-button @click="showGenerate = false">取消</el-button>
-        <el-button type="primary" @click="handleGenerate">生成</el-button>
+        <el-button type="primary" :loading="busy" @click="handleGenerate">生成</el-button>
       </template>
     </el-dialog>
 
     <!-- 查看报告 Dialog -->
-    <el-dialog v-model="showViewDialog" title="报告详情" width="600px">
-      <div class="markdown-body" v-html="renderMarkdown(viewingContent)"></div>
-      <template #footer v-if="viewingReport?.status !== 'SUBMITTED'">
-        <el-button @click="exportPdfFromView">导出 PDF</el-button>
-        <el-button type="primary" @click="handleUpdateContent">保存</el-button>
-      </template>
-      <template #footer v-else>
-        <el-button @click="exportPdfFromView">导出 PDF</el-button>
+    <el-dialog @opened="onReportOpened" v-model="showViewDialog" :title="draft ? '编辑报告草稿' : '报告详情 · 已定稿'"
+      width="min(760px, 94vw)" :close-on-click-modal="false" :before-close="confirmClose">
+      <div class="report-tools">
+        <span>{{ viewingReport?.reportDate }} · {{ viewingReport?.type === 'WEEKLY' ? '周报' : '日报' }}</span>
+        <el-radio-group v-if="draft" v-model="editing" size="small">
+          <el-radio-button :value="true">编辑</el-radio-button>
+          <el-radio-button :value="false">预览</el-radio-button>
+        </el-radio-group>
+      </div>
+      <el-input v-if="draft && editing" v-model="viewingContent" type="textarea" :rows="15"
+        aria-label="报告正文" :disabled="busy" placeholder="输入报告正文，支持 Markdown" />
+      <div v-else ref="preview" class="markdown-body" v-html="renderMarkdown(viewingContent)"></div>
+      <template #footer>
+        <span v-if="draft && dirty" class="report-dirty">有未保存的修改</span>
+        <el-button :disabled="busy" @click="exportPdfFromView">导出 PDF</el-button>
+        <el-button v-if="draft" type="primary" :loading="busy"
+          :disabled="!dirty || !viewingContent.trim()" @click="handleUpdateContent">保存草稿</el-button>
       </template>
     </el-dialog>
       </el-tab-pane>
@@ -117,7 +134,7 @@
 
           <!-- 原有图表：仅在数据可用时显示 -->
           <div v-if="hasWeeklyData" class="stats-card">
-            <h3>本周完成任务趋势</h3>
+            <h3>近 7 天完成任务（按日去重，仅含有完成记录的任务）</h3>
             <div ref="weeklyChartRef" class="stats-chart"></div>
           </div>
           <div v-if="hasMemberData" class="stats-card">
@@ -137,12 +154,12 @@
 <script setup lang="ts">
 import { wasReported } from '@/api/request'
 
-import { ref, onMounted, nextTick } from "vue";
+import { ref, computed, onMounted, nextTick } from "vue";
 import * as echarts from "@/utils/echarts"
 import { useRoute } from "vue-router";
 import { generateReport, getReports, submitReport, updateReport, getProjectStats } from "@/api/report";
 import { renderMarkdown } from "@/utils/markdown";
-import { ElMessage } from "element-plus";
+import { ElMessage, ElMessageBox } from "element-plus";
 import { Plus, Document, User, TrendCharts, DataAnalysis } from "@element-plus/icons-vue";
 import PageHeader from "@/components/common/PageHeader.vue";
 
@@ -157,50 +174,112 @@ const showViewDialog = ref(false);
 const viewingReport = ref<any>(null);
 const viewingContent = ref("");
 
-async function fetchReports() {
-  const res = await getReports({ projectId, type: filterType.value || undefined });
-  reports.value = res.data || [];
+function summary(content: string) {
+  return (content || "").replace(/^## (日报|周报)\s+\*\*日期\*\*[^\n]*/, "")
+    .replace(/[#*]+/g, "").replace(/\s+/g, " ").trim().slice(0, 90) || "暂无正文"
 }
 
-async function handleGenerate() {
-  await generateReport({ projectId, type: genType.value, reportDate: genDate.value || undefined });
-  ElMessage.success("报告已生成");
-  showGenerate.value = false;
-  await fetchReports();
+const busy = ref(false)
+const listing = ref(false)
+const failed = ref(false)
+const editing = ref(false)
+const preview = ref<HTMLElement>()
+const draft = computed(() => viewingReport.value?.status === "DRAFT")
+const dirty = computed(() => viewingContent.value !== viewingReport.value?.content)
+let requestNo = 0
+
+async function fetchReports() {
+  const seq = ++requestNo
+  listing.value = true
+  failed.value = false
+  try {
+    const res = await getReports({ projectId, type: filterType.value || undefined })
+    if (seq === requestNo) reports.value = res.data || []
+  } catch (error) {
+    if (seq === requestNo) failed.value = true
+  } finally {
+    if (seq === requestNo) listing.value = false
+  }
+}
+
+async function writeReport(action: () => Promise<void>) {
+  if (busy.value) return
+  busy.value = true
+  try {
+    await action()
+  } catch (error) {
+    if (!wasReported(error)) ElMessage.error("操作失败，请稍后重试")
+  } finally {
+    busy.value = false
+    await fetchReports()
+  }
+}
+
+function handleGenerate() {
+  return writeReport(async () => {
+    const result = await generateReport({ projectId, type: genType.value, reportDate: genDate.value || undefined })
+    showGenerate.value = false
+    if (filterType.value) filterType.value = genType.value
+    viewReport(result.data)
+  })
 }
 
 function viewReport(report: any) {
-  viewingReport.value = report;
-  viewingContent.value = report.content || "";
-  showViewDialog.value = true;
+  viewingReport.value = report
+  viewingContent.value = report.content || ""
+  editing.value = draft.value
+  showViewDialog.value = true
+}
+
+async function confirmClose(done: () => void) {
+  if (busy.value) return
+  if (draft.value && dirty.value) {
+    try {
+      await ElMessageBox.confirm("关闭后将丢失本次修改。", "放弃编辑？", { confirmButtonText: "放弃修改", cancelButtonText: "继续编辑" })
+    } catch { return }
+  }
+  exportOnOpen = false
+  done()
 }
 
 async function handleSubmit(id: number) {
-  await submitReport(id);
-  ElMessage.success("已提交");
-  await fetchReports();
+  try {
+    await ElMessageBox.confirm("提交后将锁定已保存的正文，仍可查看和导出。", "确认定稿？",
+      { confirmButtonText: "提交定稿", cancelButtonText: "取消" })
+  } catch { return }
+  await writeReport(async () => {
+    await submitReport(id)
+    ElMessage.success("报告已定稿")
+  })
 }
 
-async function handleUpdateContent() {
-  if (!viewingReport.value) return;
-  await updateReport({ id: viewingReport.value.id, content: viewingContent.value });
-  ElMessage.success("已保存");
-  showViewDialog.value = false;
-  await fetchReports();
+function handleUpdateContent() {
+  return writeReport(async () => {
+    await updateReport({ id: viewingReport.value.id, content: viewingContent.value })
+    showViewDialog.value = false
+    ElMessage.success("草稿已保存")
+  })
 }
 
-async function exportToPdf(report: any) {
-  viewingReport.value = report;
-  viewingContent.value = report.content || "";
-  showViewDialog.value = true;
-  await nextTick();
-  setTimeout(() => exportPdfFromView(), 300);
+let exportOnOpen = false
+function exportToPdf(report: any) {
+  exportOnOpen = true
+  viewReport(report)
+  editing.value = false
+}
+
+async function onReportOpened() {
+  if (!exportOnOpen) return
+  exportOnOpen = false
+  await exportPdfFromView()
 }
 
 async function exportPdfFromView() {
-  if (!viewingReport.value) return;
-  const el = document.querySelector(".markdown-body") as HTMLElement;
-  if (!el) { ElMessage.error("无法获取报告内容"); return; }
+  if (!viewingReport.value) return
+  editing.value = false
+  await nextTick()
+  const el = preview.value
+  if (!el) { ElMessage.error("无法获取报告内容"); return }
   const reportDate = viewingReport.value.reportDate || "report";
   const filename = `report-${reportDate}.pdf`;
   const opt = {
@@ -474,4 +553,11 @@ watch(activeTab, (v) => {
 .settings-card__body--flush {
   padding: 0;
 }
+</style>
+
+<style scoped>
+.report-summary { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.report-tools { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:16px; color:var(--text-secondary); }
+.report-dirty { color:var(--text-secondary); margin-right:12px; font-size:13px; }
+.markdown-body { overflow-wrap:anywhere; line-height:1.75; }
 </style>

@@ -55,6 +55,7 @@ public class IssueReviewService {
     private final ObjectMapper objectMapper;
     private final AccessControlService accessControlService;
     private final ProjectAccessService projectAccessService;
+    private final IssueVersionService versions;
 
     @Transactional
     public ReviewVO submit(Long issueId, SubmitReviewRequest request, Long submitterId) {
@@ -146,6 +147,7 @@ public class IssueReviewService {
         assertReviewer(issue, review, reviewerId);
         decide(review, reviewerId, note, "REJECTED");
         returnToInProgress(issue);
+        versions.recordCurrent(issue, reviewerId, "REVIEW_REJECTED", "验收打回");
 
         writeActivity(issue, reviewerId, "REVIEW_REJECTED", "打回了任务验收 r" + review.getRoundNo());
         refreshDeliverySnapshot(issue);

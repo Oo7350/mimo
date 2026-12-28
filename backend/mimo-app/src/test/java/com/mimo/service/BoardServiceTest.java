@@ -424,7 +424,7 @@ class BoardServiceTest {
     private BoardService service() {
         return new BoardService(boardColumnMapper, issueMapper, issueLabelMapper, userMapper,
                 activityLogMapper, activityLogService, notificationService, webSocketService, workflowService,
-                issueReviewService, deliveryAnalyticsService);
+                issueReviewService, deliveryAnalyticsService, org.mockito.Mockito.mock(IssueVersionService.class));
     }
 
     private Issue issue(String type) {

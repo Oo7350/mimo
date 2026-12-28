@@ -40,15 +40,14 @@ public class ReportController {
         // v2.22.30（BUG-210）：同 Controller 的 submit / getById 都 assertReportOwner，
         // 只有"改正文"不看人 —— 任何登录用户知道报告 id 就能覆盖别人写好的报告。
         assertReportOwner(request.getId(), userId);
-        reportService.updateContent(request, userId);
-        return Result.success(reportService.getById(request.getId()));
+        return Result.success(reportService.updateContent(request, userId));
     }
 
     @PutMapping("/{id}/submit")
     public Result<Void> submit(@PathVariable Long id, Authentication auth) {
         Long userId = getLongPrincipal(auth);
         assertReportOwner(id, userId);
-        reportService.submit(id);
+        reportService.submit(id, userId);
         return Result.successMessage("提交成功");
     }
 

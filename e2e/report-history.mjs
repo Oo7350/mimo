@@ -1,0 +1,114 @@
+// 在已加载演示账号和团队的隔离实例运行。新建专用项目，保留测试数据供复核。
+import { createRequire } from 'node:module'
+import assert from 'node:assert/strict'
+const base = process.env.MIMO_TEST_BASE
+assert.ok(base, '请显式设置隔离前端 MIMO_TEST_BASE')
+const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_MODULE || 'playwright')
+let token
+async function call(method, path, body, code = 200) {
+  const res = await fetch(base + '/api' + path, {
+    method,
+    headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) },
+    body: JSON.stringify(body),
+  })
+  const result = await res.json()
+  if (code !== null) assert.equal(result.code, code, path + ' ' + result.message)
+  return result
+}
+token = (await call('POST', '/auth/login', {
+  username: process.env.MIMO_SEED_ADMIN_USERNAME || 'admin',
+  password: process.env.MIMO_SEED_ADMIN_PASSWORD || '123456',
+})).data.token
+const key = 'IT' + String(Date.now()).slice(-6)
+const {id} = (await call('POST','/projects', {
+  teamId: 1, key, name: '报告验证 ' + key, template:'SCRUM',
+})).data
+const generate = async (reportDate,type='DAILY') =>
+  (await call('POST','/reports/generate',{projectId:id,type,reportDate})).data
+const { columns } = (await call('GET','/board/'+id)).data
+const [todo, doing, done] = columns.map(c=>c.id)
+const create = async title => (await call('POST','/issues',{projectId:id,columnId:todo,title,type:'TASK'})).data
+const task = await create('原始任务')
+const move = targetColumnId => call('PUT','/board/issue/move',{issueId:task.id,targetColumnId,sortOrder:0})
+await move(doing)
+await move(done)
+await call('PUT','/issues',{id:task.id,title:'后来的标题'})
+await move(doing)
+await create('后来的任务')
+const today = await generate()
+assert.match(today.content,/已完成任务 \(1\)/)
+assert.match(today.content,/进行中任务 \(1\)/)
+assert.match(today.content,/原始任务/)
+assert.doesNotMatch((await generate('2001-01-01')).content,/原始任务|后来/)
+if (process.env.MIMO_REPORT_MYSQL) {
+  // Only shift timestamps of this freshly created card on the isolated local instance.
+  const {execFileSync} = await import('node:child_process')
+  assert.equal(base,'http://localhost:5197')
+  assert.ok(Number.isSafeInteger(task.id) && Number.isSafeInteger(id) && /^IT\d+$/.test(key))
+  execFileSync(process.env.MIMO_REPORT_MYSQL,['--no-defaults','-h127.0.0.1','-P3398','-uroot','sprint_031','-e',
+    `UPDATE issues SET created_at='2020-12-30' WHERE id=${task.id} AND project_id=${id} AND issue_key='${task.issueKey}';
+     UPDATE issue_versions v JOIN issues i ON i.id=v.issue_id
+     SET v.created_at=CASE v.version_no WHEN 1 THEN '2020-12-30' WHEN 2 THEN '2020-12-31'
+        WHEN 3 THEN '2021-01-01 00:00:00' WHEN 4 THEN '2021-01-02' ELSE '2021-01-03' END
+     WHERE i.id=${task.id} AND i.project_id=${id} AND i.issue_key='${task.issueKey}';`])
+  const before = await generate('2020-12-31')
+  assert.match(before.content,/进行中任务 \(1\)/)
+  assert.doesNotMatch(before.content,/后来/)
+  const edited = await generate('2021-01-02')
+  assert.match(edited.content,/已完成任务 \(0\)/)
+  assert.match(edited.content,/完成: \*\*1/)
+  const week = await generate('2021-01-07','WEEKLY')
+  assert.match(week.content,/已完成任务 \(1\)/)
+  assert.match(week.content,/进行中任务 \(1\)/)
+  assert.doesNotMatch(week.content,/后来的任务/)
+  assert.match((await generate('2021-01-08','WEEKLY')).content,/已完成任务 \(0\)/)
+}
+const path = '/reports/'+today.id
+const submit = () => call('PUT',path+'/submit',undefined,null)
+const edit = () => call('PUT','/reports',{id:today.id,content:'并发草稿'},null)
+const results = await Promise.all([submit(),submit(),edit()])
+assert.deepEqual(results.slice(0,2).map(r=>r.code).sort(),[200,409])
+const final = (await call('GET',path)).data
+assert.equal(final.status,'SUBMITTED')
+assert.equal(final.content,results[2].code===200?'并发草稿':today.content)
+assert.equal((await edit()).code,409)
+assert.equal((await call('GET',path)).data.content,final.content)
+console.log('PASS history and submit',key)
+const browser = await chromium.launch()
+try {
+  const page = await browser.newPage({viewport:{width:1440,height:950}})
+  page.setDefaultTimeout(10000)
+  const errors = []
+  page.on('pageerror',e=>errors.push(e.message))
+  await page.addInitScript(value=>{
+    localStorage.setItem('token',value)
+    for (const name of ['welcome','board','collab']) sessionStorage.setItem('mimo_tour_session_'+name,'1')
+  },token)
+  page.on('console',msg=>{ if(msg.type()==='error') errors.push(msg.text()) })
+  await page.goto(base+'/projects/'+id+'/reports')
+  await page.getByRole('button',{name:'生成报告'}).click()
+  await page.locator('.el-dialog:visible .el-button--primary').click()
+  const editor = page.locator('.el-dialog:visible textarea')
+  await editor.fill('## 交付说明 '+key)
+  await page.getByText('预览',{exact:true}).click()
+  await page.locator('.markdown-body h2').waitFor()
+  if(process.env.SHOTS) await page.screenshot({path:process.env.SHOTS+'/report-preview.png',animations:'disabled'})
+  await page.getByText('保存草稿',{exact:true}).click()
+  await page.getByText('草稿已保存').waitFor()
+  await page.reload()
+  const list = (await call('GET','/reports?projectId='+id)).data
+  const saved = list.find(r=>r.content==='## 交付说明 '+key)
+  assert.ok(saved)
+  const row = page.getByRole('row').filter({hasText:'交付说明 '+key})
+  await row.getByRole('button',{name:/提\s*交/}).click()
+  await page.getByText('提交定稿',{exact:true}).click()
+  await row.getByText('已提交',{exact:true}).waitFor()
+  await row.getByRole('button',{name:/查\s*看/}).click()
+  await page.locator('.markdown-body h2').waitFor()
+  assert.equal(await editor.count(),0)
+  const download = page.waitForEvent('download',{timeout:20000})
+  await page.getByText('导出 PDF',{exact:true}).click()
+  assert.equal(await (await download).failure(),null)
+  assert.deepEqual(errors,[])
+  console.log('PASS browser editor, preview and reload')
+} finally { await browser.close() }

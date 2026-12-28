@@ -1420,3 +1420,7 @@ node e2e/console-clean.mjs http://localhost:5173
 - `node e2e/sprint-start.mjs` 检查并发启动、快捷启动、结项和已完成迭代保护。
 - `node e2e/restore-card.mjs` 删除测试卡的原列与原迭代，验证选列恢复、修改标题、重新排期和刷新看板后的唯一性。
 - `node e2e/issue-clear.mjs` 在上述隔离环境用演示管理员（ID 1）测试省略字段、在任务详情清空指派人、日期和所属故事、刷新回读、重新认领以及迭代变更保护。
+
+### 日报与周报
+
+在上述演示环境执行 `node e2e/report-history.mjs`。检查重开、排除未来任务、并发提交、定稿保护和浏览器编辑、预览、保存、导出。保留新建项目供核对。跨年边界用例另需设置 `MIMO_REPORT_MYSQL` 为 mysql 客户端路径，限 `MIMO_TEST_BASE=http://localhost:5197` 连接本机 3398 端口的隔离库 sprint_031。脚本会调整新建测试卡及版本的时间。
