@@ -13,7 +13,7 @@
 
 ```bash
 node e2e/run-all.mjs                    # 18 套套件，约 12 分钟
-node e2e/run-all.mjs --probes           # 连 23 个探针（版面 / 布局 / 配色 / 触屏拖列 / 跨团队写越权 / 控制台噪声 / 分页边界 / 错误契约 / 导出下载 / 会话过期 / 附件文件名 / 项目成员闭环 / 迭代删除+我的申请 / 删卡恢复历史 / 我的申请分页）一起（控件探针 probe-ui 单独跑，见文末）
+node e2e/run-all.mjs --probes           # 连 24 个探针（版面 / 布局 / 配色 / 触屏拖列 / 跨团队写越权 / 控制台噪声 / 分页边界 / 错误契约 / 导出下载 / 会话过期 / 附件文件名 / 项目成员闭环 / 迭代删除+我的申请 / 删卡恢复历史 / 我的申请分页）一起（控件探针 probe-ui 单独跑，见文末）
 node e2e/run-all.mjs --only admin-flow,review-matrix   # 只跑挑中的（改哪儿跑哪儿）
 node e2e/run-all.mjs --base http://localhost:5173 --api http://localhost:8080/api
 ```
@@ -1423,4 +1423,4 @@ node e2e/console-clean.mjs http://localhost:5173
 
 ### 日报与周报
 
-在上述演示环境执行 `node e2e/report-history.mjs`。检查重开、排除未来任务、并发提交、定稿保护和浏览器编辑、预览、保存、导出。保留新建项目供核对。跨年边界用例另需设置 `MIMO_REPORT_MYSQL` 为 mysql 客户端路径，限 `MIMO_TEST_BASE=http://localhost:5197` 连接本机 3398 端口的隔离库 sprint_031。脚本会调整新建测试卡及版本的时间。
+在上述隔离演示环境确认 MIMO_TEST_BASE 与 MIMO_API（含 /api）指向同一套测试服务，再执行 `node e2e/report-history.mjs`。覆盖改名后报告快照不变、统计依据分组、明细展开与看板链接地址。检查重开、排除未来任务、并发提交、定稿保护和浏览器编辑、预览、保存、导出。保留新建项目供核对。跨年边界用例另需设置 `MIMO_REPORT_MYSQL` 为 mysql 客户端路径，限 `MIMO_TEST_BASE=http://localhost:5197` 连接本机 3398 端口的隔离库 sprint_031。脚本会调整新建测试卡及版本的时间。

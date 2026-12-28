@@ -141,19 +141,6 @@ async function main() {
   ok('预检给出下一个迭代', pv?.nextSprintId === s2.id,
     `next=${pv?.nextSprintId} 期望=${s2.id}`)
 
-  // ── 段 2：选 NEXT 但后面没有迭代 → 409，且一张卡都不许动
-  console.log('\n── 段 2：没有下一个迭代时必须拒绝（不是把卡扔在地上） ──')
-  const s3 = await makeSprint(`Sprint收场C${stamp}`, 30, 40)
-  await api(admin, 'PUT', `/api/sprints/${s3.id}/start`)
-  const c1 = await makeIssue('孤立迭代里的卡', firstCol, s3.id)
-  const bad = await api(admin, 'PUT', `/api/sprints/${s3.id}/complete`, { moveTo: 'NEXT' })
-  ok('没有下一个迭代时 NEXT 被拒（409）', bad.status === 409, `status=${bad.status} ${bad.text.slice(0, 120)}`)
-  ok('拒绝理由提到"还没有别的迭代"', (bad.body?.message || '').includes('还没有别的迭代'),
-    bad.body?.message)
-  const c1After = await issueOf(c1.id)
-  ok('被拒之后那张卡还在原迭代（没有半途改一半）', c1After?.sprintId === s3.id,
-    `sprintId=${c1After?.sprintId}`)
-
   // ── 段 3：默认去向 = 退回 Backlog，回报真实条数
   console.log('\n── 段 3：默认退回 Backlog 并回报条数 ──')
   const done1 = await api(admin, 'PUT', `/api/sprints/${s1.id}/complete`, {})
@@ -193,10 +180,26 @@ async function main() {
   ok('审计 detail 带真实条数', (completeLog?.detail || '').includes('未完成 2 个'),
     completeLog?.detail)
 
+  // ── 段 2：选 NEXT 但后面没有迭代 → 409，且一张卡都不许动
+  console.log('\n── 段 2：没有下一个迭代时必须拒绝（不是把卡扔在地上） ──')
+  const s3 = await makeSprint(`Sprint收场C${stamp}`, 30, 40)
+  ok('启动测试迭代 s3', (await api(admin, 'PUT', `/api/sprints/${s3.id}/start`)).status === 200)
+  const c1 = await makeIssue('孤立迭代里的卡', firstCol, s3.id)
+  const bad = await api(admin, 'PUT', `/api/sprints/${s3.id}/complete`, { moveTo: 'NEXT' })
+  ok('没有下一个迭代时 NEXT 被拒（409）', bad.status === 409, `status=${bad.status} ${bad.text.slice(0, 120)}`)
+  ok('拒绝理由提到"还没有别的迭代"', (bad.body?.message || '').includes('还没有别的迭代'),
+    bad.body?.message)
+  const c1After = await issueOf(c1.id)
+  ok('被拒之后那张卡还在原迭代（没有半途改一半）', c1After?.sprintId === s3.id,
+    `sprintId=${c1After?.sprintId}`)
+
+  const closeC = await api(admin, 'PUT', `/api/sprints/${s3.id}/complete`, { moveTo: 'BACKLOG' })
+  ok('拒绝 NEXT 后可退回待办并结项', closeC.status === 200)
+
   // ── 段 5：移到下一个迭代（这次真有下个迭代）
   console.log('\n── 段 5：移到下一个迭代 ──')
   const s4 = await makeSprint(`Sprint收场D${stamp}`, -3, 3)
-  await api(admin, 'PUT', `/api/sprints/${s4.id}/start`)
+  ok('启动测试迭代 s4', (await api(admin, 'PUT', `/api/sprints/${s4.id}/start`)).status === 200)
   const d1 = await makeIssue('要搬走的卡', firstCol, s4.id)
   const s5 = await makeSprint(`Sprint收场E${stamp}`, 4, 20)
   const doneNext = await api(admin, 'PUT', `/api/sprints/${s4.id}/complete`, { moveTo: 'NEXT' })
@@ -210,7 +213,7 @@ async function main() {
   // ── 段 6：KEEP = 明确选择留在本迭代
   console.log('\n── 段 6：明确选择「留在本迭代」 ──')
   const s6 = await makeSprint(`Sprint收场F${stamp}`, -2, 2)
-  await api(admin, 'PUT', `/api/sprints/${s6.id}/start`)
+  ok('启动测试迭代 s6', (await api(admin, 'PUT', `/api/sprints/${s6.id}/start`)).status === 200)
   const f1 = await makeIssue('选择留下的卡', firstCol, s6.id)
   const doneKeep = await api(admin, 'PUT', `/api/sprints/${s6.id}/complete`, { moveTo: 'KEEP' })
   const r3 = doneKeep.body?.data
@@ -227,7 +230,7 @@ async function main() {
   // ── 段 7：护栏 —— 再完成一次 / 跨项目 / 非法去向
   console.log('\n── 段 7：三条护栏 ──')
   const s8 = await makeSprint(`Sprint收场H${stamp}`, 5, 9)
-  await api(admin, 'PUT', `/api/sprints/${s8.id}/start`)
+  ok('启动测试迭代 s8', (await api(admin, 'PUT', `/api/sprints/${s8.id}/start`)).status === 200)
   const h1 = await makeIssue('护栏用的卡', firstCol, s8.id)
   const twice = await api(admin, 'PUT', `/api/sprints/${s1.id}/complete`, {})
   ok('已完成的迭代再完成 → 409', twice.status === 409, `status=${twice.status}`)
@@ -256,10 +259,13 @@ async function main() {
   ok('非法去向 → 400 并列出可选值', illegal.status === 400
     && (illegal.body?.message || '').includes('BACKLOG'), `status=${illegal.status} ${illegal.text.slice(0, 120)}`)
 
+  const closeH = await api(admin, 'PUT', `/api/sprints/${s8.id}/complete`, { moveTo: 'BACKLOG' })
+  ok('拒绝非法去向后可正常结项', closeH.status === 200)
+
   // ── 段 8：老接口与新接口同口径（不再顺手搬列）
   console.log('\n── 段 8：老接口 complete-migration 走同一段代码 ──')
   const s7 = await makeSprint(`Sprint收场G${stamp}`, -1, 1)
-  await api(admin, 'PUT', `/api/sprints/${s7.id}/start`)
+  ok('启动测试迭代 s7', (await api(admin, 'PUT', `/api/sprints/${s7.id}/start`)).status === 200)
   const g1 = await makeIssue('老接口搬的卡', terminalCol === firstCol ? firstCol : firstCol, s7.id)
   // 先把它挪到第二列（如果能），确保"老接口不改列"这条能被观察到
   const midCol = columns[1]?.id || firstCol
@@ -292,7 +298,7 @@ async function main() {
 
     // 造一个可以点「完成」的迭代（ACTIVE）
     const uiSprint = await makeSprint(`Sprint界面收场${stamp}`, -2, 2)
-    await api(admin, 'PUT', `/api/sprints/${uiSprint.id}/start`)
+    ok('启动测试迭代 uiSprint', (await api(admin, 'PUT', `/api/sprints/${uiSprint.id}/start`)).status === 200)
     await makeIssue('界面上要显示的未完成卡', firstCol, uiSprint.id)
 
     await page.goto(`${WEB}/projects/${projectId}/sprints`, { waitUntil: 'domcontentloaded' })

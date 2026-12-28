@@ -11,6 +11,19 @@ import java.util.List;
 
 @Mapper
 public interface ReportMapper extends BaseMapper<Report> {
+    @Select("SELECT evidence_json FROM reports WHERE id = #{id}")
+    String evidence(@Param("id") Long id);
+
+    @Select("""
+            SELECT r.issue_id, r.round_no, r.reviewed_at FROM issue_reviews r
+            JOIN issues i ON i.id = r.issue_id
+            WHERE i.project_id = #{project} AND i.deleted = 0 AND r.status = 'APPROVED'
+              AND r.reviewed_at < #{end}
+            ORDER BY r.issue_id, r.round_no DESC
+            """)
+    List<com.mimo.entity.IssueReview> approvedReviews(@Param("project") Long project,
+                                                      @Param("end") LocalDateTime end);
+
     @Select("SELECT * FROM reports WHERE id = #{id} FOR UPDATE")
     Report lockDraft(@Param("id") Long id);
 

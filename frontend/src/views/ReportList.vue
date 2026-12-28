@@ -93,6 +93,7 @@
     <el-dialog @opened="onReportOpened" v-model="showViewDialog" :title="draft ? '编辑报告草稿' : '报告详情 · 已定稿'"
       width="min(760px, 94vw)" :close-on-click-modal="false" :before-close="confirmClose">
       <div class="report-tools">
+        <el-button text type="primary" @click="showEvidence = true">统计依据</el-button>
         <span>{{ viewingReport?.reportDate }} · {{ viewingReport?.type === 'WEEKLY' ? '周报' : '日报' }}</span>
         <el-radio-group v-if="draft" v-model="editing" size="small">
           <el-radio-button :value="true">编辑</el-radio-button>
@@ -109,6 +110,7 @@
           :disabled="!dirty || !viewingContent.trim()" @click="handleUpdateContent">保存草稿</el-button>
       </template>
     </el-dialog>
+    <ReportEvidenceDrawer v-if="showEvidence && viewingReport" :report="viewingReport" @close="showEvidence = false" />
       </el-tab-pane>
 
       <!-- 数据看板 Tab -->
@@ -163,6 +165,8 @@ import { ElMessage, ElMessageBox } from "element-plus";
 import { Plus, Document, User, TrendCharts, DataAnalysis } from "@element-plus/icons-vue";
 import PageHeader from "@/components/common/PageHeader.vue";
 
+import ReportEvidenceDrawer from "@/components/report/ReportEvidenceDrawer.vue"
+const showEvidence = ref(false)
 const route = useRoute();
 const projectId = Number(route.params.id);
 const reports = ref<any[]>([]);
@@ -557,7 +561,7 @@ watch(activeTab, (v) => {
 
 <style scoped>
 .report-summary { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.report-tools { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:16px; color:var(--text-secondary); }
+.report-tools { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px; margin-bottom:16px; color:var(--text-secondary); }
 .report-dirty { color:var(--text-secondary); margin-right:12px; font-size:13px; }
 .markdown-body { overflow-wrap:anywhere; line-height:1.75; }
 </style>

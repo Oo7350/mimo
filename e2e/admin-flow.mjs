@@ -22,7 +22,7 @@ const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
 
 const BASE = process.argv[2] || "http://localhost:5173";
-const API = process.env.MIMO_API || "http://localhost:8080";
+const API = (process.env.MIMO_API || "http://localhost:8080").replace(/\/(api\/?)?$/, "");
 const ADMIN = { username: "admin", password: "123456" };
 /** 每次运行注册一个新的普通成员：开发库里三个账号都是团队管理员，用他们测权限会测到放行路径 */
 const PLAIN = { username: `e2e-flowmember${Date.now().toString().slice(-6)}`, password: "123456", email: "" };

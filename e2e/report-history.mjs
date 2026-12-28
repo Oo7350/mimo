@@ -4,9 +4,11 @@ import assert from 'node:assert/strict'
 const base = process.env.MIMO_TEST_BASE
 assert.ok(base, '请显式设置隔离前端 MIMO_TEST_BASE')
 const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_MODULE || 'playwright')
+const api = process.env.MIMO_API || base + '/api'
+if (base === 'http://localhost:5197') assert.ok(['http://127.0.0.1:8097/api',base+'/api'].includes(api))
 let token
 async function call(method, path, body, code = 200) {
-  const res = await fetch(base + '/api' + path, {
+  const res = await fetch(api + path, {
     method,
     headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) },
     body: JSON.stringify(body),
@@ -64,6 +66,14 @@ if (process.env.MIMO_REPORT_MYSQL) {
   assert.match((await generate('2021-01-08','WEEKLY')).content,/已完成任务 \(0\)/)
 }
 const path = '/reports/'+today.id
+const evidence = async () => (await call('GET',path+'/evidence')).data
+const original = await evidence()
+const entry = original.find(item=>item.id===task.id)
+assert.equal(entry.status,'IN_PROGRESS')
+assert.equal(entry.completionTitle,'原始任务')
+assert.equal(entry.title,'后来的标题')
+assert.ok(entry.completedAt && entry.completionVersion)
+await call('PUT','/issues',{id:task.id,title:'生成后再次改名'})
 const submit = () => call('PUT',path+'/submit',undefined,null)
 const edit = () => call('PUT','/reports',{id:today.id,content:'并发草稿'},null)
 const results = await Promise.all([submit(),submit(),edit()])
@@ -73,6 +83,7 @@ assert.equal(final.status,'SUBMITTED')
 assert.equal(final.content,results[2].code===200?'并发草稿':today.content)
 assert.equal((await edit()).code,409)
 assert.equal((await call('GET',path)).data.content,final.content)
+assert.deepEqual(await evidence(),original)
 console.log('PASS history and submit',key)
 const browser = await chromium.launch()
 try {
@@ -106,6 +117,16 @@ try {
   await row.getByRole('button',{name:/查\s*看/}).click()
   await page.locator('.markdown-body h2').waitFor()
   assert.equal(await editor.count(),0)
+  await page.getByText('统计依据',{exact:true}).click()
+  const drawer = page.locator('.evidence-drawer')
+  await drawer.getByRole('button',{name:/进行中/}).click()
+  await drawer.getByText('生成后再次改名',{exact:true}).click()
+  const link = drawer.getByRole('link',{name:/打开工作项/})
+  await link.waitFor()
+  assert.equal(await link.getAttribute('href'),'/projects/'+id+'/board?issue='+task.id)
+  if(process.env.SHOTS) await page.screenshot({path:process.env.SHOTS+'/report-evidence.png',animations:'disabled'})
+  await page.keyboard.press('Escape')
+  await drawer.waitFor({state:'hidden'})
   const download = page.waitForEvent('download',{timeout:20000})
   await page.getByText('导出 PDF',{exact:true}).click()
   assert.equal(await (await download).failure(),null)

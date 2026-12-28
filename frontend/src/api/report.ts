@@ -23,3 +23,23 @@ export function getReportById(id: number) {
 export function getProjectStats(projectId: number) {
   return request.get(`/reports/stats/${projectId}`);
 }
+
+export interface ReportEvidence {
+  id: number
+  issueKey: string
+  title: string
+  status: string
+  type: string
+  bugStatus?: string
+  version?: number
+  completedAt?: string
+  completionVersion?: number
+  completionTitle?: string
+  approvedRound?: number
+  sprintId?: number
+  assigneeId?: number
+}
+
+export function getReportEvidence(id: number) {
+  return request.get<ReportEvidence[] | null>(`/reports/${id}/evidence`)
+}

@@ -38,11 +38,26 @@ public class ReportService {
             view.setTitle(data.path("title").asText(""));
             view.setType(data.path("type").asText());
             view.setStatus(data.path("status").asText());
+            if (data.path("sprintId").isNumber()) view.setSprintId(data.get("sprintId").asLong());
             view.setBugStatus(data.path("bugStatus").asText());
             if (data.path("assigneeId").isNumber()) view.setAssigneeId(data.get("assigneeId").asLong());
             return view;
         } catch (com.fasterxml.jackson.core.JsonProcessingException ex) {
             throw new IllegalStateException("无法读取工作项历史版本 " + card.getIssueKey(), ex);
+        }
+    }
+
+    public record Evidence(Long id, String issueKey, String title, String status, String type, String bugStatus,
+                           Integer version, String completedAt, Integer completionVersion, String completionTitle,
+                           Integer approvedRound, Long sprintId, Long assigneeId) {}
+
+    public JsonNode evidence(Long reportId) {
+        String json = reportMapper.evidence(reportId);
+        if (json == null) return JSON.nullNode();
+        try {
+            return JSON.readTree(json);
+        } catch (com.fasterxml.jackson.core.JsonProcessingException ex) {
+            throw new IllegalStateException("报告明细无法读取", ex);
         }
     }
 
@@ -69,15 +84,31 @@ public class ReportService {
         }
         List<Issue> allProjectIssues = new ArrayList<>();
         List<Issue> completedIssues = new ArrayList<>();
+        Map<Long, List<IssueReview>> approvals = completed.isEmpty() ? Map.of()
+                : reportMapper.approvedReviews(request.getProjectId(), end).stream()
+                    .collect(Collectors.groupingBy(IssueReview::getIssueId));
+        List<Evidence> evidence = new ArrayList<>();
         for (Issue card : cards) {
             IssueVersion snapshot = latest.get(card.getId());
-            if (card.getUpdatedAt() != null && card.getUpdatedAt().isBefore(end)) {
-                allProjectIssues.add(card);
-            } else if (snapshot != null) {
-                allProjectIssues.add(atVersion(card, snapshot));
-            }
+            Issue state = card.getUpdatedAt() != null && card.getUpdatedAt().isBefore(end)
+                    ? card : snapshot == null ? null : atVersion(card, snapshot);
+            if (state == null) continue;
+            allProjectIssues.add(state);
             IssueVersion event = completed.get(card.getId());
-            if (event != null) completedIssues.add(atVersion(card, event));
+            Issue atCompletion = event == null ? null : atVersion(card, event);
+            Integer round = null;
+            if (event != null) {
+                completedIssues.add(atCompletion);
+                round = approvals.getOrDefault(card.getId(), List.of()).stream()
+                        .filter(r -> !r.getReviewedAt().isAfter(event.getCreatedAt()))
+                        .map(IssueReview::getRoundNo).findFirst().orElse(null);
+            }
+            evidence.add(new Evidence(card.getId(), card.getIssueKey(), state.getTitle(), state.getStatus(),
+                    state.getType(), state.getBugStatus(), snapshot == null ? null : snapshot.getVersionNo(),
+                    event == null ? null : event.getCreatedAt().toString(),
+                    event == null ? null : event.getVersionNo(), event == null ? null : atCompletion.getTitle(),
+                    round, event == null ? state.getSprintId() : atCompletion.getSprintId(),
+                    event == null ? state.getAssigneeId() : atCompletion.getAssigneeId()));
         }
         long endDone = allProjectIssues.stream().filter(i -> "DONE".equals(i.getStatus())).count();
 
@@ -161,6 +192,11 @@ public class ReportService {
         report.setReportDate(reportDate);
         report.setContent(content.toString());
         report.setStatus("DRAFT");
+        try {
+            report.setEvidenceJson(JSON.writeValueAsString(evidence));
+        } catch (com.fasterxml.jackson.core.JsonProcessingException ex) {
+            throw new IllegalStateException("报告明细无法保存", ex);
+        }
         reportMapper.insert(report);
 
         return toVO(report);

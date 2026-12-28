@@ -383,7 +383,7 @@ try {
           touchPoints: [
             {
               x: Math.round(hx + ((target.x + target.width / 2 - hx) * i) / 12),
-              y: Math.round(hy + ((target.y + 120 - hy) * i) / 12),
+              y: Math.round(hy + ((target.y + target.height / 2 - hy) * i) / 12),
             },
           ],
         });

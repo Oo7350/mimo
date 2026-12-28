@@ -67,6 +67,14 @@ public class ReportController {
         return Result.success(reportService.getById(id));
     }
 
+    @GetMapping("/{id}/evidence")
+    public Result<com.fasterxml.jackson.databind.JsonNode> evidence(@PathVariable Long id, Authentication auth) {
+        Long userId = getLongPrincipal(auth);
+        Report report = assertReportOwner(id, userId);
+        projectAccessService.requireProject(report.getProjectId(), userId);
+        return Result.success(reportService.evidence(id));
+    }
+
     @GetMapping("/stats/{projectId}")
     public Result<StatsVO> getStats(@PathVariable Long projectId, Authentication auth) {
         projectAccessService.requireProject(projectId, getLongPrincipal(auth));
@@ -81,7 +89,7 @@ public class ReportController {
         throw new BusinessException(ResultCode.UNAUTHORIZED, "未登录或登录状态异常");
     }
 
-    private void assertReportOwner(Long reportId, Long userId) {
+    private Report assertReportOwner(Long reportId, Long userId) {
         Report report = reportMapper.selectById(reportId);
         if (report == null) {
             throw new BusinessException(ResultCode.PROJECT_NOT_FOUND, "报告不存在");
@@ -89,5 +97,6 @@ public class ReportController {
         if (!report.getUserId().equals(userId)) {
             throw new BusinessException(ResultCode.FORBIDDEN, "无权操作此报告");
         }
+        return report;
     }
 }

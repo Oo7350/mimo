@@ -15,6 +15,8 @@ public class Report {
     private String type;       // DAILY / WEEKLY
     private LocalDate reportDate;
     private String content;
+    @TableField(select = false, updateStrategy = FieldStrategy.NEVER)
+    private String evidenceJson;
     private String status;     // DRAFT / SUBMITTED
     @TableField(fill = FieldFill.INSERT)
     private LocalDateTime createdAt;

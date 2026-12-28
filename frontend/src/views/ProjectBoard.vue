@@ -1297,7 +1297,7 @@ onMounted(async () => {
   /* 终态列的小标：告诉用户"拖进来就算完成"，多终态时也能一眼分开（12px 是版面探针的下限） */
   &__column-terminal {
     font-size: 12px; font-weight: 700; line-height: 1; padding: 3px 6px;
-    color: #059669; background: rgba(5, 150, 105, 0.1);
+    color: #086047; background: rgba(5, 150, 105, 0.1);
     border: 1px solid rgba(5, 150, 105, 0.28); border-radius: 6px;
   }
   /* 没接入工作流的小标（v2.22.28，BUG-203）：不是错误红，是"这里有个坑，点开看怎么补"的琥珀色 */

@@ -44,6 +44,9 @@ body .auth-form .auth-form__submit { background:var(--color-primary-solid);color
 #app .mimo-layout .mimo-sidebar { background:#083f40;border:0 }
 #app .mimo-layout .mimo-sidebar__menu .el-menu-item { color:#d2e6df;gap:2px; margin-bottom:3px }
 #app .mimo-layout .mimo-sidebar__menu .el-menu-item:hover { background:#154e4e;color:white }
+html[data-theme="dark"] #app .mimo-layout .mimo-sidebar__menu .el-menu-item.is-active { background:#205951!important;color:#fff0d7!important }
+html[data-theme="dark"] #app .el-button--danger.is-text:not(.is-disabled) { color:#ff9999 }
+html[data-theme="dark"] #app .board__column-terminal { color:#99f6cf; background:#164939 }
 #app .mimo-layout .mimo-sidebar__menu .el-menu-item.is-active { background:#fff0d7!important;color:#123d3c!important;box-shadow:inset 4px 0 #fb8b44 }
 #app .mimo-layout .mimo-sidebar .mimo-nav-label { color:#a6c9c0; font-size:12px; padding:18px 16px 8px }
 #app .mimo-layout .mimo-sidebar .mimo-nav-project { color:white; padding:12px 16px;border-bottom:1px dashed #49706b;margin-bottom:12px }
@@ -161,6 +164,7 @@ body .el-loading-spinner .circular {width:44px;height:44px;margin-top:-5px}
 #app .team-page .team-hero { background:#073f40; border-radius:14px }
 #app .team-page .team-hero__title {color:#fff2de}
 #app .team-page .team-hero .ripple-btn {background:#ffb47c;color:#36230f}
+html[data-theme="dark"] #app .team-page .team-hero .ripple-btn {background:#ea985b;color:#2a1c0d}
 #app .mimo-sidebar .mimo-icon {flex-shrink:0}
 #app .board .board__filters {display:flex;gap:12px;padding:14px;flex-wrap:wrap;justify-content:flex-start}
 #app .board .board__presets {margin-left:auto}
