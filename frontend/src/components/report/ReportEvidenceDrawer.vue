@@ -29,9 +29,10 @@
               <span>{{ topic.label }}<b>核对 {{ topic.issueIds.length }} 项 ↘</b></span>
               {{ topic.question }}
             </button>
-            <p v-if="retro.topics.length">同一工作项可能属于多个议题。点击议题查看依据。</p>
+            <p v-if="retro.topics.length">同一工作项可能属于多个议题。点击议题核对来源并创建改进任务。</p>
           </template>
         </section>
+        <ReportActions :report="report" :topic="source" @inspect="inspectTopic" />
         <div v-if="source" class="source" ref="sourceHeading" tabindex="-1">
           <strong>{{ source.label }} · {{ source.issueIds.length }} 项</strong>
           <el-button text type="primary" @click="choose('全部')">返回统计</el-button>
@@ -77,6 +78,7 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref } from 'vue'
+import ReportActions from './ReportActions.vue'
 import { generateRetro, getReportEvidence, type ReportEvidence, type ReportRetro, type RetroTopic } from '@/api/report'
 import { listIssueReviews, listIssueChangeRequests } from '@/api/issue-governance'
 import type { IssueReview, IssueChangeRequest } from '@/types/governance'

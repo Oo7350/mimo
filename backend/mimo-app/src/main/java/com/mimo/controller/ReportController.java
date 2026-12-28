@@ -9,6 +9,10 @@ import com.mimo.entity.Report;
 import com.mimo.mapper.ReportMapper;
 import com.mimo.service.ReportService;
 import com.mimo.service.ReportRetroService;
+import com.mimo.service.ReportActionService;
+import com.mimo.service.WebhookDispatcherService;
+import com.mimo.support.ConcurrentWriteRetry;
+import com.mimo.dto.IssueDTO;
 import com.mimo.service.ProjectAccessService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.core.Authentication;
@@ -23,6 +27,8 @@ import java.util.List;
 public class ReportController {
 
     private final ReportService reportService;
+    private final ReportActionService actionService;
+    private final WebhookDispatcherService webhookDispatcher;
     private final ReportRetroService retroService;
     private final ReportMapper reportMapper;
     private final ProjectAccessService projectAccessService;
@@ -83,6 +89,25 @@ public class ReportController {
         Report report = assertReportOwner(id, userId);
         projectAccessService.requireProject(report.getProjectId(), userId);
         return Result.success(retroService.generate(reportService.evidence(id), userId));
+    }
+
+    @GetMapping("/{id}/actions")
+    public Result<List<ReportActionService.Progress>> actions(@PathVariable Long id, Authentication auth) {
+        Long userId = getLongPrincipal(auth);
+        Report report = assertReportOwner(id, userId);
+        projectAccessService.requireProject(report.getProjectId(), userId);
+        return Result.success(actionService.list(report));
+    }
+
+    @PostMapping("/{id}/actions")
+    public Result<IssueDTO.IssueVO> createAction(@PathVariable Long id,
+            @Valid @RequestBody ReportActionService.Create input, Authentication auth) {
+        Long userId = getLongPrincipal(auth);
+        Report report = assertReportOwner(id, userId);
+        var project = projectAccessService.requireProject(report.getProjectId(), userId);
+        var task = ConcurrentWriteRetry.call("创建复盘改进任务", () -> actionService.create(report, input, userId));
+        webhookDispatcher.dispatch("ISSUE_CREATED", project.getId(), project.getTeamId(), task);
+        return Result.success(task);
     }
 
     @GetMapping("/stats/{projectId}")

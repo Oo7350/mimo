@@ -64,3 +64,36 @@ export interface ReportRetro {
 export function generateRetro(id: number) {
   return request.post<ReportRetro>(`/reports/${id}/retrospective`, null, { timeout: 65000 })
 }
+
+export interface ActionInput {
+  code: string
+  title: string
+  criterion: string
+  assigneeId?: number
+  sprintId?: number
+}
+
+export interface ActionProgress {
+  task: {
+    code: string
+    issueId?: number
+    issueKey?: string
+    title?: string
+    status?: string
+    assignee?: string
+    sprint?: string
+  }
+  label: string
+  issueIds: number[]
+  baselineDone: number
+  currentDone: number
+  unavailable: number
+}
+
+export function getReportActions(id: number) {
+  return request.get<ActionProgress[]>(`/reports/${id}/actions`)
+}
+
+export function createReportAction(id: number, input: ActionInput) {
+  return request.post<{ id: number; issueKey: string }>(`/reports/${id}/actions`, input)
+}

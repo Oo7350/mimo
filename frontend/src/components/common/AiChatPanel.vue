@@ -536,7 +536,8 @@ function renderMarkdown(text: string): string {
 <style scoped>
 .ai-chat-panel {
   position: fixed;
-  z-index: 9999;
+  /* 保持在导航之上、Element Plus 的模态遮罩之下，避免挡住抽屉操作。 */
+  z-index: 1900;
   user-select: none;
   -webkit-user-select: none;
   touch-action: none;

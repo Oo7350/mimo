@@ -39,7 +39,7 @@ public class ReportRetroService {
         }
     }
 
-    public Retro generate(JsonNode rows, Long userId) {
+    private Map<Group, List<Long>> groupSources(JsonNode rows) {
         Map<Group, List<Long>> sources = new EnumMap<>(Group.class);
         if (rows != null && rows.isArray()) for (JsonNode row : rows) {
             if (!row.path("id").isIntegralNumber()) continue;
@@ -56,6 +56,17 @@ public class ReportRetroService {
             if (done) groups.add(Group.DONE);
             for (Group g : groups) sources.computeIfAbsent(g, k -> new ArrayList<>()).add(row.get("id").asLong());
         }
+        return sources;
+    }
+
+    Map<String, Topic> topics(JsonNode rows) {
+        Map<String, Topic> topics = new LinkedHashMap<>();
+        groupSources(rows).forEach((g, ids) -> topics.put(g.name(), new Topic(g.name(), g.label, ids, g.question)));
+        return topics;
+    }
+
+    public Retro generate(JsonNode rows, Long userId) {
+        Map<Group, List<Long>> sources = groupSources(rows);
         if (sources.isEmpty()) return new Retro("EMPTY", "没有可核对的报告快照", null, null, List.of());
 
         // 不发送报告正文、标题、编号、用户信息或其他自由文本。
