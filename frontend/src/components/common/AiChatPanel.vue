@@ -11,9 +11,10 @@
       @mousedown="onTriggerMouseDown"
       @click="onTriggerClick"
       @touchstart="onTriggerTouchStart"
-      title="AI 助手 (可拖动)"
+      title="打开 Mimo AI 助手，可拖动"
+      aria-label="打开 Mimo AI 助手"
     >
-      <el-icon :size="22"><ChatDotRound /></el-icon>
+      <span class="ai-chat-panel__trigger-icon"><el-icon :size="22"><ChatDotRound /></el-icon></span>
       <span v-if="unreadCount > 0" class="ai-chat-panel__badge">{{ unreadCount }}</span>
     </button>
 
@@ -554,22 +555,66 @@ function renderMarkdown(text: string): string {
 
 /* 触发按钮 */
 .ai-chat-panel__trigger {
+  position: relative;
+  isolation: isolate;
   width: 52px;
   height: 52px;
   border-radius: 50%;
   border: none;
-  background: linear-gradient(135deg, #6366f1, #8b5cf6);
+  background: #006f68;
   color: white;
   cursor: pointer;
-  box-shadow: 0 4px 16px rgba(99,102,241,0.4);
+  box-shadow: 0 5px 18px rgba(0, 73, 69, 0.22);
   display: flex;
   align-items: center;
   justify-content: center;
-  transition: transform 0.2s, box-shadow 0.2s;
+  transition: transform 0.2s, box-shadow 0.2s, background 0.2s;
+}
+.ai-chat-panel__trigger::before {
+  content: '';
+  position: absolute;
+  inset: -5px;
+  border: 1px solid rgba(0, 111, 104, 0.35);
+  border-radius: 50%;
+  animation: chat-ring 4s ease-out infinite;
+  pointer-events: none;
+}
+.ai-chat-panel__trigger-icon {
+  display: grid;
+  place-items: center;
+  transition: transform 0.25s ease;
+  animation: chat-float 4s ease-in-out infinite;
 }
 .ai-chat-panel__trigger:hover {
-  transform: scale(1.08);
-  box-shadow: 0 6px 20px rgba(99,102,241,0.5);
+  transform: translateY(-3px) scale(1.05);
+  background: #005f59;
+  box-shadow: 0 9px 22px rgba(0, 73, 69, 0.28);
+}
+.ai-chat-panel__trigger:hover .ai-chat-panel__trigger-icon {
+  animation-play-state: paused;
+  transform: rotate(-10deg) scale(1.1);
+}
+.ai-chat-panel__trigger:focus-visible {
+  outline: 3px solid #f3a366;
+  outline-offset: 5px;
+}
+.ai-chat-panel.is-dragging .ai-chat-panel__trigger,
+.ai-chat-panel.is-dragging .ai-chat-panel__trigger::before,
+.ai-chat-panel.is-dragging .ai-chat-panel__trigger-icon {
+  animation: none;
+}
+@keyframes chat-float {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-4px); }
+}
+@keyframes chat-ring {
+  0%, 65%, 100% { opacity: 0; transform: scale(0.85); }
+  70% { opacity: 0.7; }
+  95% { opacity: 0; transform: scale(1.23); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ai-chat-panel__trigger-icon,
+  .ai-chat-panel__trigger::before { animation: none; }
 }
 .ai-chat-panel__badge {
   position: absolute;
@@ -598,6 +643,15 @@ function renderMarkdown(text: string): string {
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  transform-origin: bottom right;
+  animation: chat-open 260ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+@keyframes chat-open {
+  from { opacity: 0; transform: translateY(10px) scale(0.96); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ai-chat-panel__body { animation: none; }
 }
 
 /* 头部 */

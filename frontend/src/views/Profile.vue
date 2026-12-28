@@ -699,11 +699,14 @@ onMounted(fetchProfile)
     font-size: 13px;
     color: var(--text-secondary);
     margin: 0 0 12px;
+    overflow-wrap: anywhere;
   }
 
   &__badges {
     display: flex;
     justify-content: center;
+    align-items: center;
+    flex-wrap: wrap;
     gap: 8px;
     margin-bottom: 14px;
   }
@@ -714,13 +717,14 @@ onMounted(fetchProfile)
     padding-top: 12px;
     border-top: 1px solid var(--border-color-light);
   }
+}
 /* 迷你仪表盘 */
 .sidebar-dashboard {
   background: var(--bg-card);
   border: 1px solid var(--border-color);
   border-radius: var(--border-radius-lg);
   padding: 18px 16px;
-}
+
   &__title {
     font-size: 13px;
     font-weight: 700;

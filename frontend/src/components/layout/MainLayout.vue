@@ -39,7 +39,7 @@
             <el-icon :size="18"><Sunny v-if="appStore.darkMode" /><Moon v-else /></el-icon>
           </button>
         </el-tooltip>
-        <el-badge :value="unreadCount" :max="99" :hidden="unreadCount === 0">
+        <el-badge class="mimo-header__notification-badge" :value="unreadCount" :max="99" :hidden="unreadCount === 0">
           <button type="button" :aria-expanded="showNotifications" aria-label="查看通知" class="mimo-header__bell" @click="toggleNotifications">
             <el-icon :size="18"><Bell /></el-icon>
           </button>
@@ -567,6 +567,16 @@ watch(() => route.path, () => {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+}
+
+.mimo-header__notification-badge {
+  flex: none;
+
+  :deep(.el-badge__content.is-fixed) {
+    right: 4px;
+    top: 3px;
+    transform: translate(24%, -45%);
   }
 }
 
