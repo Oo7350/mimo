@@ -8,13 +8,13 @@
       v-if="!isOpen"
       class="ai-chat-panel__trigger"
       :style="{ cursor: isDragging ? 'grabbing' : 'grab' }"
-      @mousedown="onTriggerMouseDown"
+      @pointerdown="onTriggerPointerDown"
       @click="onTriggerClick"
-      @touchstart="onTriggerTouchStart"
+      @dragstart.prevent
       title="打开米递助手，可拖动"
       aria-label="打开米递助手"
     >
-      <span class="ai-chat-panel__trigger-icon"><img src="/midi.png" alt="" /></span>
+      <span class="ai-chat-panel__trigger-icon"><img src="/midi.png" alt="" draggable="false" /></span>
       <span v-if="unreadCount > 0" class="ai-chat-panel__badge">{{ unreadCount }}</span>
     </button>
 
@@ -245,8 +245,8 @@ function savePos() {
 function clampPos(p: PanelPos): PanelPos {
   const w = window.innerWidth
   const h = window.innerHeight
-  const W = isOpen.value ? 380 : 52
-  const H = isOpen.value ? 560 : 52
+  const W = isOpen.value ? 380 : 58
+  const H = isOpen.value ? 560 : 58
   return {
     right: Math.max(0, Math.min(p.right, w - W)),
     bottom: Math.max(0, Math.min(p.bottom, h - H)),
@@ -288,9 +288,10 @@ function beginDrag(clientX: number, clientY: number, pointerId?: number) {
   window.addEventListener('pointercancel', dragUpHandler)
 }
 
-function onTriggerMouseDown(e: MouseEvent) {
-  // 区分点击与拖动：mousedown 时记录，按 click 时检测是否移动过
-  beginDrag(e.clientX, e.clientY)
+function onTriggerPointerDown(e: PointerEvent) {
+  if (e.button !== 0) return
+  e.preventDefault()
+  beginDrag(e.clientX, e.clientY, e.pointerId)
 }
 
 function onTriggerClick(_e: MouseEvent) {
@@ -301,12 +302,6 @@ function onTriggerClick(_e: MouseEvent) {
   }
   isOpen.value = true
   isMinimized.value = false
-}
-
-function onTriggerTouchStart(e: TouchEvent) {
-  const t = e.touches[0]
-  if (!t) return
-  beginDrag(t.clientX, t.clientY)
 }
 
 function onHeaderMouseDown(e: MouseEvent) {

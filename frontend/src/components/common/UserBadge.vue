@@ -89,36 +89,8 @@ const badgeStyle = computed(() => {
   }
 
   &--l4 {
-    animation: badge-glow 2s ease-in-out infinite;
-    border: 1px solid rgba(255, 215, 0, 0.45);
-    position: relative;
-    overflow: visible;
-
-    &::before {
-      content: '';
-      position: absolute;
-      inset: -2px;
-      border-radius: 12px;
-      background: linear-gradient(45deg, transparent 30%, rgba(255,215,0,0.25), transparent 70%);
-      animation: rotate-border 3s linear infinite;
-      z-index: -1;
-    }
+    border: 1px solid rgba(153, 80, 25, 0.2);
+    box-shadow: inset 0 1px rgba(255, 255, 255, 0.32);
   }
-}
-
-@keyframes badge-glow {
-  0%, 100% {
-    filter: brightness(1);
-    transform: scale(1);
-  }
-  50% {
-    filter: brightness(1.18);
-    transform: scale(1.03);
-  }
-}
-
-@keyframes rotate-border {
-  from { transform: rotate(0deg); }
-  to { transform: rotate(360deg); }
 }
 </style>
