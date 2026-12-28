@@ -1,6 +1,8 @@
 package com.mimo.dto;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.annotation.JsonSetter;
+import java.util.HashSet;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -91,7 +93,31 @@ public class IssueDTO {
         private String foundVersion;
         private String fixedVersion;
         @JsonIgnore
-        private Set<String> clearFields = Set.of();
+        private Set<String> clearFields = new HashSet<>();
+
+        // Jackson only invokes setters for properties present in the update.
+        private void trackClear(String field, Object value) {
+            if (value == null) clearFields.add(field);
+            else clearFields.remove(field);
+        }
+
+        @JsonSetter
+        public void setAssigneeId(Long value) {
+            trackClear("assigneeId", value);
+            assigneeId = value;
+        }
+
+        @JsonSetter
+        public void setDueDate(LocalDate value) {
+            trackClear("dueDate", value);
+            dueDate = value;
+        }
+
+        @JsonSetter
+        public void setParentId(Long value) {
+            trackClear("parentId", value);
+            parentId = value;
+        }
     }
 
     @Data

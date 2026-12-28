@@ -691,11 +691,14 @@ function onCommentAdded(comment: any) {
 }
 
 async function fetchStories() {
-  if (!props.projectId) return
+  const projectId = props.projectId
+  if (!projectId) return
   try {
-    const res = await queryIssues({ projectId: props.projectId, type: 'STORY', size: 100 })
-    stories.value = res.data || []
-  } catch { stories.value = [] }
+    const res = await queryIssues({ projectId, type: 'STORY', size: 100 })
+    if (props.projectId === projectId) stories.value = res.data || []
+  } catch (error) {
+    if (!wasReported(error)) ElMessage.error("所属故事加载失败，请重新打开任务")
+  }
 }
 
 async function onFileChange(event: Event) {
@@ -842,6 +845,7 @@ watch(() => props.visible, async (v) => {
     aiPriority.value = null
     reviews.value = [] // 换工作项时先清空，别让上一条的验收状态影响「下一步」
     fetchMembers()
+    stories.value = []
     if (!isEdit.value) fetchStories()
     Object.assign(form, {
       id: null, title: "", type: "TASK", priority: "MEDIUM", status: "TODO",
@@ -855,7 +859,11 @@ watch(() => props.visible, async (v) => {
       expectedResult: "", actualResult: "",
       foundVersion: "", fixedVersion: "",
     })
-    if (isEdit.value) { await loadIssue(); fetchComments() }
+    if (isEdit.value) {
+      await loadIssue()
+      if (form.type === "TASK") fetchStories()
+      fetchComments()
+    }
   }
 })
 
@@ -971,6 +979,10 @@ function buildPayload() {
 
 async function saveEdit() {
   const data = buildPayload()
+  // 选择器清空后可能给出 undefined，序列化前保留用户主动取消的操作。
+  for (const key of ["assigneeId", "dueDate", "parentId"]) {
+    if (data[key] == null || data[key] === "") data[key] = loaded[key] == null ? loaded[key] : null
+  }
   // 只提交实际编辑的字段。空文本等表单默认值不能触发迭代内的需求变更审批。
   for (const key of Object.keys(data)) {
     if (key !== "id" && JSON.stringify(data[key]) === JSON.stringify(loaded[key])) delete data[key]

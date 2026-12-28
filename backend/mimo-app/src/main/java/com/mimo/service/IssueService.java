@@ -293,6 +293,8 @@ public class IssueService {
 
         Set<String> clearFields = request.getClearFields() == null
                 ? Collections.emptySet() : request.getClearFields();
+        if (clearFields.contains("assigneeId")) issue.setAssigneeId(null);
+        if (clearFields.contains("parentId")) issue.setParentId(null);
         if (clearFields.contains("description")) issue.setDescription(null);
         if (clearFields.contains("dueDate")) issue.setDueDate(null);
         if (clearFields.contains("storyPoints")) issue.setStoryPoints(null);
@@ -410,6 +412,8 @@ public class IssueService {
         }
         LambdaUpdateWrapper<Issue> update = new LambdaUpdateWrapper<Issue>()
                 .eq(Issue::getId, issue.getId());
+        if (clearFields.contains("assigneeId")) update.set(Issue::getAssigneeId, null);
+        if (clearFields.contains("parentId")) update.set(Issue::getParentId, null);
         if (clearFields.contains("description")) update.set(Issue::getDescription, null);
         if (clearFields.contains("dueDate")) update.set(Issue::getDueDate, null);
         if (clearFields.contains("storyPoints")) update.set(Issue::getStoryPoints, null);
@@ -432,6 +436,7 @@ public class IssueService {
         if (clearFields.contains("foundVersion")) update.set(Issue::getFoundVersion, null);
         if (clearFields.contains("fixedVersion")) update.set(Issue::getFixedVersion, null);
         issueMapper.update(issue, update);
+        RowCaches.invalidateAll();
     }
 
     private boolean requiresChangeApproval(Issue issue) {
@@ -443,6 +448,7 @@ public class IssueService {
                 || changed(request.getDescription(), issue.getDescription())
                 || changed(request.getPriority(), issue.getPriority())
                 || changed(request.getDueDate(), issue.getDueDate())
+                || (issue.getDueDate() != null && request.getClearFields().contains("dueDate"))
                 || changed(request.getStoryPoints(), issue.getStoryPoints())
                 || changed(request.getSprintId(), issue.getSprintId())
                 || changed(request.getPlanStartDate(), issue.getPlanStartDate())
