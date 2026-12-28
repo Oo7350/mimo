@@ -24,6 +24,7 @@ declare module 'vue' {
     CommandPalette: typeof import('./components/common/CommandPalette.vue')['default']
     CommentSection: typeof import('./components/issue/shared/CommentSection.vue')['default']
     CountUp: typeof import('./components/common/CountUp.vue')['default']
+    DeliveryScene: typeof import('./components/layout/DeliveryScene.vue')['default']
     ElAlert: typeof import('element-plus/es')['ElAlert']
     ElAside: typeof import('element-plus/es')['ElAside']
     ElAvatar: typeof import('element-plus/es')['ElAvatar']

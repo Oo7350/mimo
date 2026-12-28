@@ -35,7 +35,6 @@ body .el-button:not(.is-link,.is-text,.is-circle),body .ripple-btn { border-radi
 body .el-button:active:not(:disabled) { transform:translateY(1px) }
 body :is(button,a,[tabindex]):focus-visible { outline:2px solid var(--color-primary);outline-offset:3px }
 body .auth-form__title { font-size:32px;letter-spacing:-1px }
-body .auth-form__title:before { content:"";display:block;width:34px;height:5px;background:#ee8745;margin-bottom:20px }
 body .auth-form .el-input__wrapper { min-height:44px;background:var(--bg-subtle);border-radius:9px }
 body .auth-form .auth-form__submit { background:var(--color-primary-solid);color:white }
 #app .mimo-layout .mimo-header { background:var(--bg-card);border-color:var(--border-color);padding-inline:20px }
