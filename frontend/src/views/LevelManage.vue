@@ -41,7 +41,7 @@
         <ul class="level-card__perms">
           <li v-for="(perm, pi) in item.permissions" :key="pi" class="level-card__perm">
             <el-icon><component :is="perm.icon || 'CircleCheck'" /></el-icon>
-            {{ perm.text }}
+            <span class="level-card__perm-text">{{ perm.text }}</span>
             <span v-if="perm.tag" class="level-card__perm-tag" :style="{ background: perm.tagColor }">{{ perm.tag }}</span>
           </li>
         </ul>
@@ -246,12 +246,13 @@ onMounted(fetchData)
 /* ===== 等级权限卡片 ===== */
 .level-cards {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
   gap: 16px;
   margin-bottom: 32px;
 }
 
 .level-card {
+  min-width: 0;
   background: var(--bg-card);
   border: 1px solid var(--border-color);
   border-radius: var(--border-radius-lg);
@@ -300,6 +301,7 @@ onMounted(fetchData)
   &__title-group {
     display: flex;
     flex-direction: column;
+    min-width: 0;
   }
 
   &__name {
@@ -308,6 +310,7 @@ onMounted(fetchData)
     letter-spacing: -0.3px;
     margin: 0;
     line-height: 1.2;
+    white-space: nowrap;
   }
 
   &__code {
@@ -342,6 +345,8 @@ onMounted(fetchData)
     color: var(--text-primary);
     line-height: 1.35;
 
+    &-text { min-width: 0; overflow-wrap: anywhere; }
+
     .el-icon {
       font-size: 14px;
       flex-shrink: 0;
@@ -358,13 +363,14 @@ onMounted(fetchData)
     margin-left: auto;
     white-space: nowrap;
   }
+}
 /* ===== 用户区域 ===== */
 .user-section {
   background: var(--bg-card);
   border: 1px solid var(--border-color);
   border-radius: var(--border-radius-lg);
   overflow: hidden;
-}
+
   &__header {
     display: flex;
     align-items: center;
@@ -463,12 +469,7 @@ onMounted(fetchData)
   }
 }
 
-/* 响应式：小屏幕时卡片改为 2 列 */
-@media (max-width: 900px) {
-  .level-cards {
-    grid-template-columns: repeat(2, 1fr);
-  }
-}
+/* 窄屏保持单列，表格可横向滚动 */
 @media (max-width: 600px) {
   .level-cards {
     grid-template-columns: 1fr;

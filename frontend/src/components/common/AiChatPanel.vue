@@ -11,10 +11,10 @@
       @mousedown="onTriggerMouseDown"
       @click="onTriggerClick"
       @touchstart="onTriggerTouchStart"
-      title="打开 Mimo AI 助手，可拖动"
-      aria-label="打开 Mimo AI 助手"
+      title="打开米递助手，可拖动"
+      aria-label="打开米递助手"
     >
-      <span class="ai-chat-panel__trigger-icon"><el-icon :size="22"><ChatDotRound /></el-icon></span>
+      <span class="ai-chat-panel__trigger-icon"><img src="/midi.png" alt="" /></span>
       <span v-if="unreadCount > 0" class="ai-chat-panel__badge">{{ unreadCount }}</span>
     </button>
 
@@ -28,7 +28,7 @@
         @touchstart="onHeaderTouchStart"
       >
         <div class="ai-chat-panel__header-left">
-          <span class="ai-chat-panel__title">Mimo AI</span>
+          <span class="ai-chat-panel__title">米递助手</span>
           <el-tag size="small" effect="plain" type="primary">{{ providerName }}</el-tag>
         </div>
         <div class="ai-chat-panel__header-actions">
@@ -86,8 +86,8 @@
       <!-- 消息列表 -->
       <div v-else ref="messagesRef" class="ai-chat-panel__messages">
         <div v-if="messages.length === 0" class="ai-chat-panel__welcome">
-          <div class="ai-chat-panel__avatar">AI</div>
-          <p>你好！我是 Mimo AI 助手，可以帮你：</p>
+          <div class="ai-chat-panel__avatar"><img src="/midi.png" alt="" /></div>
+          <p>你好，我是米递。可以帮你：</p>
           <ul>
             <li>分析项目问题</li>
             <li>查询任务状态</li>
@@ -102,7 +102,7 @@
             :key="i"
             :class="['ai-chat-panel__msg', `ai-chat-panel__msg--${msg.role}`]"
           >
-            <div v-if="msg.role === 'assistant'" class="ai-chat-panel__msg-avatar">AI</div>
+            <div v-if="msg.role === 'assistant'" class="ai-chat-panel__msg-avatar"><img src="/midi.png" alt="米递" /></div>
             <div class="ai-chat-panel__msg-bubble">
               <div v-if="msg.loading" class="ai-chat-panel__typing">
                 <span></span><span></span><span></span>
@@ -557,14 +557,14 @@ function renderMarkdown(text: string): string {
 .ai-chat-panel__trigger {
   position: relative;
   isolation: isolate;
-  width: 52px;
-  height: 52px;
+  width: 58px;
+  height: 58px;
   border-radius: 50%;
   border: none;
-  background: #006f68;
+  background: transparent;
   color: white;
   cursor: pointer;
-  box-shadow: 0 5px 18px rgba(0, 73, 69, 0.22);
+  box-shadow: 0 6px 20px rgba(0, 73, 69, 0.22);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -574,7 +574,7 @@ function renderMarkdown(text: string): string {
   content: '';
   position: absolute;
   inset: -5px;
-  border: 1px solid rgba(0, 111, 104, 0.35);
+  border: 1px solid rgba(244, 133, 63, 0.55);
   border-radius: 50%;
   animation: chat-ring 4s ease-out infinite;
   pointer-events: none;
@@ -584,10 +584,11 @@ function renderMarkdown(text: string): string {
   place-items: center;
   transition: transform 0.25s ease;
   animation: chat-float 4s ease-in-out infinite;
+
+  img { display: block; width: 58px; height: 58px; border-radius: 50%; object-fit: cover; }
 }
 .ai-chat-panel__trigger:hover {
   transform: translateY(-3px) scale(1.05);
-  background: #005f59;
   box-shadow: 0 9px 22px rgba(0, 73, 69, 0.28);
 }
 .ai-chat-panel__trigger:hover .ai-chat-panel__trigger-icon {
@@ -835,6 +836,8 @@ function renderMarkdown(text: string): string {
   font-size: 12px;
   font-weight: 700;
   flex-shrink: 0;
+
+  img { width: 100%; height: 100%; border-radius: 50%; object-fit: cover; }
 }
 
 /* v2.22.8：欢迎卡片里的那个 "AI" 头像一直没有样式（静态体检报出来的），
@@ -849,13 +852,15 @@ function renderMarkdown(text: string): string {
   font-size: 14px;
   font-weight: 700;
   color: #fff;
-  background: linear-gradient(135deg, #6366f1, #8b5cf6);
-  box-shadow: 0 4px 12px rgba(99, 102, 241, 0.28);
+  background: #006f68;
+  box-shadow: 0 4px 12px rgba(0, 73, 69, 0.2);
   margin-bottom: var(--space-2);
   flex-shrink: 0;
+
+  img { width: 100%; height: 100%; border-radius: 50%; object-fit: cover; }
 }
 .ai-chat-panel__msg--assistant .ai-chat-panel__msg-avatar {
-  background: linear-gradient(135deg, #6366f1, #8b5cf6);
+  background: #006f68;
   color: white;
 }
 .ai-chat-panel__msg--user .ai-chat-panel__msg-avatar {
