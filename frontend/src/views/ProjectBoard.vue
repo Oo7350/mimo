@@ -554,7 +554,7 @@ watch(showCreateIssue, (open) => {
 })
 const showAiCreator = ref(false)
 const showEditIssue = ref(false)
-const initialTab = ref<'basic' | 'reviews' | 'governance'>('basic')
+const initialTab = ref<'basic' | 'reviews' | 'governance' | 'comments'>('basic')
 watch([showCreateIssue, showEditIssue], ([creating, editing]) => {
   if (creating || editing) abortTourOnNavigate()
 })
@@ -1168,7 +1168,7 @@ function checkDeeplink() {
   const q = route.query.issue
   if (q) {
     const tab = route.query.tab
-    initialTab.value = tab === 'governance' || tab === 'reviews' ? tab : 'basic'
+    initialTab.value = tab === 'governance' || tab === 'reviews' || tab === 'comments' ? tab : 'basic'
     editingIssueId.value = Number(q)
     showEditIssue.value = true
   }

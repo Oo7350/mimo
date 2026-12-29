@@ -101,7 +101,7 @@ export const BUG_TRANSITIONS: Record<BugStatus, BugStatus[]> = {
  */
 export function formatRelativeTime(dateStr: string): string {
   if (!dateStr) return ''
-  const date = new Date(dateStr.replace(/-/g, '/'))
+  const date = new Date(dateStr.replace(/^(\d{4}-\d{2}-\d{2}) /, '$1T'))
   if (isNaN(date.getTime())) return dateStr
   const now = new Date()
   const diff = now.getTime() - date.getTime()

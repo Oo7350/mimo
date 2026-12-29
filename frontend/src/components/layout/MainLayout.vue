@@ -44,11 +44,24 @@
             <el-icon :size="18"><Bell /></el-icon>
           </button>
         </el-badge>
-        <div v-if="showNotifications" class="notification-dropdown" @click.stop>
+        <div v-if="showNotifications" class="notification-dropdown" @click.stop @keydown.esc="showNotifications = false">
           <div class="notification-dropdown__header">
-            <span>通知</span>
-            <el-button v-if="unreadCount > 0" text size="small" @click="handleMarkAllRead">
+            <span>通知 <small>{{ unreadCount }} 未读</small></span>
+            <el-button v-if="unreadCount > 0" text size="small" :disabled="marking" @click="markEveryNotification">
               全部已读
+            </el-button>
+          </div>
+          <div class="notif-filters">
+            <button v-for="group in groups" :key="group" type="button" :aria-pressed="group === category"
+              @click="category = group">{{ group }}</button>
+          </div>
+          <div class="notif-tools">
+            <el-checkbox v-model="unreadOnly" :disabled="marking">只看未读</el-checkbox>
+            <el-button v-if="shownUnread.length" link type="primary" :disabled="marking" @click="toggleSelection">
+              {{ allSelected ? '取消全选' : '全选未读' }}
+            </el-button>
+            <el-button size="small" :disabled="!selected.length || marking" @click="handleMarkSelected([...selected])">
+              标为已读{{ selected.length ? ' (' + selected.length + ')' : '' }}
             </el-button>
           </div>
           <div v-if="notifLoading" class="notification-dropdown__empty">
@@ -62,18 +75,25 @@
           </div>
           <div v-else class="notification-dropdown__list">
             <div
-              v-for="n in notifications"
+              v-for="n in visibleNotifications"
               :key="n.id"
               :class="['notif-item', { 'notif-item--unread': !n.isRead }]"
               @click="handleNotifClick(n)"
             >
-              <div class="notif-item__dot" v-if="!n.isRead" />
-              <div class="notif-item__content">
+              <span v-if="!n.isRead" class="notif-select" @click.stop>
+                <input type="checkbox" :aria-label="'选择通知 ' + n.title" v-model="selected" :value="n.id" :disabled="marking" />
+              </span>
+              <div class="notif-item__content" role="button" tabindex="0"
+                @keydown.enter.prevent="handleNotifClick(n)" @keydown.space.prevent="handleNotifClick(n)">
                 <div class="notif-item__title">{{ n.title }}</div>
                 <div class="notif-item__text">{{ n.content }}</div>
-                <div class="notif-item__time">{{ formatRelativeTime(n.createdAt) }}</div>
+                <div class="notif-item__time">{{ notificationGroup(n) }} · {{ formatRelativeTime(n.createdAt) }}</div>
               </div>
+              <el-button v-if="!n.isRead" link size="small" :disabled="marking" @click.stop="handleMarkRead(n.id)">标已读</el-button>
             </div>
+            <div v-if="!visibleNotifications.length" class="notification-dropdown__empty">已加载的通知中没有匹配项</div>
+            <el-button v-if="notifications.length >= notificationLimit && notificationLimit < 200" class="notif-more"
+              text type="primary" :disabled="marking" @click="loadMore">加载更多通知</el-button>
           </div>
         </div>
         <el-dropdown trigger="click" @command="handleCommand">
@@ -185,7 +205,8 @@ const router = useRouter()
 const userStore = useUserStore()
 const appStore = useAppStore()
 const { startTour, maybeAutoTour } = useTour()
-const { unreadCount, notifications, loading: notifLoading, failed: notifFailed, fetchNotifications, handleMarkRead, handleMarkAllRead } = useNotifications()
+const { unreadCount, notifications, loading: notifLoading, failed: notifFailed, fetchNotifications, handleMarkRead,
+  handleMarkAllRead, marking, handleMarkSelected, limit: notificationLimit, loadMore } = useNotifications()
 const { connect: wsConnect, disconnect: wsDisconnect } = useWebSocket()
 const { open: openCommandPalette } = useCommandPalette()
 
@@ -328,30 +349,63 @@ const activeMenu = computed(() => {
 
 const showNotifications = ref(false)
 
+const groups = ['全部', '任务', '审批', '验收', '提及', '其他']
+const category = ref('全部')
+const unreadOnly = ref(false)
+const selected = ref<number[]>([])
+function notificationGroup(n: any) {
+  if (n.type === 'MENTION') return '提及'
+  if (n.type?.startsWith('TASK_REVIEW_')) return '验收'
+  if (n.relatedType === 'APPROVAL_REQUEST' || n.type?.startsWith('ISSUE_CHANGE_')) return '审批'
+  return n.relatedType === 'ISSUE' ? '任务' : '其他'
+}
+const visibleNotifications = computed(() => notifications.value.filter(n =>
+  (!unreadOnly.value || !n.isRead) && (category.value === '全部' || category.value === notificationGroup(n))))
+const shownUnread = computed<number[]>(() => visibleNotifications.value.filter(n => !n.isRead).map(n => n.id))
+const allSelected = computed(() => shownUnread.value.length > 0 && shownUnread.value.every(id => selected.value.includes(id)))
+function toggleSelection() {
+  selected.value = allSelected.value ? [] : [...shownUnread.value]
+}
+watch(shownUnread, ids => { selected.value = selected.value.filter(id => ids.includes(id)) })
+watch(showNotifications, open => {
+  if (!open) selected.value = []
+})
+watch(() => userStore.userInfo?.id, () => {
+  showNotifications.value = false
+  category.value = '全部'
+  unreadOnly.value = false
+})
+async function markEveryNotification() {
+  const account = userStore.userInfo?.id
+  try {
+    await ElMessageBox.confirm('包括未加载和已筛除的通知，全部标为已读？', '全部已读', {
+      confirmButtonText: '全部已读', cancelButtonText: '取消',
+    })
+  } catch { return }
+  if (userStore.userInfo?.id === account) await handleMarkAllRead()
+}
+
 async function toggleNotifications() {
   showNotifications.value = !showNotifications.value
   if (showNotifications.value) await fetchNotifications()
 }
 
 async function handleNotifClick(n: any) {
+  if (marking.value) return
+  const id = n.relatedId
+  const account = userStore.userInfo?.id
   if (!n.isRead) await handleMarkRead(n.id)
+  if (account !== userStore.userInfo?.id) return
   showNotifications.value = false
-  const relatedId = n.relatedId
-  if (!relatedId) {
-    router.push('/')
-    return
+  if (id && n.relatedType === 'ISSUE') {
+    const group = notificationGroup(n)
+    const tab = group === '审批' ? 'governance' : group === '验收' ? 'reviews' : group === '提及' ? 'comments' : undefined
+    return router.push({ path: `/issues/${id}`, query: { tab } })
   }
-  // 工作项类通知统一走 /issues/:id 落地页 —— 和邮件里的链接是同一个入口，
-  // 免得同一件事在两个地方有两种行为（以前这里只认 ISSUE，审批类通知点了直接回工作台）。
-  if (n.relatedType === 'ISSUE') {
-    router.push(`/issues/${relatedId}`)
-    return
-  }
-  if (n.relatedType === 'APPROVAL_REQUEST') {
-    router.push(`/admin/approvals?id=${relatedId}`)
-    return
-  }
-  router.push('/')
+  if (id && n.relatedType === 'APPROVAL_REQUEST') return router.push(`/admin/approvals?id=${id}`)
+  if (id && n.relatedType === 'PROJECT') return router.push(`/projects/${id}`)
+  if (id && n.relatedType === 'TEAM') return router.push(`/teams/${id}`)
+  await ElMessageBox.alert(n.content || n.title, n.title, { confirmButtonText: '关闭' }).catch(() => {})
 }
 const myProjects = ref<ProjectVO[]>([])
 
@@ -444,6 +498,8 @@ async function checkApprovalNotifications() {
     position: 'bottom-left',
     onClick: () => {
       reminder.close()
+      category.value = '审批'
+      unreadOnly.value = true
       showNotifications.value = true
       fetchNotifications()
     },
@@ -470,7 +526,7 @@ watch(() => route.path, () => {
   backdrop-filter: blur(24px) saturate(1.8);
   -webkit-backdrop-filter: blur(24px) saturate(1.8);
   border-bottom: 1px solid rgba(0, 0, 0, 0.06);
-  z-index: 100;
+  z-index: 1999;
   position: sticky;
   top: 0;
   transition: background 0.3s ease;
@@ -774,7 +830,11 @@ watch(() => route.path, () => {
   position: absolute;
   top: 52px;
   right: 60px;
-  width: 380px;
+  width: min(430px, calc(100vw - 16px));
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100dvh - 78px);
+  @media (max-width: 680px) { position: fixed; right: 8px; top: 62px; }
   background: var(--bg-card);
   border: 1px solid var(--border-color);
   border-radius: var(--border-radius-lg);
@@ -811,7 +871,21 @@ watch(() => route.path, () => {
   }
 }
 
+.notif-filters, .notif-tools {
+  display:flex; align-items:center; flex-wrap:wrap; gap:6px; padding:8px 14px;
+}
+.notif-filters button {
+  border:0; background:transparent; color:var(--text-secondary); font:inherit;
+  font-size:13px; padding:6px 8px; border-radius:8px; cursor:pointer;
+  &[aria-pressed="true"] { background:var(--color-primary); color:var(--bg-card); }
+}
+.notif-tools { padding-top:0; border-bottom:1px solid var(--border-color); }
+.notif-tools .el-checkbox { margin-right:auto; }
+.notif-tools .el-button { margin:0; }
+.notif-select input { width:16px; height:16px; accent-color:var(--color-primary); cursor:pointer; }
+.notif-more { width:100%; }
 .notif-item {
+  overflow-wrap:anywhere;
   display: flex;
   padding: 14px 20px;
   cursor: pointer;
@@ -824,15 +898,6 @@ watch(() => route.path, () => {
 
   &--unread {
     background: var(--bg-subtle);
-  }
-
-  &__dot {
-    width: 7px;
-    height: 7px;
-    border-radius: 50%;
-    background: var(--color-primary);
-    margin-top: 7px;
-    flex-shrink: 0;
   }
 
   &__content {

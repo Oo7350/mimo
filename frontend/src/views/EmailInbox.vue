@@ -6,8 +6,8 @@
         <el-select
           v-model="selectedAccountId"
           placeholder="选择邮箱账户"
-          style="width: 260px"
-          @change="reload"
+          class="account-picker"
+          @change="switchAccount"
         >
           <el-option
             v-for="a in accounts"
@@ -30,9 +30,16 @@
       </div>
     </div>
 
-    <PageHint>绑定邮箱后在这里直接读信，不用切到外部邮箱。想发通知，去「邮箱绑定」配置好 SMTP 即可。</PageHint>
+    <PageHint>只读查看最近的邮件。搜索和筛选仅针对已加载的邮件，阅读不会修改邮箱的已读状态。</PageHint>
 
-    <el-empty v-if="!loading && !currentAccount" description="尚未绑定任何邮箱，请先去「邮箱绑定」页绑定" >
+    <el-skeleton v-if="accountsLoading" :rows="4" animated />
+    <el-alert v-else-if="accountsFailed" type="error" :closable="false">
+      邮箱账户加载失败 <el-button type="primary" link @click="loadAccounts">重试</el-button>
+    </el-alert>
+    <el-alert v-else-if="listFailed" type="error" :closable="false">
+      收件箱加载失败 <el-button type="primary" link @click="reload">重试</el-button>
+    </el-alert>
+    <el-empty v-else-if="!accounts.length" description="尚未绑定任何邮箱，请先去「邮箱绑定」页绑定" >
       <el-button type="primary" @click="goBind">前往绑定</el-button>
     </el-empty>
 
@@ -40,11 +47,21 @@
       <el-empty description="收件箱为空" />
     </div>
 
-    <div v-else v-loading="loading" class="inbox-body">
+    <div v-else v-loading="loading" class="inbox-body" :class="{'reading':selectedSeq !== null}">
       <!-- 邮件列表 -->
       <div class="mail-list">
-        <div
-          v-for="m in messages"
+        <div class="mail-tools">
+          <el-input v-model="keyword" placeholder="搜索发件人、主题或摘要" clearable />
+          <div>
+            <el-checkbox v-model="unreadOnly">只看未读</el-checkbox>
+            <span>{{ filtered.length }} / {{ messages.length }} 封</span>
+          </div>
+        </div>
+        <el-empty v-if="!loading && !filtered.length" description="没有匹配的邮件" :image-size="60">
+          <el-button text type="primary" @click="clearFilters">清空筛选</el-button>
+        </el-empty>
+        <button type="button"
+          v-for="m in filtered"
           :key="m.messageSeq"
           class="mail-item"
           :class="{ 'mail-item--unread': !m.seen, 'mail-item--active': selectedSeq === m.messageSeq }"
@@ -56,12 +73,17 @@
           </div>
           <div class="mail-item__subject">{{ m.subject || '(无主题)' }}</div>
           <div v-if="m.snippet" class="mail-item__snippet">{{ m.snippet }}</div>
-        </div>
+        </button>
       </div>
 
       <!-- 邮件详情 -->
-      <div class="mail-detail">
-        <el-empty v-if="!detail" description="点击左侧邮件查看详情" />
+      <div class="mail-detail" ref="reader">
+        <el-button class="mail-back" text type="primary" @click="clearDetail">返回邮件列表</el-button>
+        <el-skeleton v-if="detailLoading" :rows="4" animated />
+        <el-alert v-else-if="detailFailed" type="error" :closable="false">
+          邮件正文加载失败 <el-button type="primary" link @click="retryDetail">重试</el-button>
+        </el-alert>
+        <el-empty v-else-if="!detail" description="点击左侧邮件查看详情" />
         <div v-else>
           <h3 class="mail-detail__subject">{{ detail.subject || '(无主题)' }}</h3>
           <div class="mail-detail__meta">
@@ -101,58 +123,113 @@ const route = useRoute()
 const router = useRouter()
 const accounts = ref<EmailAccountVO[]>([])
 const selectedAccountId = ref<number | undefined>(undefined)
-const currentAccount = ref<EmailAccountVO | undefined>(undefined)
 const messages = ref<MailSummaryVO[]>([])
 const detail = ref<MailDetailVO | null>(null)
 const selectedSeq = ref<number | null>(null)
 const loading = ref(false)
 const limit = ref(20)
 
+const accountsLoading = ref(true)
+const accountsFailed = ref(false)
+const listFailed = ref(false)
+const detailFailed = ref(false)
+const detailLoading = ref(false)
+const keyword = ref('')
+const unreadOnly = ref(false)
+const reader = ref<HTMLElement>()
+let listVersion = 0
+let detailVersion = 0
+
+const filtered = computed(() => {
+  const term = keyword.value.trim().toLowerCase()
+  return messages.value.filter(m => (!unreadOnly.value || !m.seen) &&
+    (!term || [m.from, m.fromPersonal, m.subject, m.snippet].some(s => s?.toLowerCase().includes(term))))
+})
+
+function clearFilters() {
+  keyword.value = ''
+  unreadOnly.value = false
+}
+
+function clearDetail() {
+  detailVersion++
+  selectedSeq.value = null
+  detail.value = null
+  detailFailed.value = detailLoading.value = false
+}
+
+watch(filtered, list => {
+  if (selectedSeq.value !== null && !list.some(m => m.messageSeq === selectedSeq.value)) clearDetail()
+})
+
 async function loadAccounts() {
+  accountsLoading.value = true
+  accountsFailed.value = false
   try {
     const res = await listEmailAccounts()
     accounts.value = res.data || []
-    if (accounts.value.length === 0) return
-    const fromQuery = route.query.accountId
-    const defaultAcc = accounts.value.find(a => a.isDefault === 1) || accounts.value[0]
-    if (fromQuery) {
-      const matched = accounts.value.find(a => a.id === Number(fromQuery)
-      )
-      selectedAccountId.value = matched ? matched.id : defaultAcc.id
-    } else {
-      selectedAccountId.value = defaultAcc.id
-    }
+    if (!accounts.value.length) return
+    const selected = accounts.value.find(a => a.id === Number(route.query.accountId))
+    selectedAccountId.value = (selected || accounts.value.find(a => a.isDefault === 1) || accounts.value[0]).id
+    void reload()
   } catch (e: any) {
-    if (!wasReported(e)) ElMessage.error('加载邮箱账户失败：' + (e?.message || ''))
-  }
+    accountsFailed.value = true
+    if (!wasReported(e)) ElMessage.error(e?.message || '加载邮箱账户失败')
+  } finally { accountsLoading.value = false }
+}
+
+function switchAccount() {
+  clearFilters()
+  void reload()
 }
 
 async function reload() {
-  if (!selectedAccountId.value) return
-  detail.value = null
-  selectedSeq.value = null
+  const id = selectedAccountId.value
+  if (!id) return
+  const version = ++listVersion
+  clearDetail()
+  messages.value = []
+  listFailed.value = false
   loading.value = true
   try {
-    const res = await getInbox(selectedAccountId.value, limit.value)
-    currentAccount.value = res.data?.account
-    messages.value = res.data?.messages || []
+    const res = await getInbox(id, limit.value || 20)
+    if (version === listVersion) messages.value = res.data?.messages || []
   } catch (e: any) {
-    if (!wasReported(e)) ElMessage.error('拉取收件箱失败：' + (e?.message || ''))
-    messages.value = []
+    if (version !== listVersion) return
+    listFailed.value = true
+    if (!wasReported(e)) ElMessage.error(e?.message || '拉取收件箱失败')
   } finally {
-    loading.value = false
+    if (version === listVersion) loading.value = false
   }
 }
 
 async function loadDetail(m: MailSummaryVO) {
-  if (!selectedAccountId.value) return
+  const id = selectedAccountId.value
+  if (!id) return
+  const version = ++detailVersion
   selectedSeq.value = m.messageSeq
+  detail.value = null
+  detailFailed.value = false
+  detailLoading.value = true
+  if (reader.value) reader.value.scrollTop = 0
   try {
-    const res = await getMailDetail(selectedAccountId.value, m.messageSeq)
-    detail.value = res.data
+    const res = await getMailDetail(id, m.messageSeq)
+    if (version === detailVersion) {
+      detail.value = res.data
+      detailFailed.value = !res.data
+    }
   } catch (e: any) {
-    if (!wasReported(e)) ElMessage.error('加载邮件详情失败：' + (e?.message || ''))
+    if (version !== detailVersion) return
+    detailFailed.value = true
+    if (!wasReported(e)) ElMessage.error(e?.message || '加载邮件详情失败')
+  } finally {
+    if (version === detailVersion) detailLoading.value = false
   }
+}
+
+function retryDetail() {
+  const item = messages.value.find(m => m.messageSeq === selectedSeq.value)
+  if (item) void loadDetail(item)
 }
 
 function goBind() {
@@ -187,24 +264,28 @@ const sanitizedHtml = computed(() => sanitizeHtml(detail.value?.htmlBody || ''))
 watch(() => route.query.accountId, async (v) => {
   if (v && typeof v === 'string') {
     const matched = accounts.value.find(a => a.id === Number(v))
-    if (matched) {
+    if (matched && matched.id !== selectedAccountId.value) {
       selectedAccountId.value = matched.id
-      await reload()
+      switchAccount()
     }
   }
 })
 
-onMounted(async () => {
-  await loadAccounts()
-  if (selectedAccountId.value) await reload()
-})
+onMounted(loadAccounts)
 </script>
 
 <style scoped>
+.account-picker { width: 260px; max-width: 100%; }
+.mail-tools { position: sticky; top: 0; padding: 8px 0; background: var(--bg-page); z-index: 1; }
+.mail-tools > div:last-child { display:flex; align-items:center; justify-content:space-between; font-size:12px; color:var(--text-secondary); }
+.mail-back { display:none; }
+.mail-detail { min-width:0; overflow-wrap:anywhere; }
+.mail-item { width:100%; display:block; text-align:left; background:var(--bg-card); }
+
 .inbox-page { padding: 24px; max-width: 1280px; margin: 0 auto; height: calc(100vh - 60px); display: flex; flex-direction: column; }
 .inbox-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; gap: 12px; flex-wrap: wrap; }
 .inbox-header h2 { margin: 0; }
-.inbox-header__actions { display: flex; gap: 8px; align-items: center; }
+.inbox-header__actions { display: flex; flex-wrap:wrap; min-width:0; gap: 8px; align-items: center; }
 .inbox-body { flex: 1; display: flex; gap: 12px; overflow: hidden; }
 .mail-list { width: 360px; overflow-y: auto; border-right: 1px solid var(--el-border-color-lighter); padding-right: 8px; }
 .mail-item { padding: 12px; border-radius: 6px; cursor: pointer; border: 1px solid transparent; margin-bottom: 6px; }
@@ -224,4 +305,12 @@ onMounted(async () => {
 .mail-detail__html { line-height: 1.7; font-size: 14px; }
 .mail-detail__html :deep(img) { max-width: 100%; }
 .empty-tip { flex: 1; display: flex; align-items: center; justify-content: center; }
+@media (max-width: 960px) {
+  .inbox-page { padding: 0; height: calc(100dvh - 100px); }
+  .inbox-header { margin-bottom:8px; }
+  .account-picker { width:100%; }
+  .mail-list { width:100%; padding-right:0; border:0; }
+  .inbox-body.reading .mail-list, .inbox-body:not(.reading) .mail-detail { display:none; }
+  .mail-back { display:inline-flex; margin-bottom:12px; }
+}
 </style>

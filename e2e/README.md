@@ -1,5 +1,9 @@
 # Mimo 端到端用例（核心链路）
 
+## 通知与收件箱
+
+使用 dashboard-shortcuts.mjs 相同的演示账号、环境变量和可访问的故事工作项，运行 `node e2e/inbox-notifications.mjs`。脚本在 Chromium 中拦截通知与邮件请求，验证分类批量标记、部分失败重试、全部已读确认与取消、工作项页签定位、邮件搜索、慢响应、空列表及手机阅读。登录和工作项详情依赖本地服务。
+
 ## 工作台审阅与审批管理
 
 以 dashboard-shortcuts.mjs 的演示管理员及相同环境变量运行 `node e2e/pending-decisions.mjs`。脚本为工作台注入同号变更和验收记录，模拟影响分析失败、无权限、版本冲突及审批成功。在浏览器内拦截写入，核对请求类型、次数、打回理由和处理后刷新。另用 `node e2e/dashboard-shortcuts.mjs` 只读查看本地首条待处理事项及其完整详情。

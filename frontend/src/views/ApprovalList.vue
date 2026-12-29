@@ -187,6 +187,14 @@ const highlightId = ref<number | null>(
   route.query.id ? Number(route.query.id) || null : null
 )
 
+watch(() => route.query.id, value => {
+  highlightId.value = Number(value) || null
+  keyword.value = ''
+  if (!highlightId.value) return
+  if (activeTab.value === 'pending' && isManager.value) void fetchPending()
+  else void fetchMine()
+})
+
 function highlightRowClass({ row }: { row: any }) {
   return highlightId.value && Number(row.id) === highlightId.value ? 'approval-row--highlight' : ''
 }

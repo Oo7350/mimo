@@ -376,7 +376,7 @@ const props = defineProps<{
   teamId?: number
   columns: any[]
   initialType?: "TASK" | "STORY" | "BUG"
-  initialTab?: "basic" | "reviews" | "governance"
+  initialTab?: "basic" | "reviews" | "governance" | "comments"
   issueId?: number
   mode?: string
 }>()

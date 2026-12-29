@@ -11,8 +11,11 @@ export function useNotifications() {
   const notifications = ref<any[]>([]);
   const loading = ref(false);
   const failed = ref(false);
+  const marking = ref(false);
+  const limit = ref(20);
   let listVersion = 0;
   let countVersion = 0;
+  let refreshAfterMark = false;
 
   async function fetchUnreadCount() {
     const version = ++countVersion;
@@ -29,7 +32,7 @@ export function useNotifications() {
     loading.value = true;
     failed.value = false;
     try {
-      const res = await getNotifications(20);
+      const res = await getNotifications(limit.value);
       if (version === listVersion) notifications.value = res.data || [];
     } catch (error) {
       if (version === listVersion) failed.value = true;
@@ -42,6 +45,10 @@ export function useNotifications() {
   // 刷新时用户资料异步到达。按账号订阅，切换账号和卸载时释放旧订阅。
   watch(() => userStore.userInfo?.id, (id, _, cleanup) => {
     notifications.value = [];
+    limit.value = 20;
+    marking.value = false;
+    refreshAfterMark = false;
+    failed.value = loading.value = false;
     unreadCount.value = 0;
     if (!id) return;
     const topic = '/topic/notifications/' + id;
@@ -50,6 +57,10 @@ export function useNotifications() {
       // 广播不一定带数据库主键。一次突发更新只回源一次，避免假 ID 和重复计数。
       clearTimeout(timer);
       timer = setTimeout(() => {
+        if (marking.value) {
+          refreshAfterMark = true;
+          return;
+        }
         void fetchUnreadCount();
         void fetchNotifications();
       }, 180);
@@ -63,24 +74,49 @@ export function useNotifications() {
     });
   }, { immediate: true });
 
-  async function mark(id?: number) {
+  // undefined 只用于明确点击「全部已读」。按选择逐条提交，失败后停止并保留剩余项。
+  async function mark(ids?: number[]) {
     const account = userStore.userInfo?.id;
+    if (!account || marking.value || ids?.length === 0) return;
+    marking.value = true;
     try {
-      if (id === undefined) await markAllRead();
-      else await markRead(id);
-      if (account !== userStore.userInfo?.id) return;
-      notifications.value.forEach(n => {
-        if (id === undefined || n.id === id) n.isRead = 1;
-      });
-      await fetchUnreadCount();
+      if (ids === undefined) {
+        await markAllRead();
+        if (account === userStore.userInfo?.id) await fetchNotifications();
+      } else {
+        for (const id of new Set(ids)) {
+          if (userStore.userInfo?.id !== account) return;
+          await markRead(id);
+          if (userStore.userInfo?.id !== account) return;
+          const item = notifications.value.find(n => n.id === id);
+          if (item) item.isRead = 1;
+        }
+      }
     } catch (error) {
       if (!wasReported(error)) throw error;
+    } finally {
+      if (userStore.userInfo?.id === account) {
+        marking.value = false;
+        if (loading.value || refreshAfterMark) {
+          refreshAfterMark = false;
+          void fetchNotifications();
+        }
+        await fetchUnreadCount();
+      }
     }
   }
 
+  function loadMore() {
+    if (loading.value || limit.value >= 200) return;
+    limit.value = Math.min(200, limit.value + 20);
+    return fetchNotifications();
+  }
+
   return {
-    unreadCount, notifications, loading, failed, fetchUnreadCount, fetchNotifications,
-    handleMarkRead: (id: number) => mark(id),
+    unreadCount, notifications, loading, failed, marking, limit, loadMore,
+    fetchUnreadCount, fetchNotifications,
+    handleMarkRead: (id: number) => mark([id]),
+    handleMarkSelected: (ids: number[]) => mark(ids),
     handleMarkAllRead: () => mark(),
   };
 }
