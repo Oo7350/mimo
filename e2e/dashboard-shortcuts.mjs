@@ -40,6 +40,12 @@ try {
   const pending = page.locator('#dash-pending .dash-row').first()
   if (await pending.count()) {
     const label = (await pending.innerText()).includes('变更审批') ? '版本与变更' : '验收'
+    await pending.getByRole('button',{name:label==='验收' ? '查看证据' : '审阅变更'}).click()
+    const decision = page.locator('.pending-decision:visible')
+    await decision.getByText(label==='验收' ? '验收证据' : /影响分析/).first().waitFor()
+    await shot('decision')
+    await decision.getByRole('button',{name:'关闭',exact:true}).click()
+    await decision.waitFor({state:'hidden'})
     await pending.locator('.dash-row__info').click()
     await page.locator('.issue-dialog .el-tabs__item.is-active').filter({hasText:label}).waitFor()
     console.log('PASS pending',label)

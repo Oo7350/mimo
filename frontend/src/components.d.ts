@@ -95,6 +95,7 @@ declare module 'vue' {
     MimoIcon: typeof import('./components/common/MimoIcon.vue')['default']
     PageHeader: typeof import('./components/common/PageHeader.vue')['default']
     PageHint: typeof import('./components/common/PageHint.vue')['default']
+    PendingDecisionDialog: typeof import('./components/issue/governance/PendingDecisionDialog.vue')['default']
     ReportActions: typeof import('./components/report/ReportActions.vue')['default']
     ReportEvidenceDrawer: typeof import('./components/report/ReportEvidenceDrawer.vue')['default']
     RippleButton: typeof import('./components/common/RippleButton.vue')['default']

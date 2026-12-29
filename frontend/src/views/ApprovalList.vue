@@ -38,15 +38,20 @@
           <el-button size="small" type="primary" plain @click="fetchPending">重试</el-button>
         </div>
 
+        <div v-if="!pendingError && pendingList.length" class="approval-search">
+          <el-input v-model="keyword" clearable placeholder="搜索请求、申请人、团队或类型" />
+          <span>{{ filteredPending.length }} / {{ pendingList.length }} 项</span>
+        </div>
         <el-table
-          v-else
-          :data="pendingList"
+          v-if="!pendingError"
+          :data="filteredPending"
           v-loading="pendingLoading"
           :row-class-name="highlightRowClass"
         >
           <!-- 表格空态也要说清"这条流程长什么样"，不能只写"暂无" -->
           <template #empty>
-            <EmptyGuide
+            <el-button v-if="keyword.trim() && pendingList.length" link type="primary" @click="keyword = ''">无匹配结果，清空搜索</el-button>
+            <EmptyGuide v-else
               :icon="Stamp"
               title="现在没有需要你审批的请求"
               :reason="pendingDenied
@@ -65,10 +70,10 @@
           <el-table-column label="时间" width="160">
             <template #default="{ row }">{{ formatTime(row.createdAt) }}</template>
           </el-table-column>
-          <el-table-column label="操作" width="180">
+          <el-table-column label="操作" width="154" fixed="right">
             <template #default="{ row }">
-              <el-button size="small" type="success" @click="handleApprove(row)">通过</el-button>
-              <el-button size="small" type="danger" @click="handleReject(row)">拒绝</el-button>
+              <el-button size="small" type="success" :disabled="actingId !== null" @click="handleDecision(row,true)">通过</el-button>
+              <el-button size="small" type="danger" :disabled="actingId !== null" @click="handleDecision(row,false)">拒绝</el-button>
             </template>
           </el-table-column>
         </el-table>
@@ -136,6 +141,7 @@
 import { ref, computed, onMounted, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { getPendingApprovals, getAllPendingApprovals, getMyApprovals, approveRequest, rejectRequest } from '@/api/approval'
+import { wasReported } from '@/api/request'
 import { getMyTeams } from '@/api/team'
 import { useUserStore } from '@/store/user'
 import PageHeader from '@/components/common/PageHeader.vue'
@@ -157,6 +163,14 @@ const activeTab = ref('pending')
 const pendingLoading = ref(false)
 const myLoading = ref(false)
 const pendingList = ref<any[]>([])
+const actingId = ref<number | null>(null)
+const keyword = ref('')
+const filteredPending = computed(() => {
+  const term = keyword.value.trim().toLowerCase()
+  if (!term) return pendingList.value
+  return pendingList.value.filter(row => [row.title, row.requesterUsername, row.teamName, typeLabel(row.targetType)]
+    .some(value => value?.toLowerCase().includes(term)))
+})
 const myList = ref<any[]>([])
 // v2.22.46：我的申请分页（total 由后端算，别拿列表长度当"我提过几条"）
 const myPage = ref(1)
@@ -206,6 +220,7 @@ function describeError(e: any): string {
  * - `NONE`（普通成员）：不发请求，直接把"为什么你没有"讲清楚。
  */
 async function fetchPending() {
+  if (pendingLoading.value) return
   pendingLoading.value = true
   pendingError.value = ''
   pendingDenied.value = false
@@ -229,8 +244,9 @@ async function fetchPending() {
         const r = await getPendingApprovals(t.id)
         readable += 1
         ;(r.data || []).forEach((a: any) => merged.set(a.id, a))
-      } catch {
-        /* 这个团队我不是审批人 —— 不是错误，跳过去问下一个 */
+      } catch (error: any) {
+        // 仅无审批权限的团队可以跳过，网络或服务故障需要展示重试入口。
+        if (error?.response?.status !== 403 && error?.response?.data?.code !== 403) throw error
       }
     }
     pendingList.value = [...merged.values()]
@@ -275,18 +291,32 @@ function onTabChange(name: string | number) {
   else fetchMine()
 }
 
-async function handleApprove(row: any) {
-  await approveRequest(row.id)
-  ElMessage.success('已通过')
-  fetchPending()
-}
-
-async function handleReject(row: any) {
-  const reason = await ElMessageBox.prompt('拒绝原因（可选）', '拒绝审批', { confirmButtonText: '确定', cancelButtonText: '取消' }).then(v => v.value).catch(() => null)
-  if (reason === null) return
-  await rejectRequest(row.id, reason || '管理员拒绝')
-  ElMessage.info('已拒绝')
-  fetchPending()
+async function handleDecision(row: any, approve: boolean) {
+  if (actingId.value !== null) return
+  actingId.value = row.id
+  try {
+    if (approve) {
+      await ElMessageBox.confirm(`${row.requesterUsername} · ${row.teamName || '团队申请'}
+${row.title}`, '确认通过申请', {
+        confirmButtonText: '通过', cancelButtonText: '取消',
+        type: row.targetType === 'PROJECT_DELETE' ? 'warning' : 'info',
+      })
+      await approveRequest(row.id)
+    } else {
+      const result = await ElMessageBox.prompt(`${row.title} · 拒绝原因（可选）`, '拒绝审批', {
+        confirmButtonText: '确定', cancelButtonText: '取消',
+      })
+      await rejectRequest(row.id, result.value?.trim() || '管理员拒绝')
+    }
+    ElMessage.success(approve ? '已通过' : '已拒绝')
+    await fetchPending()
+  } catch (error: any) {
+    if (error === 'cancel' || error === 'close') return
+    if (!wasReported(error)) ElMessage.error(describeError(error))
+    if (error?.response?.status === 409 || error?.response?.data?.code === 409) await fetchPending()
+  } finally {
+    actingId.value = null
+  }
 }
 
 /**
@@ -313,6 +343,9 @@ watch(isManager, (yes) => {
 </script>
 
 <style scoped>
+.approval-search { display:flex; align-items:center; gap:12px; margin-bottom:14px; color:var(--text-secondary); font-size:13px; }
+.approval-search .el-input { max-width:360px; min-width:0; }
+.approval-search span { white-space:nowrap; }
 .approval-page__from-notif {
   margin-bottom: 12px;
 }

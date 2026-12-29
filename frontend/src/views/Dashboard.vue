@@ -331,6 +331,9 @@
         <div v-if="workbenchLoading" class="dash-panel__bd">
           <SkeletonLoader variant="list-item" :count="3" />
         </div>
+        <el-alert v-else-if="workbenchFailed" type="error" :closable="false">
+          待处理事项加载失败 <el-button link type="primary" @click="fetchWorkbench">重试</el-button>
+        </el-alert>
         <el-empty
           v-else-if="!pendingItems.length"
           description="暂无待审批或待验收事项"
@@ -341,7 +344,7 @@
             v-for="item in pendingItems"
             :key="`${item.kind}-${item.id}`"
             class="dash-row"
-            :class="{ 'dash-row--acting': actingReviewId === item.id }"
+            :class="{ 'dash-row--acting': actingKey === pendingKey(item) }"
             @click="openReview(item)"
           >
             <span class="dash-row__type">{{ item.kind === 'CHANGE' ? '审' : '验' }}</span>
@@ -355,31 +358,15 @@
               <span v-if="item.summary" class="pending-summary">{{ item.summary }}</span>
             </div>
             <span class="pending-time">{{ formatTime(item.submittedAt) }}</span>
-            <!--
-              验收可以直接在这里处理：以前必须"点进项目 → 看板 → 卡片 → 验收页签"才能点通过，
-              四条路换来一个按钮。变更审批仍只给跳转，因为要先看影响分析。
-            -->
-            <div v-if="item.kind === 'REVIEW'" class="dash-row__actions" @click.stop>
-              <el-button
-                size="small"
-                type="success"
-                plain
-                :loading="actingReviewId === item.id"
-                @click="approvePending(item)"
-              >
-                通过
+            <div class="dash-row__actions" @click.stop>
+              <el-button size="small" type="primary" plain :disabled="!!actingKey" @click="inspectPending(item)">
+                {{ item.kind === 'CHANGE' ? '审阅变更' : '查看证据' }}
               </el-button>
-              <el-button
-                size="small"
-                type="danger"
-                plain
-                :disabled="actingReviewId === item.id"
-                @click="rejectPending(item)"
-              >
-                打回
-              </el-button>
+              <template v-if="item.kind === 'REVIEW'">
+                <el-button size="small" type="success" plain :disabled="!!actingKey" @click="decide(item,true)">通过</el-button>
+                <el-button size="small" type="danger" plain :disabled="!!actingKey" @click="decide(item,false)">打回</el-button>
+              </template>
             </div>
-            <span v-else class="dash-row__go">去审批 →</span>
           </div>
           <p v-if="pendingReviewCount" class="dash-panel__footnote">
             验收通过后工作项不会自动完成，负责人回到看板标记完成（门禁会放行）。
@@ -545,6 +532,11 @@
     </div>
 
     <!-- 任务详情抽屉：从全员任务流点进来，看完关掉还在原地 -->
+    <PendingDecisionDialog
+      v-if="selectedPending" :key="pendingKey(selectedPending)" :item="selectedPending" :busy="!!actingKey"
+      @close="selectedPending = null" @detail="openReview(selectedPending)"
+      @decide="decide(selectedPending, $event)" @refresh="refreshPending"
+    />
     <TaskDetailDrawer
       v-model:visible="detailVisible"
       :issue-id="detailIssueId"
@@ -563,7 +555,8 @@ import { usePermissionStore } from '@/store/permission'
 import { useDemoData } from '@/composables/useDemoData'
 import request from '@/api/request'
 import { getMyWorkbench } from '@/api/workbench'
-import { approveIssueReview, rejectIssueReview } from '@/api/issue-governance'
+import PendingDecisionDialog from '@/components/issue/governance/PendingDecisionDialog.vue'
+import { approveIssueChangeRequest, rejectIssueChangeRequest, approveIssueReview, rejectIssueReview } from '@/api/issue-governance'
 import { PRIORITY_LABEL } from '@/utils/constants'
 import {
   Grid,
@@ -828,7 +821,7 @@ const nextUps = computed(() => {
       tagType: 'warning',
       title: `${pending.issueKey || ''} ${pending.issueTitle || ''}`.trim(),
       meta: pending.kind === 'CHANGE' ? '有变更等你审批' : '有验收等你确认',
-      action: () => openReview(pending),
+      action: () => inspectPending(pending),
     })
   }
 
@@ -994,52 +987,49 @@ function openReview(item: PendingWorkbenchReview | RejectedWorkbenchItem) {
   }})
 }
 
-/** 正在就地处理的验收记录 id（用来给那一行加 loading，避免连点两次） */
-const actingReviewId = ref<number | null>(null)
+const selectedPending = ref<PendingWorkbenchReview | null>(null)
+const actingKey = ref('')
+const pendingKey = (item: PendingWorkbenchReview) => `${item.kind}-${item.id}`
 
-/**
- * 在工作台直接通过验收。
- * 说明可留空——想写一句再通过的人有地方写，不想写的两点就能收工。
- */
-async function approvePending(item: PendingWorkbenchReview) {
-  try {
-    const result = await ElMessageBox.prompt('可填写验收说明（留空也行）', `通过 ${item.issueKey} 的验收`, {
-      confirmButtonText: '通过',
-      cancelButtonText: '取消',
-      inputPlaceholder: '验收说明（可选）',
-    })
-    actingReviewId.value = item.id
-    await approveIssueReview(item.id, result.value)
-    ElMessage.success(`已通过 ${item.issueKey} 的验收`)
-    await fetchWorkbench()
-  } catch (error: any) {
-    if (error === 'cancel' || error === 'close') return
-    if (error?.response?.status === 409) await fetchWorkbench()
-    if (!error?.mimoHandled) ElMessage.error(error?.message || '操作失败')
-  } finally {
-    actingReviewId.value = null
-  }
+function inspectPending(item: PendingWorkbenchReview) {
+  if (!actingKey.value) selectedPending.value = item
 }
 
-/** 打回必须写原因（后端同样强制），写清了提交人才知道改什么 */
-async function rejectPending(item: PendingWorkbenchReview) {
+async function refreshPending() {
+  selectedPending.value = null
+  await fetchWorkbench()
+}
+
+async function decide(item: PendingWorkbenchReview, approve: boolean) {
+  if (actingKey.value) return
+  const change = item.kind === 'CHANGE'
+  const subject = change ? '变更申请' : '验收'
+  const action = approve ? '通过' : change ? '驳回' : '打回'
+  const note = change ? '审批说明' : '验收说明'
+  actingKey.value = pendingKey(item)
   try {
-    const result = await ElMessageBox.prompt('请填写打回原因，提交人会收到通知', `打回 ${item.issueKey} 的验收`, {
-      confirmButtonText: '打回',
-      cancelButtonText: '取消',
-      inputPlaceholder: '例如：缺少回归测试 / 截图看不出改动',
-      inputValidator: (value) => Boolean(value?.trim()) || '打回原因不能为空',
-    })
-    actingReviewId.value = item.id
-    await rejectIssueReview(item.id, result.value)
-    ElMessage.success(`已打回 ${item.issueKey}，提交人会收到通知`)
-    await fetchWorkbench()
+    const result = await ElMessageBox.prompt(
+      approve ? (change ? '确认通过并应用变更？可填写审批说明。' : '可填写验收说明（留空也行）') : `请填写${action}原因，提交人会收到通知`,
+      `${action} ${item.issueKey} 的${subject}`, {
+        confirmButtonText: action,
+        cancelButtonText: '取消',
+        inputPlaceholder: approve ? `${note}（可选）` : `${action}原因`,
+        inputValidator: value => approve || Boolean(value?.trim()) || `${action}原因不能为空`,
+      })
+    const send = change
+      ? (approve ? approveIssueChangeRequest : rejectIssueChangeRequest)
+      : (approve ? approveIssueReview : rejectIssueReview)
+    await send(item.id, result.value?.trim() || '')
+    ElMessage.success(`已${action} ${item.issueKey} 的${subject}`)
+    await refreshPending()
   } catch (error: any) {
     if (error === 'cancel' || error === 'close') return
-    if (error?.response?.status === 409) await fetchWorkbench()
+    if ([403,409].includes(error?.response?.status) || [403,409].includes(error?.response?.data?.code)) {
+      await refreshPending()
+    }
     if (!error?.mimoHandled) ElMessage.error(error?.message || '操作失败')
   } finally {
-    actingReviewId.value = null
+    actingKey.value = ''
   }
 }
 
@@ -1659,10 +1649,11 @@ onMounted(() => {
   flex-shrink: 0;
 }
 
-.dash-row__go {
-  flex-shrink: 0;
-  font-size: 12px;
-  color: var(--color-primary);
+#dash-pending { container-type: inline-size; }
+#dash-pending .dash-row__actions .el-button { margin: 0; }
+@container (max-width: 490px) {
+  #dash-pending .dash-row { flex-wrap: wrap; gap: 8px; }
+  #dash-pending .dash-row__actions { flex-basis: 100%; justify-content: flex-end; flex-wrap: wrap; }
 }
 
 .dash-row--acting {
