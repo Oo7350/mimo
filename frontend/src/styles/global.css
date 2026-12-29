@@ -65,10 +65,11 @@ a:hover { color: var(--color-primary-dark); }
 
 /* ═══ Input focus — subtle ring ═══ */
 .el-input__wrapper:focus-within,
-.el-textarea__inner:focus,
-.el-select .el-input__wrapper:focus-within {
-  box-shadow: 0 0 0 1px var(--color-primary) !important;
-  border-color: var(--color-primary) !important;
+.el-select__wrapper:focus-within,
+.el-textarea__inner:focus {
+  outline: none;
+  box-shadow: inset 0 0 0 1.5px var(--el-color-primary),
+    0 0 0 3px color-mix(in srgb, var(--el-color-primary) 12%, transparent) !important;
 }
 
 /* ═══ Toast — clean slide ═══ */
@@ -151,8 +152,6 @@ a:hover { color: var(--color-primary-dark); }
 
 /* 键盘可达：全站统一焦点环（以前只有个别组件有，tab 走一遍看不出来在哪儿） */
 .el-button:focus-visible,
-.el-input__wrapper:focus-within,
-.el-select__wrapper:focus-within,
 .btn:focus-visible,
 .admin-badge:focus-visible {
   outline: none;

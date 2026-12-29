@@ -408,6 +408,7 @@
       :team-id="teamId"
       :columns="columns"
       :issue-id="editingIssueId"
+      :initial-tab="initialTab"
       mode="edit"
       @updated="fetchBoard"
     />
@@ -490,6 +491,7 @@
 </template>
 
 <script setup lang="ts">
+import { abortTourOnNavigate } from '@/composables/useTour'
 import { wasReported } from '@/api/request'
 
 import { ref, computed, onMounted, watch } from "vue"
@@ -532,6 +534,10 @@ const columns = ref<any[]>([])
 const showCreateIssue = ref(false)
 const showAiCreator = ref(false)
 const showEditIssue = ref(false)
+const initialTab = ref<'basic' | 'reviews' | 'governance'>('basic')
+watch([showCreateIssue, showEditIssue], ([creating, editing]) => {
+  if (creating || editing) abortTourOnNavigate()
+})
 const editingIssueId = ref<number>(0)
 const dragOverColumnId = ref<string | number | null>(null)
 const searchKeyword = ref("")
@@ -1122,6 +1128,7 @@ function handleBoardSync(event: any) {
 }
 
 function openIssue(issue: any) {
+  initialTab.value = 'basic'
   editingIssueId.value = issue.id
   showEditIssue.value = true
 }
@@ -1132,6 +1139,8 @@ function checkDeeplink() {
   }
   const q = route.query.issue
   if (q) {
+    const tab = route.query.tab
+    initialTab.value = tab === 'governance' || tab === 'reviews' ? tab : 'basic'
     editingIssueId.value = Number(q)
     showEditIssue.value = true
   }

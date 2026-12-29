@@ -401,7 +401,9 @@ export function topicForRoute(path: string): TourTopic {
 /**
  * 首次进入时自动触发。同一浏览器会话里只自动弹一次，避免在路由间来回切换时反复骚扰。
  */
+let autoGeneration = 0
 export async function maybeAutoTour(path: string) {
+  const generation = ++autoGeneration
   if (isTourActive.value) return
   const topic = topicForRoute(path)
 
@@ -415,16 +417,17 @@ export async function maybeAutoTour(path: string) {
 
   const sessionKey = `${SESSION_KEY}_${topic}`
   if (sessionStorage.getItem(sessionKey)) return
-  sessionStorage.setItem(sessionKey, '1')
 
   // 稍等一下，让页面把弹窗/骨架屏收掉
   await new Promise((r) => setTimeout(r, topic === 'board' ? 400 : 700))
-  if (isTourActive.value) return
-  startTour(topic)
+  if (generation !== autoGeneration || isTourActive.value || hasSeen(topic)) return
+  if (document.querySelector('.el-overlay:not([style*="display: none"]) .el-dialog')) return
+  if (startTour(topic)) sessionStorage.setItem(sessionKey, '1')
 }
 
 /** 路由切走时收尾，避免遮罩留在新页面上 */
 export function abortTourOnNavigate() {
+  autoGeneration++
   if (current) safeDestroy('skipped')
 }
 

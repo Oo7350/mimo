@@ -7,13 +7,13 @@
           当前版本 v{{ currentVersion }} · 活跃工作项的需求字段修改必须审批
         </div>
       </div>
-      <el-button type="primary" :disabled="!latestVersion" @click="openChangeDialog">
+      <el-button type="primary" :disabled="!latestVersion || hasPending" @click="openChangeDialog">
         申请变更
       </el-button>
     </div>
 
     <el-alert
-      v-if="changeRequests.some((item) => item.status === 'PENDING')"
+      v-if="hasPending"
       type="warning"
       :closable="false"
       show-icon
@@ -525,7 +525,11 @@ async function openResubmit(requestId: number) {
   }
 }
 
+const hasPending = computed(() => changeRequests.value.some(item => item.status === 'PENDING'))
+defineExpose({ hasPending, openChangeDialog })
+
 function openChangeDialog() {
+  if (!latestVersion.value || hasPending.value) return
   resubmitDraft.value = null
   Object.assign(changeForm, {
     title: props.issue?.title || '',

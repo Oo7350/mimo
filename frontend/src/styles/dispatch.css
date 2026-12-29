@@ -33,7 +33,7 @@ body .el-button--primary:not(.is-link,.is-text,.is-plain) {
 }
 body .el-button:not(.is-link,.is-text,.is-circle),body .ripple-btn { border-radius:8px; font-weight:600 }
 body .el-button:active:not(:disabled) { transform:translateY(1px) }
-body :is(button,a,[tabindex]):focus-visible { outline:2px solid var(--color-primary);outline-offset:3px }
+body :is(button,a,[tabindex]):not(.el-input__inner,.el-textarea__inner,.el-select__input):focus-visible { outline:2px solid var(--color-primary);outline-offset:3px }
 body .auth-form__title { font-size:32px;letter-spacing:-1px }
 body .auth-form .el-input__wrapper { min-height:44px;background:var(--bg-subtle);border-radius:9px }
 body .auth-form .auth-form__submit { background:var(--color-primary-solid);color:white }
@@ -66,13 +66,15 @@ html[data-theme="dark"] #app .board__column-terminal { color:#99f6cf; background
 #app .dashboard .dash-hero__text { max-width:59%;overflow-wrap:anywhere }
 #app .dashboard .dispatch-date {color:#f9c298; font-size:13px;font-weight:600;margin-bottom:8px;letter-spacing:1px}
 #app .dashboard .dash-hero h1 { color:#fff3dd }
-#app .dashboard .dash-hero p,.dashboard .dash-hero p strong {color:#d2ebe3}
+#app .dashboard .dash-hero p,#app .dashboard .dash-hero p strong {color:#d2ebe3}
 #app .dashboard .dash-hero p .text-danger {color:#ffb88d}
 #app .dashboard .dash-hero__actions {width:100%; flex-wrap:wrap}
 #app .dashboard .dash-hero__actions .ripple-btn--primary {background:#ffae70;color:#35200c}
 #app .dashboard .dash-hero__actions .ripple-btn--default {background:#155351;color:#fff;border:1px solid #669c91}
 #app .dashboard .dash-stats { gap:0;background:var(--bg-card);border:1px solid var(--border-color);border-radius:0 0 14px 14px; margin-bottom:var(--surface-gap);padding:12px 0 }
-#app .dashboard .dash-stat {border:0;background:none;border-radius:0;box-shadow:none;padding:4px 22px;grid-template-columns:auto 1fr}
+#app .dashboard .dash-stat {border:0;background:none;border-radius:0;box-shadow:none;padding:4px 22px;grid-template-columns:auto minmax(0,1fr) auto}
+#app .dashboard .dash-stat:is(:hover,:focus-visible) {background:var(--bg-subtle)}
+#app .dashboard .dash-stat:is(:hover,:focus-visible) .dash-stat__arrow {color:var(--el-color-primary)}
 #app .dashboard .dash-stat + .dash-stat {border-left:1px dashed var(--border-color)}
 #app .dashboard .dash-stat__icon {grid-area:1/1/3;margin-right:6px}
 #app .dashboard .dash-stat__label {grid-area:1/2}

@@ -77,11 +77,11 @@
             <el-input v-model="form.title" :placeholder="titlePlaceholder" />
           </el-form-item>
 
-          <el-row :gutter="16">
-            <el-col :span="8">
+          <div class="issue-fields">
+            <div>
               <el-form-item label="优先级">
-                <div style="display: flex; gap: 6px; align-items: center">
-                  <el-select v-model="form.priority" style="flex: 1">
+                <div style="display: flex; gap: 8px; align-items: center; width:100%">
+                  <el-select v-model="form.priority" style="flex: 1; min-width: 92px">
                     <el-option label="最高" value="HIGHEST" />
                     <el-option label="高" value="HIGH" />
                     <el-option label="中" value="MEDIUM" />
@@ -107,8 +107,28 @@
                   <el-button size="small" type="primary" @click="acceptPriority">采纳</el-button>
                 </div>
               </el-form-item>
-            </el-col>
-          </el-row>
+            </div>
+            <!-- Status (edit mode) — STORY/TASK 用通用 status，BUG 用 bugStatus -->
+            <div v-if="isEdit">
+              <el-form-item v-if="form.type !== 'BUG'" label="状态">
+                <el-select v-model="form.status" style="width: 100%" @change="onStatusChange">
+                  <el-option label="待办" value="TODO" />
+                  <el-option label="进行中" value="IN_PROGRESS" />
+                  <el-option label="已完成" value="DONE" />
+                </el-select>
+              </el-form-item>
+              <el-form-item v-else label="看板列位置">
+                <el-select v-model="form.status" style="width: 100%" @change="onStatusChange">
+                  <el-option label="待办 (NEW)" value="TODO" />
+                  <el-option label="进行中 (IN_PROGRESS)" value="IN_PROGRESS" />
+                  <el-option label="已完成 (CLOSED)" value="DONE" />
+                </el-select>
+                <div style="color: var(--text-secondary); font-size: 12px; margin-top: 4px">
+                  拖拽卡片到不同列也可自动切换状态
+                </div>
+              </el-form-item>
+            </div>
+          </div>
 
           <!-- Type selector (only in create mode, or auto-set) -->
           <div v-if="!isEdit" class="issue-dialog__type-select">
@@ -125,37 +145,11 @@
             </el-radio-group>
           </div>
 
-          <!-- Status (edit mode) — STORY/TASK 用通用 status，BUG 用 bugStatus -->
-          <div v-if="isEdit" style="margin-bottom: 12px">
-            <el-form-item v-if="form.type !== 'BUG'" label="状态">
-              <el-select v-model="form.status" style="width: 200px" @change="onStatusChange">
-                <el-option label="待办" value="TODO" />
-                <el-option label="进行中" value="IN_PROGRESS" />
-                <el-option label="已完成" value="DONE" />
-              </el-select>
-            </el-form-item>
-            <el-form-item v-else label="看板列位置">
-              <el-select v-model="form.status" style="width: 200px" @change="onStatusChange">
-                <el-option label="待办 (NEW)" value="TODO" />
-                <el-option label="进行中 (IN_PROGRESS)" value="IN_PROGRESS" />
-                <el-option label="已完成 (CLOSED)" value="DONE" />
-              </el-select>
-              <div style="color: var(--text-secondary); font-size: 12px; margin-top: 4px">
-                拖拽卡片到不同列也可自动切换状态
-              </div>
-            </el-form-item>
-          </div>
-
           <!-- Type-specific form fields -->
-          <el-alert
-            v-if="isEdit && changeGoverned"
-            type="warning"
-            :closable="false"
-            show-icon
-            title="该工作项已进入 Sprint"
-            description="标题、描述、优先级、排期、故事点和验收标准等需求字段需通过「版本与变更」提交审批。状态和负责人仍可直接调整。"
-            style="margin-bottom: 14px"
-          />
+          <div v-if="isEdit && changeGoverned" class="issue-policy">
+            <span>已排入迭代，修改需求需审批。状态和负责人可直接调整。</span>
+            <el-button text type="primary" @click="requestChange">{{ versionPanelRef?.hasPending ? '查看待审申请' : '去申请变更' }}</el-button>
+          </div>
           <StoryDialog
             v-if="form.type === 'STORY'"
             :form="form"
@@ -272,6 +266,7 @@
       <!-- Tab 5: Version and change governance -->
       <el-tab-pane v-if="isEdit && issueId" label="版本与变更" name="governance">
         <IssueVersionPanel
+          ref="versionPanelRef"
           :issue-id="issueId"
           :project-id="projectId"
           :issue="form"
@@ -356,6 +351,7 @@ const props = defineProps<{
   projectId: number
   teamId?: number
   columns: any[]
+  initialTab?: "basic" | "reviews" | "governance"
   issueId?: number
   mode?: string
 }>()
@@ -372,6 +368,13 @@ const showAiSplitter = ref(false)
 const claiming = ref(false)
 
 // 「下一步」条用到的验收记录：由验收面板加载后回传，详情页不再重复请求一次
+const versionPanelRef = ref<InstanceType<typeof IssueVersionPanel> | null>(null)
+async function requestChange() {
+  activeTab.value = "governance"
+  await nextTick()
+  versionPanelRef.value?.openChangeDialog()
+}
+
 const reviewPanelRef = ref<any>(null)
 const reviews = ref<any[]>([])
 const router = useRouter()
@@ -840,7 +843,7 @@ async function fetchMembers() {
 // ---- Watch dialog open ----
 watch(() => props.visible, async (v) => {
   if (v) {
-    activeTab.value = "basic"
+    activeTab.value = props.initialTab || "basic"
     polishedText.value = ""
     aiPriority.value = null
     reviews.value = [] // 换工作项时先清空，别让上一条的验收状态影响「下一步」
@@ -1064,6 +1067,10 @@ async function handleGovernanceUpdated() {
 </script>
 
 <style scoped lang="scss">
+.issue-fields { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr)); gap:0 16px; }
+.issue-policy { display:flex; align-items:center; flex-wrap:wrap; justify-content:space-between; padding:8px 12px; margin-bottom:14px; background:var(--bg-subtle); border-radius:10px; font-size:13px; line-height:1.6; }
+.issue-dialog__tabs :deep(.el-input__inner:focus) { outline:none; }
+
 /* 待验收但团队里没人能验收（单人团队）时的提示条 */
 .next-step-blocked {
   margin: 0 0 12px;

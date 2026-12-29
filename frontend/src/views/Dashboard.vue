@@ -50,34 +50,38 @@
       </template>
     </el-alert>
     <div v-if="!workbenchFailed" class="dash-stats" v-loading="workbenchLoading">
-      <div class="dash-stat">
+      <button type="button" class="dash-stat" :disabled="workbenchLoading" aria-controls="dash-tasks" @click="jumpTo('all')">
         <span class="dash-stat__value">
           <CountUp :to="tasks.length" :duration="1.4" />
         </span>
         <span class="dash-stat__label">我的待办</span>
         <el-icon class="dash-stat__icon" style="--tone: var(--color-primary)" aria-hidden="true"><Tickets /></el-icon>
-      </div>
-      <div class="dash-stat">
+        <span class="dash-stat__arrow" aria-hidden="true">↘</span>
+      </button>
+      <button type="button" class="dash-stat" :disabled="workbenchLoading" aria-controls="dash-tasks" @click="jumpTo('today')">
         <span class="dash-stat__value">
           <CountUp :to="workbench?.dueToday?.length || 0" :duration="1.4" />
         </span>
         <span class="dash-stat__label">今日到期</span>
         <el-icon class="dash-stat__icon" style="--tone: var(--color-warning)" aria-hidden="true"><Calendar /></el-icon>
-      </div>
-      <div class="dash-stat">
+        <span class="dash-stat__arrow" aria-hidden="true">↘</span>
+      </button>
+      <button type="button" class="dash-stat" :disabled="workbenchLoading" aria-controls="dash-pending" @click="jumpTo('pending')">
         <span class="dash-stat__value">
           <CountUp :to="pendingCount" :duration="1.4" />
         </span>
         <span class="dash-stat__label">待我处理</span>
         <el-icon class="dash-stat__icon" style="--tone: var(--color-accent)" aria-hidden="true"><Finished /></el-icon>
-      </div>
-      <div class="dash-stat">
+        <span class="dash-stat__arrow" aria-hidden="true">↘</span>
+      </button>
+      <button type="button" class="dash-stat" :disabled="workbenchLoading" aria-controls="dash-week" @click="jumpTo('week')">
         <span class="dash-stat__value">
           {{ weeklySummary.workHours }}
         </span>
         <span class="dash-stat__label">本周工时</span>
         <el-icon class="dash-stat__icon" style="--tone: var(--color-success)" aria-hidden="true"><Clock /></el-icon>
-      </div>
+        <span class="dash-stat__arrow" aria-hidden="true">↘</span>
+      </button>
     </div>
 
     <!--
@@ -200,7 +204,7 @@
 
     <!-- 个人任务与待办 -->
     <div class="dash-grid">
-      <section class="dash-panel dash-panel--tasks" :class="{ 'dash-panel--wide': adminScope === 'team' }">
+      <section id="dash-tasks" tabindex="-1" class="dash-panel dash-panel--tasks" :class="{ 'dash-panel--wide': adminScope === 'team' }">
         <header class="dash-panel__hd">
           <span class="dash-panel__hd-title">
             {{ adminScope === 'team' ? '全员任务流' : '我的任务' }}
@@ -319,7 +323,7 @@
         </template>
       </section>
 
-      <section class="dash-panel">
+      <section id="dash-pending" tabindex="-1" class="dash-panel">
         <header class="dash-panel__hd">
           <span>待我处理</span>
           <el-tag v-if="pendingCount" size="small" type="warning">{{ pendingCount }}</el-tag>
@@ -386,7 +390,7 @@
 
     <!-- 周总结与驳回事项 -->
     <div class="dash-grid">
-      <section class="dash-panel">
+      <section id="dash-week" tabindex="-1" class="dash-panel">
         <header class="dash-panel__hd">
           <span>本周总结</span>
           <span class="week-range">{{ weeklySummary.weekStart }} ~ {{ weeklySummary.weekEnd }}</span>
@@ -551,7 +555,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useUserStore } from '@/store/user'
@@ -688,9 +692,19 @@ function switchToTeamFlow() {
 /** Hero 上的入口：切视角并滚到任务面板，避免"点了没反应" */
 function openTeamFlow() {
   switchToTeamFlow()
-  requestAnimationFrame(() => {
-    document.querySelector('.dash-panel--tasks')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-  })
+  jumpTo('team')
+}
+
+async function jumpTo(target: 'all' | 'today' | 'pending' | 'week' | 'team') {
+  if (target === 'all' || target === 'today') {
+    adminScope.value = 'mine'
+    taskTab.value = target
+  }
+  await nextTick()
+  const key = target === 'pending' || target === 'week' ? target : 'tasks'
+  const panel = document.getElementById('dash-' + key)
+  panel?.focus({ preventScroll: true })
+  panel?.scrollIntoView({ block:'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
 }
 
 function openTeamTask(
@@ -974,8 +988,10 @@ function openTask(task: WorkbenchTask) {
   openIssue(task.projectId, task.id)
 }
 
-function openReview(item: PendingWorkbenchReview) {
-  openIssue(item.projectId, item.issueId)
+function openReview(item: PendingWorkbenchReview | RejectedWorkbenchItem) {
+  router.push({path: `/projects/${item.projectId}/board`, query: {
+    issue: item.issueId, tab: item.kind === 'CHANGE' ? 'governance' : 'reviews',
+  }})
 }
 
 /** 正在就地处理的验收记录 id（用来给那一行加 loading，避免连点两次） */
@@ -1028,7 +1044,7 @@ async function rejectPending(item: PendingWorkbenchReview) {
 }
 
 function openRejected(item: RejectedWorkbenchItem) {
-  openIssue(item.projectId, item.issueId)
+  openReview(item)
 }
 
 function openSprint(projectId: number, sprintId: number) {
@@ -1099,7 +1115,13 @@ onMounted(() => {
   margin-bottom: 24px;
 }
 
+.dash-panel[id] { scroll-margin-top:16px; }
 .dash-stat {
+  text-align:left;
+  font:inherit;
+  color:inherit;
+  cursor:pointer;
+  &__arrow { grid-area:1/3/3; color:var(--text-secondary); font-size:17px; }
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;

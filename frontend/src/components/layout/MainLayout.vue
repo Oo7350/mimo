@@ -402,6 +402,7 @@ function handleClickOutside(e: MouseEvent) {
 
 function checkTourTrigger() {
   // 交给 useTour 决定：按路由选主题、等锚点渲染、同一会话只自动弹一次
+  if (route.query.issue || route.query.create === '1') return
   maybeAutoTour(route.path)
 }
 
