@@ -286,7 +286,9 @@ public class SprintService {
      */
     @Transactional
     public DeleteSprintResult deleteSprint(Long sprintId, boolean force, Long operatorId) {
-        Sprint sprint = sprintMapper.selectById(sprintId);
+        // 与恢复工作项串行，拿到迭代锁后再数卡。
+        Sprint sprint = sprintMapper.selectOne(new LambdaQueryWrapper<Sprint>()
+                .eq(Sprint::getId, sprintId).last("FOR UPDATE"));
         if (sprint == null) throw new BusinessException(ResultCode.SPRINT_NOT_FOUND);
         String name = sprint.getName() == null ? ("迭代 #" + sprintId) : sprint.getName();
 

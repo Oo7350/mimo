@@ -141,6 +141,34 @@
         :reason="emptyDescription"
       />
 
+      <el-dialog v-model="restoreVisible" title="选择恢复位置" width="min(460px, 92vw)"
+        :close-on-click-modal="false" :show-close="!busyKey" :close-on-press-escape="!busyKey">
+        <template v-if="options && pendingRow">
+          <p>恢复「{{ pendingRow.name }}」到项目「{{ pendingRow.projectName }}」</p>
+          <el-form label-position="top" :disabled="!!busyKey">
+            <el-form-item v-if="options.columnMissing" label="原列已删除或不可用，请选择看板列">
+              <el-select v-if="options.columns.length" v-model="choice.columnId" placeholder="选择看板列">
+                <el-option v-for="col in options.columns" :key="col.id" :label="col.name" :value="col.id" />
+              </el-select>
+              <el-alert v-else type="warning" :closable="false"
+                :title="options.completed ? '请先到项目看板新建终态列，再回来恢复。' : '请先到项目看板新建非终态列，再回来恢复。'" />
+            </el-form-item>
+            <el-form-item v-if="options.sprintMissing" label="原迭代已删除，请选择去向">
+              <el-radio-group v-model="choice.sprintAction">
+                <el-radio v-if="options.canRestoreSprint" value="RESTORE">一并恢复原迭代</el-radio>
+                <el-radio value="BACKLOG">退回 Backlog</el-radio>
+              </el-radio-group>
+              <span v-if="!options.canRestoreSprint">原迭代不可恢复，退回后可重新排期。</span>
+            </el-form-item>
+          </el-form>
+        </template>
+        <template #footer>
+          <el-button :disabled="!!busyKey" @click="restoreVisible = false">取消</el-button>
+          <el-button type="primary" :loading="!!busyKey" :disabled="!readyToRestore"
+            @click="pendingRow && submitRestore(pendingRow, choice)">确认恢复</el-button>
+        </template>
+      </el-dialog>
+
       <el-dialog v-model="planVisible" title="清理计划：现在跑一次会彻底删掉这些" width="720px" class="plan-dlg">
         <p class="plan-tip">
           下面是按保留期（{{ policy?.retentionDays }} 天）算出来的真实清单。
@@ -220,6 +248,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import { isAxiosError } from 'axios'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import PageHint from '@/components/common/PageHint.vue'
 import EmptyGuide from '@/components/common/EmptyGuide.vue'
@@ -229,6 +258,9 @@ import {
   getPurgePlan,
   getPurgePolicy,
   getRecycleCounts,
+  getRestoreOptions,
+  type RestoreChoice,
+  type RestoreOptions,
   listRecycleBin,
   purgeFromRecycleBin,
   restoreFromRecycleBin,
@@ -425,7 +457,36 @@ function onPage(p: number) {
   load()
 }
 
+const restoreVisible = ref(false)
+const pendingRow = ref<RecycleItem>()
+const options = ref<RestoreOptions>()
+const choice = ref<RestoreChoice>({})
+const readyToRestore = computed(() => options.value &&
+  (!options.value.columnMissing || choice.value.columnId != null) &&
+  (!options.value.sprintMissing || !!choice.value.sprintAction))
+
 async function onRestore(row: RecycleItem) {
+  if (busyKey.value) return
+  if (row.type === 'ISSUE') {
+    busyKey.value = rowKey(row)
+    try {
+      const { data } = await getRestoreOptions(row.id)
+      if (data.columnMissing || data.sprintMissing) {
+        pendingRow.value = row
+        options.value = data
+        choice.value = {}
+        restoreVisible.value = true
+        return
+      }
+    } catch (err) {
+      // 请求层展示服务端原因，过期记录从列表移除。
+      if (!isAxiosError(err)) throw err
+      if (err.response?.status === 404) await load()
+      return
+    } finally {
+      busyKey.value = ''
+    }
+  }
   const extra =
     row.type === 'PROJECT'
       ? '\n这次删除一起带走的工作项和迭代会一并还原回来。'
@@ -439,9 +500,14 @@ async function onRestore(row: RecycleItem) {
   } catch {
     return
   }
+  await submitRestore(row)
+}
+
+async function submitRestore(row: RecycleItem, params?: RestoreChoice) {
   busyKey.value = rowKey(row)
   try {
-    const res = await restoreFromRecycleBin(row.type, row.id)
+    const res = await restoreFromRecycleBin(row.type, row.id, params)
+    restoreVisible.value = false
     // 数字来自后端：删项目时带走多少，就还原回来多少
     const parts = [`已恢复「${res.data.name}」`]
     if (res.data.restoredIssues) parts.push(`工作项 ${res.data.restoredIssues} 个`)
@@ -451,6 +517,13 @@ async function onRestore(row: RecycleItem) {
     if (res.data.restoredRelated) parts.push(`连同从属记录 ${res.data.restoredRelated} 条一起回来`)
     ElMessage.success(parts.join('，'))
     await load()
+  } catch (err) {
+    // 服务端已提示冲突。关闭过期的选择，下次点击恢复时重新取候选。
+    if (!isAxiosError(err)) throw err
+    if ([404, 409].includes(err.response?.status ?? 0)) {
+      restoreVisible.value = false
+      await load()
+    }
   } finally {
     busyKey.value = ''
   }

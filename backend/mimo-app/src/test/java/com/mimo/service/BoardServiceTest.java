@@ -257,7 +257,7 @@ class BoardServiceTest {
         BoardColumn column = column(5L, "临时列");
         column.setProjectId(3L);
         when(issueMapper.exists(any())).thenReturn(false);
-        when(boardColumnMapper.selectById(5L)).thenReturn(column);
+        when(boardColumnMapper.selectOne(any())).thenReturn(column);
 
         service().deleteColumn(5L);
 

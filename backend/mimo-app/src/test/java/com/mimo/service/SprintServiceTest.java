@@ -116,7 +116,7 @@ class SprintServiceTest {
     void 进行中的迭代不能删除_并告诉他先完成再删() {
         Sprint active = sprint("ACTIVE");
         active.setIsActive(1);
-        when(sprintMapper.selectById(4L)).thenReturn(active);
+        when(sprintMapper.selectOne(any())).thenReturn(active);
 
         assertThatThrownBy(() -> service().deleteSprint(4L, true, 9L))
                 .isInstanceOf(BusinessException.class)
@@ -130,7 +130,7 @@ class SprintServiceTest {
 
     @Test
     void 里面还有工作项时删除被拒绝_并说清有几个() {
-        when(sprintMapper.selectById(4L)).thenReturn(sprint("PLANNING"));
+        when(sprintMapper.selectOne(any())).thenReturn(sprint("PLANNING"));
         when(issueMapper.selectCount(any())).thenReturn(3L);
 
         assertThatThrownBy(() -> service().deleteSprint(4L, false, 9L))
@@ -145,7 +145,7 @@ class SprintServiceTest {
 
     @Test
     void 强制删除会把工作项退回Backlog_迭代只打墓碑快照留着() {
-        when(sprintMapper.selectById(4L)).thenReturn(sprint("PLANNING"));
+        when(sprintMapper.selectOne(any())).thenReturn(sprint("PLANNING"));
         when(issueMapper.selectCount(any())).thenReturn(3L);
         when(issueMapper.update(any(), any())).thenReturn(3);
         when(userMapper.selectById(9L)).thenReturn(null);
@@ -166,7 +166,7 @@ class SprintServiceTest {
 
     @Test
     void 空迭代可以直接删_日志里写着退回了几个() {
-        when(sprintMapper.selectById(4L)).thenReturn(sprint("COMPLETED"));
+        when(sprintMapper.selectOne(any())).thenReturn(sprint("COMPLETED"));
         when(issueMapper.selectCount(any())).thenReturn(0L);
         when(userMapper.selectById(9L)).thenReturn(null);
 
