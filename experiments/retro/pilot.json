@@ -1,0 +1,351 @@
+{
+  "mode": "LIVE",
+  "prompt": "REPORT_RETRO@v1",
+  "fingerprint": "d28c8c4f",
+  "temperature": 0.2,
+  "maxTokens": 240,
+  "model": "deepseek-flash",
+  "thinking": "disabled",
+  "cases": [
+    {
+      "name": "缺陷重开",
+      "snapshot": [
+        {
+          "id": 1,
+          "type": "BUG",
+          "status": "IN_PROGRESS",
+          "completedAt": "2026-12-01T12:00:00"
+        },
+        {
+          "id": 2,
+          "type": "TASK",
+          "status": "TODO"
+        }
+      ],
+      "expected": {
+        "REOPENED": [
+          1
+        ],
+        "BUG": [
+          1
+        ],
+        "NO_REVIEW": [
+          1
+        ],
+        "ACTIVE": [
+          1
+        ],
+        "TODO": [
+          2
+        ]
+      },
+      "rules": [
+        {
+          "code": "REOPENED",
+          "label": "期间完成后期末未完成",
+          "issueIds": [
+            1
+          ],
+          "question": "重开后需要补充哪些验收条件？"
+        },
+        {
+          "code": "BUG",
+          "label": "期末未完成的缺陷",
+          "issueIds": [
+            1
+          ],
+          "question": "哪些缺陷需要优先安排回归验证？"
+        },
+        {
+          "code": "NO_REVIEW",
+          "label": "期间完成时无验收通过记录",
+          "issueIds": [
+            1
+          ],
+          "question": "哪些工作项需要补充验收依据？"
+        }
+      ],
+      "elapsedMs": 1078,
+      "usage": {
+        "prompt_tokens": 175,
+        "completion_tokens": 74,
+        "total_tokens": 249,
+        "prompt_cache_hit_tokens": 0,
+        "prompt_cache_miss_tokens": 175
+      },
+      "ai": [
+        {
+          "code": "REOPENED",
+          "label": "期间完成后期末未完成",
+          "issueIds": [
+            1
+          ],
+          "question": "这些重新打开的事项为何在期末仍未完成，后续如何避免反复？"
+        },
+        {
+          "code": "NO_REVIEW",
+          "label": "期间完成时无验收通过记录",
+          "issueIds": [
+            1
+          ],
+          "question": "完成时缺少验收记录，怎样确保交付前完成验收确认？"
+        },
+        {
+          "code": "ACTIVE",
+          "label": "期末仍在进行",
+          "issueIds": [
+            1
+          ],
+          "question": "仍在进行的事项卡在哪个环节，需要什么支持才能推进？"
+        }
+      ],
+      "result": "AI"
+    },
+    {
+      "name": "不同验收路径",
+      "snapshot": [
+        {
+          "id": 1,
+          "type": "TASK",
+          "status": "DONE",
+          "completedAt": "2026-12-01T12:00:00",
+          "approvedRound": 1
+        },
+        {
+          "id": 2,
+          "type": "TASK",
+          "status": "DONE",
+          "completedAt": "2026-12-01T12:00:00"
+        },
+        {
+          "id": 3,
+          "type": "TASK",
+          "status": "DONE"
+        }
+      ],
+      "expected": {
+        "NO_REVIEW": [
+          2
+        ],
+        "ACCEPTED": [
+          1
+        ],
+        "DONE": [
+          1,
+          2,
+          3
+        ]
+      },
+      "rules": [
+        {
+          "code": "NO_REVIEW",
+          "label": "期间完成时无验收通过记录",
+          "issueIds": [
+            2
+          ],
+          "question": "哪些工作项需要补充验收依据？"
+        },
+        {
+          "code": "ACCEPTED",
+          "label": "期间完成前有验收通过记录",
+          "issueIds": [
+            1
+          ],
+          "question": "哪些验收做法值得在下次迭代复用？"
+        },
+        {
+          "code": "DONE",
+          "label": "期末已完成",
+          "issueIds": [
+            1,
+            2,
+            3
+          ],
+          "question": "哪些交付经验值得保留？"
+        }
+      ],
+      "elapsedMs": 844,
+      "usage": {
+        "prompt_tokens": 146,
+        "completion_tokens": 76,
+        "total_tokens": 222,
+        "prompt_cache_hit_tokens": 0,
+        "prompt_cache_miss_tokens": 146
+      },
+      "ai": [
+        {
+          "code": "NO_REVIEW",
+          "label": "期间完成时无验收通过记录",
+          "issueIds": [
+            2
+          ],
+          "question": "完成时缺少验收记录，团队应如何补齐验收证据并防止再次发生？"
+        },
+        {
+          "code": "ACCEPTED",
+          "label": "期间完成前有验收通过记录",
+          "issueIds": [
+            1
+          ],
+          "question": "验收通过后到完成之间，哪些环节需要明确责任与交接？"
+        },
+        {
+          "code": "DONE",
+          "label": "期末已完成",
+          "issueIds": [
+            1,
+            2,
+            3
+          ],
+          "question": "已完成事项是否都具备可追溯的验收与关闭依据？"
+        }
+      ],
+      "result": "AI"
+    },
+    {
+      "name": "多组重叠",
+      "snapshot": [
+        {
+          "id": 1,
+          "type": "BUG",
+          "status": "IN_PROGRESS",
+          "completedAt": "2026-12-01T12:00:00"
+        },
+        {
+          "id": 2,
+          "type": "TASK",
+          "status": "IN_PROGRESS",
+          "completedAt": "2026-12-01T12:00:00",
+          "approvedRound": 1
+        },
+        {
+          "id": 3,
+          "type": "TASK",
+          "status": "DONE",
+          "completedAt": "2026-12-01T12:00:00",
+          "approvedRound": 1
+        },
+        {
+          "id": 4,
+          "type": "TASK",
+          "status": "TODO"
+        },
+        {
+          "id": 5,
+          "type": "TASK",
+          "status": "DONE",
+          "completedAt": "2026-12-01T12:00:00"
+        },
+        {
+          "id": 6,
+          "type": "BUG",
+          "status": "IN_PROGRESS"
+        },
+        {
+          "id": 7,
+          "type": "TASK",
+          "status": "DONE"
+        }
+      ],
+      "expected": {
+        "REOPENED": [
+          1,
+          2
+        ],
+        "BUG": [
+          1,
+          6
+        ],
+        "NO_REVIEW": [
+          1,
+          5
+        ],
+        "ACTIVE": [
+          1,
+          2,
+          6
+        ],
+        "ACCEPTED": [
+          2,
+          3
+        ],
+        "TODO": [
+          4
+        ],
+        "DONE": [
+          3,
+          5,
+          7
+        ]
+      },
+      "rules": [
+        {
+          "code": "REOPENED",
+          "label": "期间完成后期末未完成",
+          "issueIds": [
+            1,
+            2
+          ],
+          "question": "重开后需要补充哪些验收条件？"
+        },
+        {
+          "code": "BUG",
+          "label": "期末未完成的缺陷",
+          "issueIds": [
+            1,
+            6
+          ],
+          "question": "哪些缺陷需要优先安排回归验证？"
+        },
+        {
+          "code": "NO_REVIEW",
+          "label": "期间完成时无验收通过记录",
+          "issueIds": [
+            1,
+            5
+          ],
+          "question": "哪些工作项需要补充验收依据？"
+        }
+      ],
+      "elapsedMs": 938,
+      "usage": {
+        "prompt_tokens": 209,
+        "completion_tokens": 76,
+        "total_tokens": 285,
+        "prompt_cache_hit_tokens": 0,
+        "prompt_cache_miss_tokens": 209
+      },
+      "ai": [
+        {
+          "code": "ACTIVE",
+          "label": "期末仍在进行",
+          "issueIds": [
+            1,
+            2,
+            6
+          ],
+          "question": "仍在进行的事项卡在哪个环节，需要什么支持才能推进？"
+        },
+        {
+          "code": "REOPENED",
+          "label": "期间完成后期末未完成",
+          "issueIds": [
+            1,
+            2
+          ],
+          "question": "已完成后又未完成的事项，返工原因和验收标准是否已明确？"
+        },
+        {
+          "code": "NO_REVIEW",
+          "label": "期间完成时无验收通过记录",
+          "issueIds": [
+            1,
+            5
+          ],
+          "question": "完成时缺少验收记录，后续如何补齐验收并避免再次遗漏？"
+        }
+      ],
+      "result": "AI"
+    }
+  ]
+}

@@ -18,7 +18,23 @@ python tools/retro_eval.py backend/mimo-app/target/retro-offline.json
 python -B tools/test_retro_eval.py
 ```
 
-## 真实模型配对实验（尚未采集）
+## 2026-12-29 真实模型小样本试跑
+
+[试跑记录](pilot.md)与[逐例数据](pilot.json)使用预选的三个合成案例，分别覆盖缺陷重开、不同验收路径和多组重叠。通过独立 Python 客户端读取项目 REPORT_RETRO@v1，使用 deepseek-flash 非思考模式，温度 0.2，每次输出上限 240 tokens。与 Java 全量实验的输出上限和客户端不同，耗时仅代表本次调用。输入仅含固定分组代码、名称和数量。接口返回三次共 756 tokens，没有重试。
+
+两种方法均选中 9/15 个分组，每例内去重后共覆盖 8/12 张卡。缺陷重开案例里，两种方法各选了三个议题，却都只涉及同一张卡。不同验收路径案例中，模型把「无验收通过记录」表述成「缺少验收记录」。前者也可能有打回记录，不能直接认定验收资料缺失。机器校验只确认分组存在且问题格式合格。三例未做人工评分，不能证明模型优于规则。
+
+在仓库根目录可离线复核并生成六行盲评表。只向评分人提供 CSV。已有同名表时工具拒绝覆盖，避免误删评分。
+
+```powershell
+python -B tools/test_retro_eval.py
+python tools/retro_eval.py experiments/retro/pilot.json --sheet review.csv
+python tools/retro_eval.py experiments/retro/pilot.json --score review.csv
+```
+
+`python tools/retro_pilot.py` 默认只做预检。仅在允许额外费用时加 `--live 新文件路径` 并在交互终端隐藏输入密钥。最多三次，遇到服务错误或校验失败即停。保留成功返回的案例，HTTP 错误或网络中断时文件可能不完整，不能按完整实验统计。
+
+## 全量真实模型配对实验（尚未采集）
 
 只有确定可以使用模型额度时才执行。实验专用客户端固定请求 DeepSeek 官方接口，仅传合成案例的分组代码、名称和数量。通过环境变量 DEEPSEEK_API_KEY 提供密钥，AI_MODEL 默认为 deepseek-chat。一次运行对 11 个有来源案例各请求一次，可能产生费用。测试使用独立模拟用量表，不计入应用内用户额度。不要提交密钥或含凭证的日志。
 

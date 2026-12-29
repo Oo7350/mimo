@@ -21,6 +21,22 @@ class EvaluationTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             summary(self.data)
 
+    def test_recorded_pilot(self):
+        from retro_pilot import prepare, validate
+        data = json.loads((Path(__file__).resolve().parents[1] /
+                           "experiments/retro/pilot.json").read_text(encoding="utf-8"))
+        _, _, labels, cases = prepare()
+        self.assertEqual(len(data["cases"]), 3)
+        self.assertEqual(len(list(review_rows(data))), 6)
+        self.assertIn("756 tokens", summary(data))
+        for case, base in zip(data["cases"], cases):
+            for field in base:
+                self.assertEqual(case[field], base[field])
+            raw = json.dumps([dict(code=t["code"], question=t["question"]) for t in case["ai"]])
+            self.assertEqual(validate(raw, base["expected"], labels), case["ai"])
+        with self.assertRaises(ValueError):
+            validate('[{"code":"UNKNOWN","question":"如何核对来源？"}]', {}, labels)
+
     def test_paired_only(self):
         self.data.update(mode="LIVE", model="test")
         for case in self.data["cases"][1:]:

@@ -60,6 +60,16 @@ def summary(run):
             matched_rules = sum(len(c["rules"]) for c in valid)
             matched_groups = sum(len(c["expected"]) for c in valid)
             lines.append(f"配对案例中，模型覆盖 {selected_ai}/{matched_groups} 组，规则覆盖 {matched_rules}/{matched_groups} 组。")
+            lines += ["", "|配对案例|规则覆盖卡片|模型覆盖卡片|响应耗时（毫秒）|", "|---|---:|---:|---:|"]
+            for c in valid:
+                def coverage(arm):
+                    return len({i for t in c[arm] for i in t["issueIds"]})
+                n = len(c["snapshot"])
+                lines.append(f"|{c['name']}|{coverage('rules')}/{n}|{coverage('ai')}/{n}|{c['elapsedMs']}|")
+            lines.append("")
+        if all("usage" in c for c in eligible):
+            totals = [sum(c["usage"][k] for c in eligible) for k in ("prompt_tokens", "completion_tokens", "total_tokens")]
+            lines.append(f"接口报告输入 {totals[0]}、输出 {totals[1]}，共 {totals[2]} tokens。")
         lines.append(f"全部模型尝试的平均耗时 {mean(c['elapsedMs'] for c in eligible):.0f} 毫秒，含失败请求。")
     else:
         lines.append("本次仅运行离线规则基线。未请求外部模型，无法据此判断模型质量。")
