@@ -12,12 +12,34 @@
       <el-col :span="12">
         <el-form-item label="缺陷状态" v-if="isEdit">
           <el-select v-model="form.bugStatus" style="width: 100%">
+            <el-option v-if="form.bugStatus" :value="form.bugStatus" :label="BUG_STATUS_LABEL[form.bugStatus]" disabled />
             <el-option
               v-for="s in allowedBugStatuses"
               :key="s"
               :label="BUG_STATUS_LABEL[s]"
               :value="s"
             />
+          </el-select>
+        </el-form-item>
+      </el-col>
+    </el-row>
+
+    <!-- Version info + assignee -->
+    <el-row :gutter="16">
+      <el-col :span="8">
+        <el-form-item label="发现版本">
+          <el-input v-model="form.foundVersion" placeholder="如: 1.2.0" />
+        </el-form-item>
+      </el-col>
+      <el-col :span="8">
+        <el-form-item label="修复版本">
+          <el-input v-model="form.fixedVersion" placeholder="如: 1.2.1" />
+        </el-form-item>
+      </el-col>
+      <el-col :span="8">
+        <el-form-item label="指派人">
+          <el-select v-model="form.assigneeId" style="width: 100%" clearable filterable placeholder="选择成员">
+            <el-option v-for="m in members" :key="m.userId" :label="m.username" :value="m.userId" />
           </el-select>
         </el-form-item>
       </el-col>
@@ -56,27 +78,6 @@
     <el-form-item label="复现步骤">
       <el-input v-model="form.stepsToRepro" type="textarea" :rows="3" placeholder="1. 打开...\n2. 点击...\n3. 观察..." />
     </el-form-item>
-
-    <!-- Version info + assignee -->
-    <el-row :gutter="16">
-      <el-col :span="8">
-        <el-form-item label="发现版本">
-          <el-input v-model="form.foundVersion" placeholder="如: 1.2.0" />
-        </el-form-item>
-      </el-col>
-      <el-col :span="8">
-        <el-form-item label="修复版本">
-          <el-input v-model="form.fixedVersion" placeholder="如: 1.2.1" />
-        </el-form-item>
-      </el-col>
-      <el-col :span="8">
-        <el-form-item label="指派人">
-          <el-select v-model="form.assigneeId" style="width: 100%" clearable filterable placeholder="选择成员">
-            <el-option v-for="m in members" :key="m.userId" :label="m.username" :value="m.userId" />
-          </el-select>
-        </el-form-item>
-      </el-col>
-    </el-row>
 
     <!-- Description -->
     <el-form-item label="补充描述">

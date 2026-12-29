@@ -12,17 +12,17 @@
           </el-select>
         </el-form-item>
       </el-col>
+      <el-col :span="12">
+        <el-form-item label="截止日期">
+          <el-date-picker v-model="form.dueDate" type="date" style="width: 100%" value-format="YYYY-MM-DD" />
+        </el-form-item>
+      </el-col>
       <el-col v-if="!compact" :span="12">
         <el-form-item label="故事点">
           <el-input-number v-model="form.storyPoints" :min="0" style="width: 100%" />
         </el-form-item>
       </el-col>
-      <el-col :span="compact ? 12 : 8">
-        <el-form-item label="截止日期">
-          <el-date-picker v-model="form.dueDate" type="date" style="width: 100%" value-format="YYYY-MM-DD" />
-        </el-form-item>
-      </el-col>
-      <el-col v-if="!compact" :span="8">
+      <el-col v-if="!compact" :span="12">
         <el-form-item label="所属故事" v-if="stories.length > 0">
           <el-select v-model="form.parentId" style="width: 100%" clearable placeholder="可选">
             <el-option v-for="s in stories" :key="s.id" :label="`${s.issueKey}: ${s.title}`" :value="s.id" />

@@ -3,7 +3,8 @@
     :model-value="visible"
     @update:model-value="$emit('update:visible', $event)"
     :title="dialogTitle"
-    width="720px"
+    width="780px"
+    :close-on-click-modal="false"
     @opened="!isEdit && titleInput?.focus()"
     destroy-on-close
     class="issue-dialog"
@@ -69,7 +70,11 @@
       </div>
     </el-alert>
 
-    <el-tabs v-model="activeTab" class="issue-dialog__tabs" :class="{ 'single-pane': !isEdit }">
+    <el-alert v-if="isEdit && detailFailed" type="error" :closable="false">
+      工作项加载失败 <el-button type="primary" link @click="openDetail">重新加载</el-button>
+    </el-alert>
+    <el-skeleton v-else-if="isEdit && !form.id" animated :rows="5" />
+    <el-tabs v-else ref="tabsRef" v-model="activeTab" class="issue-dialog__tabs" :class="{ 'single-pane': !isEdit }">
       <!-- Tab 1: Type-specific form -->
       <el-tab-pane :label="tab1Label" name="basic">
         <el-form :model="form" label-position="top">
@@ -120,9 +125,9 @@
               </el-form-item>
               <el-form-item v-else label="看板列位置">
                 <el-select v-model="form.status" style="width: 100%" @change="onStatusChange">
-                  <el-option label="待办 (NEW)" value="TODO" />
-                  <el-option label="进行中 (IN_PROGRESS)" value="IN_PROGRESS" />
-                  <el-option label="已完成 (CLOSED)" value="DONE" />
+                  <el-option label="待办" value="TODO" />
+                  <el-option label="进行中" value="IN_PROGRESS" />
+                  <el-option label="已完成" value="DONE" />
                 </el-select>
                 <div style="color: var(--text-secondary); font-size: 12px; margin-top: 4px">
                   拖拽卡片到不同列也可自动切换状态
@@ -202,11 +207,13 @@
 
           <!-- 甘特图字段 — v2.9.3 -->
           <div v-show="!compactTask" class="issue-dialog__gantt-fields">
-            <div class="issue-dialog__gantt-title">
+            <button type="button" class="issue-dialog__gantt-title" :aria-expanded="scheduleOpen" @click="scheduleOpen = !scheduleOpen">
               <el-icon><DataLine /></el-icon>
-              <span>甘特图排期（用于项目时间线视图）</span>
-            </div>
-            <div class="issue-dialog__gantt-row">
+              <span>排期与依赖</span>
+              <span class="schedule-summary">{{ scheduleSummary }}</span>
+              <span>{{ scheduleOpen ? '收起' : '展开' }}</span>
+            </button>
+            <div v-show="scheduleOpen" class="issue-dialog__gantt-row">
               <el-form-item label="排期起">
                 <el-date-picker v-model="form.planStartDate" type="date" placeholder="计划开始" value-format="YYYY-MM-DD" style="width: 100%" />
               </el-form-item>
@@ -227,11 +234,15 @@
           <div class="issue-dialog__attachments-header">
             <span class="issue-dialog__attachments-title">附件</span>
             <input ref="fileInput" type="file" style="display: none" @change="onFileChange" />
-            <el-button size="small" type="primary" text @click="($refs.fileInput as HTMLInputElement)?.click()">
+            <el-button size="small" type="primary" text :disabled="attachmentsLoading" @click="($refs.fileInput as HTMLInputElement)?.click()">
               <el-icon><Upload /></el-icon> 上传附件
             </el-button>
           </div>
-          <div v-if="attachments.length === 0" class="issue-dialog__attachments-empty">暂无附件</div>
+          <el-skeleton v-if="attachmentsLoading" animated :rows="2" />
+          <el-alert v-else-if="attachmentsFailed" type="error" :closable="false">
+            附件加载失败 <el-button link type="primary" @click="fetchAttachments">重试</el-button>
+          </el-alert>
+          <div v-else-if="attachments.length === 0" class="issue-dialog__attachments-empty">暂无附件</div>
           <div v-for="att in attachments" :key="att.id" class="issue-dialog__attachment-item">
             <div class="issue-dialog__attachment-info">
               <el-icon><Document /></el-icon>
@@ -256,7 +267,11 @@
 
       <!-- Tab 3: Comments (edit mode) -->
       <el-tab-pane v-if="isEdit && issueId" label="评论" name="comments">
-        <CommentSection
+        <el-alert v-if="commentsFailed" type="error" :closable="false">
+          评论加载失败 <el-button link type="primary" @click="fetchComments">重试</el-button>
+        </el-alert>
+        <el-skeleton v-else-if="commentsLoading" :rows="2" animated />
+        <CommentSection v-else
           :issue-id="issueId"
           :comments="comments"
           :loading="commentsLoading"
@@ -293,9 +308,9 @@
     </el-tabs>
 
     <template #footer>
-      <el-button @click="$emit('update:visible', false)">取消</el-button>
+      <el-button v-if="canDelete && activeTab === 'basic'" class="issue-delete" type="danger" text @click="handleDelete" :loading="loading">删除</el-button>
       <el-button
-        v-if="canClaim"
+        v-if="canClaim && activeTab === 'basic'"
         type="warning"
         plain
         :loading="claiming"
@@ -303,11 +318,14 @@
       >
         <el-icon><Pointer /></el-icon>认领任务
       </el-button>
-      <el-button v-if="isEdit && form.type === 'STORY'" type="success" plain @click="showAiSplitter = true">
+      <el-button v-if="isEdit && form.id && form.type === 'STORY' && activeTab === 'basic'" type="success" plain @click="showAiSplitter = true">
         <el-icon><MagicStick /></el-icon>AI 拆分
       </el-button>
-      <el-button v-if="canDelete" type="danger" @click="handleDelete" :loading="loading">删除</el-button>
-      <el-button type="primary" @click="handleSave" :loading="loading">
+      <el-button v-if="activeTab !== 'basic' && changedKeys.length" link type="primary" @click="activeTab = 'basic'">
+        返回未保存的修改
+      </el-button>
+      <el-button @click="$emit('update:visible', false)">{{ activeTab === 'basic' ? '取消' : '关闭' }}</el-button>
+      <el-button v-if="activeTab === 'basic' && (!isEdit || form.id)" type="primary" @click="handleSave" :loading="loading">
         {{ changeOnly ? (versionPanelRef?.hasPending ? '查看待审申请' : '申请变更') : isEdit ? '保存' : '创建' }}
       </el-button>
     </template>
@@ -366,6 +384,25 @@ const props = defineProps<{
 const emit = defineEmits(["update:visible", "created", "updated"])
 
 const activeTab = ref("basic")
+const tabsRef = ref<{ $el: HTMLElement }>()
+const detailFailed = ref(false)
+const attachmentsFailed = ref(false)
+const attachmentsLoading = ref(false)
+const commentsFailed = ref(false)
+const commentsLoaded = ref(false)
+const attachmentsLoaded = ref(false)
+const scheduleOpen = ref(false)
+const scheduleSummary = computed(() => {
+  const dates = [form.planStartDate || '未定', form.planEndDate || '未定']
+  const range = form.planStartDate || form.planEndDate ? dates.join(' 至 ') : '未排期'
+  return form.dependencies ? range + ' · 有前置任务' : range
+})
+watch(activeTab, () => {
+  const body = tabsRef.value?.$el.closest('.el-dialog__body')
+  if (body) body.scrollTop = 0
+  if (activeTab.value === 'comments' && !commentsLoaded.value) void fetchComments()
+  if (activeTab.value === 'attachments' && !attachmentsLoaded.value) void fetchAttachments()
+}, { flush: 'post' })
 const loading = ref(false)
 const attachments = ref<any[]>([])
 const members = ref<any[]>([])
@@ -629,7 +666,10 @@ const loadedStatus = ref("")
 let loaded: Record<string, any> = {}
 async function loadIssue() {
   if (!props.issueId) return
-  const res = await getIssueById(props.issueId)
+  const id = props.issueId
+  const session = detailSession
+  const res = await getIssueById(id)
+  if (session !== detailSession || id !== props.issueId) return
   const issue = res.data
   issueKey.value = issue.issueKey || ""
   Object.assign(form, {
@@ -663,7 +703,6 @@ async function loadIssue() {
   })
   loadedStatus.value = issue.status
   loaded = JSON.parse(JSON.stringify(buildPayload()))
-  await fetchAttachments()
 }
 
 async function handleClaim() {
@@ -685,21 +724,36 @@ async function handleClaim() {
   }
 }
 
-async function fetchAttachments() {
-  if (!props.issueId) return
-  const res = await getIssueAttachments(props.issueId)
-  attachments.value = res.data || []
-}
-
-async function fetchComments() {
-  if (!props.issueId) return
-  commentsLoading.value = true
+async function loadRelated(tab: 'attachments' | 'comments') {
+  const id = props.issueId
+  if (!id || !props.visible) return
+  const session = detailSession
+  const files = tab === 'attachments'
+  const busy = files ? attachmentsLoading : commentsLoading
+  const failed = files ? attachmentsFailed : commentsFailed
+  if (busy.value) return
+  busy.value = true
+  failed.value = false
   try {
-    const res = await getCommentsByIssue(props.issueId)
-    comments.value = res.data || []
-  } catch { comments.value = [] }
-  finally { commentsLoading.value = false }
+    const res = await (files ? getIssueAttachments(id) : getCommentsByIssue(id))
+    if (session !== detailSession || props.issueId !== id) return
+    if (files) {
+      attachments.value = res.data || []
+      attachmentsLoaded.value = true
+    } else {
+      comments.value = res.data || []
+      commentsLoaded.value = true
+    }
+  } catch (error) {
+    if (session !== detailSession || props.issueId !== id) return
+    failed.value = true
+    if (!wasReported(error)) ElMessage.error(files ? '附件加载失败' : '评论加载失败')
+  } finally {
+    if (session === detailSession) busy.value = false
+  }
 }
+const fetchAttachments = () => loadRelated('attachments')
+const fetchComments = () => loadRelated('comments')
 
 function onCommentAdded(comment: any) {
   comments.value.unshift(comment)
@@ -853,8 +907,29 @@ async function fetchMembers() {
 }
 
 // ---- Watch dialog open ----
-watch(() => props.visible, async (v) => {
+let detailSession = 0
+async function openDetail() {
+  const session = detailSession
+  detailFailed.value = false
+  try {
+    await loadIssue()
+    if (session !== detailSession || !form.id) return
+    if (form.type === "TASK") void fetchStories()
+  } catch (error) {
+    if (session !== detailSession) return
+    detailFailed.value = true
+    if (!wasReported(error)) ElMessage.error("工作项加载失败")
+  }
+}
+watch(() => props.visible, (v) => {
+  detailSession++
   if (v) {
+    scheduleOpen.value = false
+    attachments.value = []
+    comments.value = []
+    attachmentsLoaded.value = commentsLoaded.value = false
+    attachmentsLoading.value = commentsLoading.value = false
+    attachmentsFailed.value = commentsFailed.value = false
     issueKey.value = ""
     expandedCreate.value = false
     activeTab.value = props.initialTab || "basic"
@@ -876,11 +951,7 @@ watch(() => props.visible, async (v) => {
       expectedResult: "", actualResult: "",
       foundVersion: "", fixedVersion: "",
     })
-    if (isEdit.value) {
-      await loadIssue()
-      if (form.type === "TASK") fetchStories()
-      fetchComments()
-    }
+    if (isEdit.value) void openDetail()
   }
 })
 
@@ -1008,9 +1079,11 @@ function editedFields() {
 }
 
 // 仅在变更单能完整承接本次编辑时切换入口，避免丢掉负责人等其他修改。
+const changedKeys = computed(() => isEdit.value && form.id
+  ? Object.keys(editedFields()).filter(k => k !== 'id') : [])
 const changeOnly = computed(() => {
   if (!changeGoverned.value || !form.id) return false
-  const keys = Object.keys(editedFields()).filter(k => k !== 'id')
+  const keys = changedKeys.value
   return keys.length > 0 && keys.every(k => ['title', 'description', 'priority', 'dueDate', 'storyPoints'].includes(k))
 })
 
@@ -1095,6 +1168,9 @@ async function handleGovernanceUpdated() {
 </script>
 
 <style scoped lang="scss">
+.schedule-summary { flex: 1; color: var(--text-secondary); font-size: 12px; font-weight: 400; }
+.issue-dialog__tabs :deep(.el-form-item) { margin-bottom: 12px; }
+.issue-dialog__tabs :deep(.el-form-item__label) { margin-bottom: 5px; }
 .issue-fields { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr)); gap:0 16px; }
 .issue-policy { display:flex; align-items:center; flex-wrap:wrap; justify-content:space-between; padding:8px 12px; margin-bottom:14px; background:var(--bg-subtle); border-radius:10px; font-size:13px; line-height:1.6; }
 .issue-dialog__tabs :deep(.el-input__inner:focus) { outline:none; }
@@ -1117,7 +1193,7 @@ async function handleGovernanceUpdated() {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 12px 16px;
+  gap: 6px 12px;
   padding: 12px 14px;
   margin-bottom: 14px;
   border-radius: 10px;
@@ -1145,7 +1221,7 @@ async function handleGovernanceUpdated() {
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    padding: 2px 8px;
+    padding: 2px 4px;
     border-radius: 999px;
     border: 1px solid transparent;
 
@@ -1166,7 +1242,7 @@ async function handleGovernanceUpdated() {
   }
 
   &__body {
-    flex: 1 1 260px;
+    flex: 1 1 195px;
     min-width: 0;
   }
 
@@ -1206,12 +1282,18 @@ async function handleGovernanceUpdated() {
     gap: 6px;
     font-size: 13px;
     font-weight: 600;
-    color: #4f46e5;
-    margin-bottom: 10px;
+    cursor: pointer;
+    width: 100%;
+    border: 0;
+    background: none;
+    color: var(--color-primary);
+    padding: 0;
+    flex-wrap: wrap;
   }
   &__gantt-row {
     display: grid;
-    grid-template-columns: 1fr 1fr 1fr;
+    margin-top: 12px;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr));
     gap: 12px;
   }
   &__type-select { margin-bottom: 12px; }
@@ -1258,5 +1340,69 @@ async function handleGovernanceUpdated() {
     max-height: 200px; overflow-y: auto; line-height: 1.6;
   }
   &__actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 10px; }
+}
+</style>
+
+
+<style lang="scss">
+// Element Plus 将弹窗渲染到浮层，仅约束工作项弹窗的直接子节点。
+body .el-dialog.issue-dialog {
+  display: flex;
+  flex-direction: column;
+  margin: 4vh auto;
+  max-height: 92vh;
+  max-height: 92dvh;
+  > .el-dialog__header, > .el-dialog__footer { flex: none; }
+  > .el-dialog__body {
+    overflow-y: auto;
+    padding-top: 0 !important;
+    overscroll-behavior: contain;
+    scroll-padding-block: 56px 18px;
+    > :first-child:not(.el-tabs), > .single-pane { margin-top: 14px; }
+  }
+  .issue-dialog__tabs > .el-tabs__header {
+    position: sticky;
+    top: 0;
+    z-index: 5;
+    background: var(--bg-card);
+  }
+  > .el-dialog__footer {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    gap: 8px;
+    .el-button { margin: 0; }
+    .issue-delete { margin-right: auto; }
+  }
+  @media (max-width: 600px) {
+    margin: 2vh auto;
+    max-height: 96dvh;
+    > .el-dialog__header { padding: 10px 44px 10px 14px !important; min-height: 48px; }
+    > .el-dialog__body { padding-inline: 14px !important; scroll-padding-top: 80px; }
+    > .el-dialog__footer { padding: 10px 12px !important; gap: 6px; }
+    > .el-dialog__footer .el-button { padding-inline: 9px; }
+    .issue-dialog__tabs > .el-tabs__header {
+      .el-tabs__nav-wrap { padding: 0; }
+      .el-tabs__nav-prev, .el-tabs__nav-next, .el-tabs__active-bar { display: none; }
+      .el-tabs__nav {
+        transform: none !important;
+        float: none;
+        width: 100%;
+        display: grid;
+        grid-template-columns: 1.6fr 1fr 1fr 1fr 2fr 1fr;
+      }
+      .el-tabs__item { padding: 0; font-size: 13px; }
+      .el-tabs__item.is-active { box-shadow: inset 0 -2px var(--color-primary); }
+      @media (max-width: 370px) {
+        .el-tabs__nav { grid-template-columns: repeat(3,minmax(0,1fr)); }
+        .el-tabs__item { height: 34px; }
+      }
+    }
+    .issue-dialog__tabs .el-col-8 { flex: 0 0 100%; max-width: 100%; }
+    .next-step__actions { flex-wrap: wrap; }
+    .next-step__rail { gap: 1px; }
+    .next-step__node { padding-inline: 2px; gap: 3px; }
+  }
 }
 </style>

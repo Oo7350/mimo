@@ -1,5 +1,20 @@
 <template>
   <div class="story-form">
+    <el-row :gutter="16">
+      <el-col :span="12">
+        <el-form-item label="指派人">
+          <el-select v-model="form.assigneeId" style="width: 100%" clearable filterable placeholder="选择成员">
+            <el-option v-for="m in members" :key="m.userId" :label="m.username" :value="m.userId" />
+          </el-select>
+        </el-form-item>
+      </el-col>
+      <el-col :span="12">
+        <el-form-item label="截止日期">
+          <el-date-picker v-model="form.dueDate" type="date" style="width: 100%" value-format="YYYY-MM-DD" />
+        </el-form-item>
+      </el-col>
+    </el-row>
+
     <!-- User Story 3-part format -->
     <div class="story-form__three-parts">
       <span class="story-form__label">作为</span>
@@ -17,31 +32,16 @@
     </div>
 
     <el-row :gutter="16" style="margin-top: 12px">
-      <el-col :span="8">
+      <el-col :span="12">
         <el-form-item label="史诗/特性">
           <el-input v-model="form.epic" placeholder="如: 报表模块" />
         </el-form-item>
       </el-col>
-      <el-col :span="8">
+      <el-col :span="12">
         <el-form-item label="故事点">
           <el-select v-model="form.storyPoints" style="width: 100%" clearable>
             <el-option v-for="p in storyPointOptions" :key="p" :label="p + ' pts'" :value="p" />
           </el-select>
-        </el-form-item>
-      </el-col>
-    </el-row>
-
-    <el-row :gutter="16">
-      <el-col :span="12">
-        <el-form-item label="指派人">
-          <el-select v-model="form.assigneeId" style="width: 100%" clearable filterable placeholder="选择成员">
-            <el-option v-for="m in members" :key="m.userId" :label="m.username" :value="m.userId" />
-          </el-select>
-        </el-form-item>
-      </el-col>
-      <el-col :span="12">
-        <el-form-item label="截止日期">
-          <el-date-picker v-model="form.dueDate" type="date" style="width: 100%" value-format="YYYY-MM-DD" />
         </el-form-item>
       </el-col>
     </el-row>
