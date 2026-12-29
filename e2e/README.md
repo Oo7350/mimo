@@ -1435,4 +1435,4 @@ node e2e/console-clean.mjs http://localhost:5173
 
 ## 工作台快捷入口
 
-使用本地已排入迭代、没有待审变更的故事。设置 MIMO_TEST_BASE 指向本地前端，MIMO_STORY_PATH 为该故事的相对路径（例如 /projects/24/board?issue=111）。使用配置的演示账号运行 `node e2e/dashboard-shortcuts.mjs`。如有待处理事项，额外验证首条记录的目标页签。测试打开变更表单但不提交，普通看板仍应出现首次引导。可选 SHOTS 指定截图目录。
+使用本地已排入迭代、没有待审变更的故事。设置 MIMO_TEST_BASE 指向本地前端，MIMO_STORY_PATH 为该故事的相对路径（例如 /projects/24/board?issue=111）。使用配置的演示账号运行 `node e2e/dashboard-shortcuts.mjs`。如有待处理事项，额外验证首条记录的目标页签。还会从项目列表首张卡片打开新建任务，检查标题焦点、可用时指派给我、展开选项和关闭后清除 create 参数。验收重提用模拟列表验证本人复用与他人隔离。测试检查变更标题预填但不提交，普通看板仍应出现首次引导。可选 SHOTS 指定截图目录。

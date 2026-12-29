@@ -60,6 +60,9 @@
           {{ p.teamName }}
         </p>
         <div class="list-card__actions">
+          <el-button size="small" type="primary" plain @click.stop="$router.push(`/projects/${p.id}/board?create=1`)">
+            新建任务
+          </el-button>
           <el-button size="small" @click.stop="$router.push(`/projects/${p.id}/board`)">
             <el-icon><Grid /></el-icon> 看板
           </el-button>
@@ -293,6 +296,7 @@ onMounted(() => {
     flex-wrap: wrap;
 
     .el-button {
+      margin-left: 0;
       border-radius: 9px;
       font-weight: 600;
       font-size: 12.5px;

@@ -495,7 +495,7 @@ import { abortTourOnNavigate } from '@/composables/useTour'
 import { wasReported } from '@/api/request'
 
 import { ref, computed, onMounted, watch } from "vue"
-import { useRoute } from "vue-router"
+import { useRoute, useRouter } from "vue-router"
 import { useUserStore } from "@/store/user"
 
 import { getBoard, moveIssue, updateColumn, createColumn, deleteColumn, sortColumns } from "@/api/board"
@@ -516,6 +516,7 @@ import { useWebSocket } from "@/composables/useWebSocket"
 import { getReports, generateReport } from "@/api/report"
 
 const route = useRoute()
+const router = useRouter()
 const userStore = useUserStore()
 
 /**
@@ -532,6 +533,12 @@ const projectName = ref("")
 const teamId = ref<number>(0)
 const columns = ref<any[]>([])
 const showCreateIssue = ref(false)
+watch(showCreateIssue, (open) => {
+  if (open || route.query.create !== '1') return
+  const query = { ...route.query }
+  delete query.create
+  void router.replace({ query, hash: route.hash })
+})
 const showAiCreator = ref(false)
 const showEditIssue = ref(false)
 const initialTab = ref<'basic' | 'reviews' | 'governance'>('basic')

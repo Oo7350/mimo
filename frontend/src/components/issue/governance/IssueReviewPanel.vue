@@ -50,7 +50,9 @@
       </div>
     </div>
 
-    <el-dialog v-model="dialogVisible" title="提交任务验收" width="560px" append-to-body>
+    <el-dialog v-model="dialogVisible" title="提交任务验收" width="min(560px, 94vw)" append-to-body>
+      <el-button v-if="previousSubmission && !form.completionNote && !form.evidenceText"
+        type="primary" text bg @click="reuseSubmission">复用上次说明和证据</el-button>
       <el-form label-position="top">
         <el-form-item label="完成说明">
           <el-input
@@ -175,11 +177,25 @@ async function loadContext() {
 
 async function load() {
   if (!props.issueId) return
-  const res = await listIssueReviews(props.issueId)
+  const id = props.issueId
+  const res = await listIssueReviews(id)
+  if (id !== props.issueId) return
   reviews.value = res.data || []
   // 把验收记录交给外面（详情页的「下一步」要据此判断走到哪一步了），
   // 避免详情页再发一次同样的请求
   emit('loaded', reviews.value)
+}
+
+const previousSubmission = computed(() => {
+  const latest = [...reviews.value].sort((a, b) => b.roundNo - a.roundNo)[0]
+  return myId.value != null && latest?.status === 'REJECTED' && latest.submitterId === myId.value ? latest : null
+})
+
+function reuseSubmission() {
+  const previous = previousSubmission.value
+  if (!previous || form.completionNote || form.evidenceText) return
+  form.completionNote = previous.completionNote || ''
+  form.evidenceText = previous.evidenceUrls.join('\n')
 }
 
 async function submit() {
@@ -271,6 +287,10 @@ function formatTime(value?: string) {
 watch(
   () => props.issueId,
   (id) => {
+    dialogVisible.value = false
+    form.completionNote = ''
+    form.evidenceText = ''
+    reviews.value = []
     if (!id) return
     void loadContext()
     void load()

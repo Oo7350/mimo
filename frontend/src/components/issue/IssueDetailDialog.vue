@@ -4,6 +4,7 @@
     @update:model-value="$emit('update:visible', $event)"
     :title="dialogTitle"
     width="720px"
+    @opened="!isEdit && titleInput?.focus()"
     destroy-on-close
     class="issue-dialog"
   >
@@ -68,16 +69,16 @@
       </div>
     </el-alert>
 
-    <el-tabs v-model="activeTab" class="issue-dialog__tabs">
+    <el-tabs v-model="activeTab" class="issue-dialog__tabs" :class="{ 'single-pane': !isEdit }">
       <!-- Tab 1: Type-specific form -->
       <el-tab-pane :label="tab1Label" name="basic">
         <el-form :model="form" label-position="top">
           <!-- Title + Priority (common across all types) -->
           <el-form-item label="标题" required>
-            <el-input v-model="form.title" :placeholder="titlePlaceholder" />
+            <el-input ref="titleInput" v-model="form.title" :placeholder="titlePlaceholder" />
           </el-form-item>
 
-          <div class="issue-fields">
+          <div v-show="!compactTask" class="issue-fields">
             <div>
               <el-form-item label="优先级">
                 <div style="display: flex; gap: 8px; align-items: center; width:100%">
@@ -168,13 +169,18 @@
           />
           <TaskDialog
             v-else
+            :compact="compactTask"
+            :self-id="!isEdit && members.some(m => m.userId === currentUserId) ? currentUserId : undefined"
             :form="form"
             :members="members"
             :stories="stories"
           />
 
           <!-- AI 润色描述：三种类型的描述都绑在 form.description 上，统一放这里一份就够 -->
-          <div class="issue-dialog__ai-polish">
+          <el-button v-if="compactTask" type="primary" text bg @click="expandedCreate = true">
+            更多选项 · 优先级、故事点、标签、AI 与排期
+          </el-button>
+          <div v-show="!compactTask" class="issue-dialog__ai-polish">
             <el-button
               size="small"
               :loading="polishing"
@@ -195,7 +201,7 @@
           </div>
 
           <!-- 甘特图字段 — v2.9.3 -->
-          <div class="issue-dialog__gantt-fields">
+          <div v-show="!compactTask" class="issue-dialog__gantt-fields">
             <div class="issue-dialog__gantt-title">
               <el-icon><DataLine /></el-icon>
               <span>甘特图排期（用于项目时间线视图）</span>
@@ -302,7 +308,7 @@
       </el-button>
       <el-button v-if="canDelete" type="danger" @click="handleDelete" :loading="loading">删除</el-button>
       <el-button type="primary" @click="handleSave" :loading="loading">
-        {{ isEdit ? '保存' : '创建' }}
+        {{ changeOnly ? (versionPanelRef?.hasPending ? '查看待审申请' : '申请变更') : isEdit ? '保存' : '创建' }}
       </el-button>
     </template>
 
@@ -614,6 +620,9 @@ const form = reactive<any>({
   foundVersion: "", fixedVersion: "",
 })
 
+const titleInput = ref<{ focus: () => void }>()
+const expandedCreate = ref(false)
+const compactTask = computed(() => !isEdit.value && form.type === 'TASK' && !expandedCreate.value)
 const loadedStatus = ref("")
 let loaded: Record<string, any> = {}
 async function loadIssue() {
@@ -843,6 +852,7 @@ async function fetchMembers() {
 // ---- Watch dialog open ----
 watch(() => props.visible, async (v) => {
   if (v) {
+    expandedCreate.value = false
     activeTab.value = props.initialTab || "basic"
     polishedText.value = ""
     aiPriority.value = null
@@ -980,7 +990,7 @@ function buildPayload() {
   return data
 }
 
-async function saveEdit() {
+function editedFields() {
   const data = buildPayload()
   // 选择器清空后可能给出 undefined，序列化前保留用户主动取消的操作。
   for (const key of ["assigneeId", "dueDate", "parentId"]) {
@@ -990,6 +1000,18 @@ async function saveEdit() {
   for (const key of Object.keys(data)) {
     if (key !== "id" && JSON.stringify(data[key]) === JSON.stringify(loaded[key])) delete data[key]
   }
+  return data
+}
+
+// 仅在变更单能完整承接本次编辑时切换入口，避免丢掉负责人等其他修改。
+const changeOnly = computed(() => {
+  if (!changeGoverned.value || !form.id) return false
+  const keys = Object.keys(editedFields()).filter(k => k !== 'id')
+  return keys.length > 0 && keys.every(k => ['title', 'description', 'priority', 'dueDate', 'storyPoints'].includes(k))
+})
+
+async function saveEdit() {
+  const data = editedFields()
   if (data.status !== "DONE") {
     await updateIssue(data)
     return true
@@ -1015,7 +1037,9 @@ function restorePosition() {
 }
 
 async function handleSave() {
-  if (!form.title) { ElMessage.warning("请输入标题"); return }
+  if (loading.value) return
+  if (!form.title?.trim()) { ElMessage.warning("请输入标题"); return }
+  if (changeOnly.value) return requestChange()
   loading.value = true
   try {
     if (isEdit.value) {
@@ -1163,6 +1187,7 @@ async function handleGovernanceUpdated() {
 }
 
 .issue-dialog {
+  &__tabs.single-pane :deep(.el-tabs__header) { display: none; }
   &__tabs { :deep(.el-tabs__header) { margin-bottom: 12px; } }
   &__gantt-fields {
     margin-top: 16px;
