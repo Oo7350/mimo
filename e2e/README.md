@@ -1427,6 +1427,8 @@ node e2e/console-clean.mjs http://localhost:5173
 
 [复盘对照实验](../experiments/retro/README.md)另行验证来源、覆盖情况和盲评。浏览器使用的替身响应不进入真实模型统计。
 
+需求治理专项回归沿用下文隔离空库和本地模型替身配置，执行 `node e2e/report-history.mjs --fresh --retro-stub --governance`。脚本要求独立测试环境，创建两个项目，删除并恢复本轮创建的第二个项目。验证验收待处理和打回时的拖动、快捷完成、详情目标列，重开与改名冲突、跨项目排期、过期审批、重复提交、四组并发决策，以及项目恢复后的审批历史。
+
 复盘集成回归使用上述无演示数据环境，启动隔离后端前显式设置 `DEEPSEEK_BASE_URL=http://127.0.0.1:8197/chat/completions`、`DEEPSEEK_API_KEY=local-fixture` 和 `AI_MODEL=local-fixture`，不可连接真实模型。运行 `node e2e/report-history.mjs --fresh --retro-stub`。脚本临时监听本机 8197，第一次返回不存在的分组，第二次返回有效议题，检查规则降级、重试、快照来源、窄屏布局及定稿不变。继续确认改进任务、指派项目成员、排入新迭代，验证非作者拒绝、无来源拒绝、已结项迭代拒绝、并发创建只成功一次、抽屉重开及来源完成数变化。
 
 在上述隔离演示环境确认 MIMO_TEST_BASE 与 MIMO_API（含 /api）指向同一套测试服务，再执行 `node e2e/report-history.mjs`。覆盖改名后报告快照不变、统计依据分组、明细展开与看板链接地址。检查重开、排除未来任务、并发提交、定稿保护和浏览器编辑、预览、保存、导出。保留新建项目供核对。跨年边界用例另需设置 `MIMO_REPORT_MYSQL` 为 mysql 客户端路径，限 `MIMO_TEST_BASE=http://localhost:5197` 连接本机 3398 端口的隔离库 sprint_031。脚本会调整新建测试卡及版本的时间。

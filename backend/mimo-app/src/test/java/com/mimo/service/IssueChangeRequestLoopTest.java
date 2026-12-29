@@ -102,7 +102,7 @@ class IssueChangeRequestLoopTest {
     @Test
     void 提交之后该管的人各收到一条通知_申请人自己不收() {
         Issue issue = issue();
-        when(issueMapper.selectById(11L)).thenReturn(issue);
+        when(issueMapper.lockForTransition(11L)).thenReturn(issue);
         when(issueVersionService.latestVersionNo(11L)).thenReturn(1);
         when(issueVersionService.diffWithProposed(any(), any())).thenReturn(List.of());
         when(changeRequestCleanupService.reviewerCandidates(issue)).thenReturn(List.of(8L, 1L));
@@ -252,7 +252,7 @@ class IssueChangeRequestLoopTest {
 
     @Test
     void 自己的申请用撤回不用作废() {
-        when(issueChangeRequestMapper.selectById(55L)).thenReturn(request("PENDING", 8L));
+        when(issueChangeRequestMapper.lockById(55L)).thenReturn(request("PENDING", 8L));
 
         assertThatThrownBy(() -> service.voidRequest(55L, 8L, "我不想等了"))
                 .isInstanceOf(BusinessException.class)
@@ -262,7 +262,7 @@ class IssueChangeRequestLoopTest {
 
     @Test
     void 管不着这个项目的人不能作废别人的申请() {
-        when(issueChangeRequestMapper.selectById(55L)).thenReturn(request("PENDING", 8L));
+        when(issueChangeRequestMapper.lockById(55L)).thenReturn(request("PENDING", 8L));
         when(issueMapper.selectById(11L)).thenReturn(issue());
         when(accessControlService.isSystemAdmin(77L)).thenReturn(false);
         when(projectMapper.selectById(3L)).thenReturn(project(1L));
@@ -276,7 +276,7 @@ class IssueChangeRequestLoopTest {
     @Test
     void 负责人作废成功_并把这件事交给收尾逻辑留痕() {
         IssueChangeRequest req = request("PENDING", 8L);
-        when(issueChangeRequestMapper.selectById(55L)).thenReturn(req);
+        when(issueChangeRequestMapper.lockById(55L)).thenReturn(req);
         Issue issue = issue();
         when(issueMapper.selectById(11L)).thenReturn(issue);
         when(accessControlService.isSystemAdmin(1L)).thenReturn(false);
@@ -293,7 +293,7 @@ class IssueChangeRequestLoopTest {
 
     @Test
     void 已经处理过的申请不能再作废() {
-        when(issueChangeRequestMapper.selectById(55L)).thenReturn(request("APPROVED", 8L));
+        when(issueChangeRequestMapper.lockById(55L)).thenReturn(request("APPROVED", 8L));
 
         assertThatThrownBy(() -> service.voidRequest(55L, 1L, "晚了"))
                 .isInstanceOf(BusinessException.class)

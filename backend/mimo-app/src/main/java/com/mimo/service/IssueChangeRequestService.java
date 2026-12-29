@@ -73,7 +73,7 @@ public class IssueChangeRequestService {
 
     @Transactional
     public ChangeRequestVO submit(Long issueId, CreateChangeRequest request, Long applicantId) {
-        Issue issue = requireIssue(issueId);
+        Issue issue = lockIssue(issueId);
         assertProjectMember(issue, applicantId);
         issueVersionService.ensureInitialSnapshot(issue, applicantId);
         int currentVersion = issueVersionService.latestVersionNo(issueId);
@@ -278,7 +278,7 @@ public class IssueChangeRequestService {
         if (Objects.equals(request.getApplicantId(), reviewerId)) {
             throw new BusinessException(ResultCode.FORBIDDEN, "不能审批自己提交的变更申请");
         }
-        Issue issue = requireIssue(request.getIssueId());
+        Issue issue = lockIssue(request.getIssueId());
         assertReviewer(issue, reviewerId);
 
         int currentVersion = issueVersionService.latestVersionNo(issue.getId());
@@ -495,8 +495,15 @@ public class IssueChangeRequestService {
         return String.valueOf(a).equals(String.valueOf(b));
     }
 
+    // 在读取版本或待审列表之前锁住工作项，避免等待期间沿用旧版本。
+    private Issue lockIssue(Long issueId) {
+        Issue issue = issueMapper.lockForTransition(issueId);
+        if (issue == null) throw new BusinessException(ResultCode.ISSUE_NOT_FOUND);
+        return issue;
+    }
+
     private IssueChangeRequest requirePending(Long requestId) {
-        IssueChangeRequest request = issueChangeRequestMapper.selectById(requestId);
+        IssueChangeRequest request = issueChangeRequestMapper.lockById(requestId);
         if (request == null) throw new BusinessException(ResultCode.NOT_FOUND, "变更申请不存在");
         if (!"PENDING".equals(request.getStatus())) {
             throw new BusinessException(ResultCode.BAD_REQUEST, "该变更申请已处理");

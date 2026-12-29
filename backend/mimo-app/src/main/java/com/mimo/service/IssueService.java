@@ -27,6 +27,7 @@ import com.mimo.dto.BoardSyncEvent;
 public class IssueService {
 
     private final IssueMapper issueMapper;
+    private final SprintMapper sprintMapper;
     private final IssueLabelMapper issueLabelMapper;
     private final BoardColumnMapper boardColumnMapper;
     private final ProjectMapper projectMapper;
@@ -56,6 +57,7 @@ public class IssueService {
     public IssueVO create(CreateRequest request, Long reporterId) {
         Project project = projectMapper.selectById(request.getProjectId());
         if (project == null) throw new BusinessException(ResultCode.PROJECT_NOT_FOUND);
+        validateSprint(request.getProjectId(), request.getSprintId());
         validateAssignee(request.getProjectId(), request.getAssigneeId());
 
         // 任务编号在插入时分配（见 IssueKeyAllocator，KNOWN-004：撞号自动重新取号）
@@ -235,7 +237,8 @@ public class IssueService {
         if (issue == null) throw new BusinessException(ResultCode.ISSUE_NOT_FOUND);
         issueVersionService.ensureInitialSnapshot(issue, operatorId);
 
-        if (!allowGovernedChanges && requiresChangeApproval(issue) && hasGovernedChanges(request, issue)) {
+        boolean governedEdit = !allowGovernedChanges && hasGovernedChanges(request, issue);
+        if (governedEdit && requiresChangeApproval(issue)) {
             throw new BusinessException(ResultCode.CONFLICT,
                     "该工作项已进入 Sprint，请提交变更申请后再修改需求字段");
         }
@@ -245,6 +248,12 @@ public class IssueService {
         String oldBugStatus = issue.getBugStatus();
         Long oldColumnId = issue.getColumnId();
         BoardColumn movedTo = applyTransition(issue, request, operatorId);
+        if (governedEdit && "DONE".equals(oldStatus) && requiresChangeApproval(issue)) {
+            throw new BusinessException(ResultCode.CONFLICT, "请先单独重开工作项，再提交需求变更申请");
+        }
+        if (changed(request.getSprintId(), issue.getSprintId())) {
+            validateSprint(issue.getProjectId(), request.getSprintId());
+        }
 
         if (request.getTitle() != null) issue.setTitle(request.getTitle());
         if (request.getDescription() != null) issue.setDescription(request.getDescription());
@@ -438,6 +447,17 @@ public class IssueService {
         if (clearFields.contains("fixedVersion")) update.set(Issue::getFixedVersion, null);
         issueMapper.update(issue, update);
         RowCaches.invalidateAll();
+    }
+
+    private void validateSprint(Long projectId, Long sprintId) {
+        if (sprintId == null) return;
+        Sprint sprint = sprintMapper.lockById(sprintId);
+        if (sprint == null || !projectId.equals(sprint.getProjectId())) {
+            throw new BusinessException(ResultCode.BAD_REQUEST, "请选择本项目的有效迭代");
+        }
+        if ("COMPLETED".equals(sprint.getStatus())) {
+            throw new BusinessException(ResultCode.CONFLICT, "迭代已结项，不能再加入工作项");
+        }
     }
 
     private boolean requiresChangeApproval(Issue issue) {

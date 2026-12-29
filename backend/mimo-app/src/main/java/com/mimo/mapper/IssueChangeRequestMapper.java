@@ -12,6 +12,9 @@ import java.util.Map;
 @Mapper
 public interface IssueChangeRequestMapper extends BaseMapper<IssueChangeRequest> {
 
+    @Select("SELECT * FROM issue_change_requests WHERE id = #{id} FOR UPDATE")
+    IssueChangeRequest lockById(@Param("id") Long id);
+
     // ═══════════════ 「我的申请」分页（v2.22.46 / BUG-250） ═══════════════
     //
     // 为什么写 SQL 而不是 wrapper + selectPage：这个列表**跳过工作项已删的申请**

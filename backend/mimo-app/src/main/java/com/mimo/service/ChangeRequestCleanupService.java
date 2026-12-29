@@ -104,7 +104,8 @@ public class ChangeRequestCleanupService {
         List<IssueChangeRequest> pending = issueChangeRequestMapper.selectList(
                 new LambdaQueryWrapper<IssueChangeRequest>()
                         .eq(IssueChangeRequest::getApplicantId, userId)
-                        .eq(IssueChangeRequest::getStatus, "PENDING"));
+                        .eq(IssueChangeRequest::getStatus, "PENDING")
+                        .last("FOR UPDATE"));
         int count = 0;
         for (IssueChangeRequest row : pending) {
             Issue issue = issueMapper.selectById(row.getIssueId());

@@ -65,6 +65,22 @@ if (fresh) {
   token = developer.token
   review = (await call('POST','/issues/'+task.id+'/reviews',{completionNote:'自测通过'})).data
   token = ownerToken
+  if (process.argv.includes('--governance')) {
+    const blocked = async () => {
+      await call('PUT','/board/issue/move',{issueId:task.id,targetColumnId:done,sortOrder:0},409)
+      await call('PUT','/issues',{id:task.id,status:'DONE'},409)
+      await call('PUT','/issues',{id:task.id,columnId:done},409)
+      assert.equal((await call('GET','/issues/'+task.id)).data.columnId,doing)
+    }
+    await blocked()
+    await call('PUT','/issue-reviews/'+review.id+'/reject',{note:'补充用例'})
+    await blocked()
+    token = developer.token
+    review = (await call('POST','/issues/'+task.id+'/reviews',{completionNote:'复测通过'})).data
+    token = ownerToken
+    assert.equal(review.roundNo,2)
+    console.log('PASS pending and rejected reviews block all three completion paths')
+  }
   await call('PUT','/issue-reviews/'+review.id+'/approve',{note:'验收通过'})
 }
 await call('PUT','/board/column',{id:done,name:'交付确认'})
@@ -72,6 +88,13 @@ await move(done)
 await call('PUT','/board/column',{id:done,name:'已归档'})
 if (fresh) await call('PUT','/sprints/'+sprintId+'/complete',{})
 
+if (fresh) {
+  await call('PUT','/issues',{id:task.id,columnId:doing,title:'越过审批'},409)
+  const unchanged = (await call('GET','/issues/'+task.id)).data
+  assert.equal(unchanged.title,'原始任务')
+  assert.equal(unchanged.status,'DONE')
+  await call('POST','/issues',{projectId:id,columnId:todo,sprintId,title:'已结项'},409)
+}
 await call('PUT','/issues',{id:task.id,title:'后来的标题'})
 await move(doing)
 await create('后来的任务')
@@ -319,3 +342,56 @@ try {
   assert.deepEqual(errors,[])
   console.log('PASS browser editor, preview and reload')
 } finally { await browser.close() }
+
+if (fresh && process.argv.includes('--governance')) {
+  const owner = token
+  const other = (await call('POST','/projects',{teamId,key:'G'+key.slice(2),name:'治理验证 '+key,template:'SCRUM'})).data
+  const foreign = (await call('GET','/board/'+other.id)).data.columns[0].id
+  const day = n => new Date(Date.now()+86400000*n).toISOString().slice(0,10)
+  const iteration = (await call('POST','/sprints',{projectId:other.id,name:'治理验证',startDate:day(0),endDate:day(7)})).data
+  await call('POST','/issues',{projectId:id,columnId:todo,title:'跨项目',sprintId:iteration.id},400)
+  const sample = await create('未排期')
+  await call('PUT','/issues',{id:sample.id,sprintId:iteration.id},400)
+  assert.equal((await call('GET','/issues/'+sample.id)).data.sprintId ?? null,null)
+  token = developer.token
+  const stale = (await call('POST','/issues/'+sample.id+'/change-requests',
+    {baseVersion:1,proposedChanges:{title:'过时的修改'},changeReason:'版本校验'})).data
+  token = owner
+  await call('PUT','/issues',{id:sample.id,title:'新版本'})
+  await call('PUT','/issue-change-requests/'+stale.id+'/approve',{note:'过时'},409)
+  assert.equal((await call('GET','/issues/'+sample.id)).data.title,'新版本')
+  const created = []
+  for (const decision of ['reject','withdraw','void','approve']) {
+    const card = (await call('POST','/issues',{projectId:other.id,columnId:foreign,
+      sprintId:iteration.id,title:'原文',type:'TASK',assigneeId:developer.userInfo.id})).data
+    const changes = '/issues/'+card.id+'/change-requests'
+    token = developer.token
+    const submit = () => call('POST',changes,{baseVersion:1,proposedChanges:{title:'已变更'},changeReason:'审批竞争'},null)
+    const submitted = await Promise.all([submit(),submit()])
+    assert.deepEqual(submitted.map(x=>x.code).sort(),[200,409])
+    const cr = submitted.find(x=>x.code===200).data
+    const decide = action => call('PUT','/issue-change-requests/'+cr.id+'/'+action,{note:'核对',reason:'作废'},null)
+    token = owner
+    const first = decide('approve')
+    if (decision==='withdraw') token = developer.token
+    const results = await Promise.all([first,decide(decision)])
+    token = owner
+    assert.deepEqual(results.map(x=>x.code).sort(),[200,400])
+    const history = (await call('GET',changes)).data
+    assert.equal(history.length,1)
+    const approved = history[0].status === 'APPROVED'
+    const expected = results[0].code===200 ? 'APPROVED' :
+      {reject:'REJECTED',withdraw:'WITHDRAWN',void:'VOIDED',approve:'APPROVED'}[decision]
+    assert.equal(history[0].status,expected)
+    assert.equal((await call('GET','/issues/'+card.id)).data.title,approved?'已变更':'原文')
+    assert.equal((await call('GET','/issues/'+card.id+'/versions')).data.length,approved?2:1)
+    created.push({changes,expected})
+  }
+  console.log('PASS reopening, sprint boundaries and four concurrent change decisions')
+  await call('DELETE','/projects/'+other.id)
+  const restored = (await call('POST','/recycle-bin/PROJECT/'+other.id+'/restore')).data
+  assert.equal(restored.restoredIssues,4)
+  assert.equal(restored.restoredSprints,1)
+  for (const {changes,expected} of created) assert.equal((await call('GET',changes)).data[0].status,expected)
+  console.log('PASS project restore retains decisions')
+}
