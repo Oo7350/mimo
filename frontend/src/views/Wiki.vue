@@ -1,5 +1,6 @@
 <template>
   <div class="wiki" ref="workspace" :style="{'--directory-width':directoryWidth+'px'}">
+    <WikiTransfer ref="transfer" :pages="flatTree" :project-id="projectId" @refresh="loadTree" />
     <!-- 左栏：目录树 -->
     <aside v-show="!collapsed" class="wiki__sidebar" :inert="saving">
       <button class="library-home" @click="goHome">项目知识库 <small>{{ flatTree.length }} 篇</small></button>
@@ -12,6 +13,11 @@
         </el-button>
       </div>
 
+      <div class="library-tools">
+        <button @click="transfer?.open('in')"><el-icon><Upload/></el-icon>导入</button>
+        <button @click="transfer?.open('out')"><el-icon><Download/></el-icon>批量导出</button>
+        <button :aria-pressed="onlyStars" @click="clearSearch(); onlyStars=!onlyStars"><el-icon><Star/></el-icon>收藏</button>
+      </div>
       <!-- 搜索结果 -->
       <div v-if="searching" class="wiki__search-results">
         <div v-for="r in searchResults" :key="r.id" class="wiki__search-item" @click="openPage(r.id)">
@@ -24,6 +30,10 @@
         </div>
       </div>
 
+      <div v-else-if="onlyStars" class="wiki__search-results">
+        <button v-for="node in favorites" :key="node.id" class="star-link" @click="openPage(node.id)">{{node.title}}</button>
+        <el-empty v-if="!favorites.length" description="尚未收藏文档" :image-size="52" />
+      </div>
       <!-- 目录树 -->
       <el-scrollbar v-else class="wiki__tree-scroll">
         <el-tree
@@ -43,10 +53,12 @@
             <div class="wiki__tree-node" @contextmenu.prevent.stop="openContextMenu($event, data)">
               <span class="wiki__tree-label">{{ data.title }}</span>
               <el-dropdown trigger="click" @command="(cmd: string) => handleTreeCommand(cmd, data as WikiTreeVO)">
-                <el-icon class="wiki__tree-more"><MoreFilled /></el-icon>
+                <el-icon class="wiki__tree-more" @click.stop><MoreFilled /></el-icon>
                 <template #dropdown>
                   <el-dropdown-menu>
                     <el-dropdown-item command="create">新建子页面</el-dropdown-item>
+                    <el-dropdown-item command="import">导入子页面</el-dropdown-item>
+                    <el-dropdown-item command="star">{{stars.includes(data.id)?'取消收藏':'收藏'}}</el-dropdown-item>
                     <el-dropdown-item command="delete" divided>删除页面</el-dropdown-item>
                   </el-dropdown-menu>
                 </template>
@@ -116,6 +128,28 @@
               </div>
             </div>
             <div class="wiki__page-actions">
+              <el-button size="small" @click="toggleStar(currentPage.id)" :type="stars.includes(currentPage.id)?'warning':'default'">
+                <el-icon><Star/></el-icon>{{ stars.includes(currentPage.id)?'已收藏':'收藏' }}
+              </el-button>
+              <el-dropdown trigger="click" :disabled="!!exporting" @command="exportCurrent">
+                <el-button size="small" :loading="!!exporting"><el-icon><Download/></el-icon>导出</el-button>
+                <template #dropdown><el-dropdown-menu>
+                  <el-dropdown-item command="docx">Word (.docx)</el-dropdown-item>
+                  <el-dropdown-item command="pdf">PDF (.pdf)</el-dropdown-item>
+                  <el-dropdown-item command="md">Markdown (.md)</el-dropdown-item>
+                  <el-dropdown-item command="html">网页 (.html)</el-dropdown-item>
+                  <el-dropdown-item command="txt">纯文本 (.txt)</el-dropdown-item>
+                  <el-dropdown-item divided command="batch">批量导出</el-dropdown-item>
+                </el-dropdown-menu></template>
+              </el-dropdown>
+              <el-popover trigger="click" width="230" placement="bottom">
+                <template #reference><el-button size="small">阅读设置</el-button></template>
+                <strong>正文字号 · {{fontSize}} px</strong>
+                <el-slider v-model="fontSize" :min="14" :max="24" :step="1"/>
+                <el-switch v-model="narrow" active-text="限制行宽"/>
+                <el-button link type="primary" @click="fontSize=16;narrow=false">恢复默认</el-button>
+              </el-popover>
+              <el-button size="small" @click="copyLink(currentPage.id)">复制链接</el-button>
               <el-button size="small" @click="startEdit">
                 <el-icon><Edit /></el-icon>编辑
               </el-button>
@@ -131,7 +165,7 @@
               </el-button>
             </div>
           </div>
-          <WikiContent :content="currentPage.content || ''" />
+          <WikiContent class="reading-body" :style="{fontSize:fontSize+'px',maxWidth:narrow?'38em':'none'}" :content="currentPage.content || ''" />
 
           <!-- 附件区 -->
           <div v-if="attachments.length" class="wiki__attachments">
@@ -255,6 +289,11 @@
 
 <script setup lang="ts">
 import { ref, computed, onMounted, nextTick, onBeforeUnmount } from "vue"
+import WikiTransfer from './WikiTransfer.vue'
+import {exportPage,stripTokens,type Format} from '@/utils/wikiFiles'
+import {useUserStore} from '@/store/user'
+import {useStorage} from '@vueuse/core'
+import {Star} from '@element-plus/icons-vue'
 import WikiWriter from "./WikiWriter.vue"
 import WikiContent from "./WikiContent.vue"
 import { useRoute, onBeforeRouteLeave, onBeforeRouteUpdate } from "vue-router"
@@ -332,6 +371,40 @@ const templates = [
   { icon:ChatLineSquare, name:"会议纪要", tip:"决策与分工", body:"## 会议议题\n\n\n## 关键决策\n\n\n## 行动项\n\n| 事项 | 负责人 | 截止日期 |\n| --- | --- | --- |\n| | | |" },
   { icon:DataAnalysis, name:"迭代复盘", tip:"成果与改进", body:"## 交付成果\n\n\n## 问题与原因\n\n\n## 下轮改进\n\n- " },
 ]
+const transfer=ref<InstanceType<typeof WikiTransfer>>()
+const exporting=ref('')
+const onlyStars=ref(false)
+const fontSize=ref(16)
+const narrow=ref(false)
+const account=useUserStore()
+const starData=useStorage<Record<string,number[]>>('mimo:wiki:stars',{})
+const starKey=computed(()=>String(account.userInfo?.id)+':'+projectId)
+const stars=computed({
+  get:()=>starData.value[starKey.value] || [],
+  set:(ids:number[])=>{starData.value[starKey.value]=ids},
+})
+const favorites=computed(()=>flatTree.value.filter(node=>stars.value.includes(node.id)))
+function toggleStar(id:number){
+  stars.value=stars.value.includes(id)?stars.value.filter(item=>item!==id):[...stars.value,id]
+}
+async function copyLink(id:number){
+  const url=new URL(location.href)
+  url.searchParams.set('page',String(id))
+  try{
+    await navigator.clipboard.writeText(url.href)
+    ElMessage.success('链接已复制，仅项目成员可访问')
+  }catch{
+    await ElMessageBox.prompt('请手动复制此项目内链接','文档链接',{inputValue:url.href,showCancelButton:false}).catch(()=>{})
+  }
+}
+async function exportCurrent(format:Format|'batch'){
+  if(format==='batch')return transfer.value?.open('out')
+  if(!currentPage.value || exporting.value)return
+  exporting.value=format
+  try{await exportPage(currentPage.value,format)}
+  catch(error:any){if(!error?.mimoHandled)ElMessage.error('导出失败，请检查图片和文档内容后重试')}
+  finally{exporting.value=''}
+}
 const recent = computed(()=>[...flatTree.value].sort((a,b)=>(b.updatedAt || "").localeCompare(a.updatedAt || "")).slice(0,8))
 async function applyTemplate(body:string) {
   if (createForm.value.content === body) return
@@ -416,9 +489,7 @@ async function closeGroup(command:string) {
   else readSequence++
   ids.forEach(forget)
 }
-function cleanLinks(body:string) {
-  return body.replace(/(\/api\/wiki\/attachments\/\d+\/download)\?token=[^)\s"']*/g,"$1")
-}
+const cleanLinks = stripTokens
 
 async function loadTree() {
   const res = await getWikiTree(projectId)
@@ -597,6 +668,8 @@ async function handleDeletePage(id = currentPage.value?.id) {
 }
 
 function handleTreeCommand(cmd: string, node: WikiTreeVO) {
+  if (cmd === "star") toggleStar(node.id)
+  if (cmd === "import") transfer.value?.open("in",node.id)
   if (cmd === "create") openCreateDialog(node)
   if (cmd === "delete") {
     handleDeletePage(node.id)
@@ -790,6 +863,14 @@ onMounted(async () => {
 .doc-tabs button>i:not(.el-icon) {display:inline-block;background:#e18132;width:7px;height:7px;border-radius:50%;margin-right:6px}
 .doc-nav .toggle-dir {color:var(--el-color-primary);font-weight:600}
 .doc-nav .tab-menu {padding-inline:14px}
+ .library-tools {display:flex;align-items:center;gap:3px;padding:4px 6px 8px;border-bottom:1px solid var(--el-border-color-lighter)}
+.library-tools button,.star-link {display:flex;align-items:center;justify-content:center;gap:3px;flex:1;white-space:nowrap;font-size:12px;background:none;color:var(--el-text-color-regular);border:none;border-radius:6px;cursor:pointer;padding:8px 2px}
+.library-tools button:hover,.library-tools button[aria-pressed=true],.star-link:hover {color:var(--el-color-primary);background:var(--el-color-primary-light-9)}
+.star-link {width:100%;justify-content:flex-start;white-space:normal;overflow-wrap:anywhere;padding:10px;font-size:14px}
+.reading-body {margin:auto}
+.wiki__page-actions :deep(.el-button) {margin-left:0}
+.wiki__page-head .wiki__page-actions {justify-content:flex-start}
+@media(max-width:740px){.wiki .wiki__sidebar {max-height:270px}}
 /* 左栏 */
 .wiki__sidebar {
   width:min(48%,var(--directory-width));
