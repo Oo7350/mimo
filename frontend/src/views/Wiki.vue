@@ -1,7 +1,7 @@
 <template>
-  <div class="wiki">
+  <div class="wiki" ref="workspace" :style="{'--directory-width':directoryWidth+'px'}">
     <!-- 左栏：目录树 -->
-    <aside class="wiki__sidebar" :inert="editing">
+    <aside v-show="!collapsed" class="wiki__sidebar" :inert="saving">
       <button class="library-home" @click="goHome">项目知识库 <small>{{ flatTree.length }} 篇</small></button>
       <div class="wiki__sidebar-head">
         <el-input v-model="keyword" placeholder="搜索页面..." clearable size="small" @clear="clearSearch" @keyup.enter="doSearch">
@@ -29,6 +29,7 @@
         <el-tree
           :data="tree"
           node-key="id"
+          :current-node-key="currentPage?.id"
           default-expand-all
           :expand-on-click-node="false"
           :props="{ label: 'title', children: 'children' }"
@@ -57,7 +58,36 @@
     </aside>
 
     <!-- 右栏：内容区 -->
-    <main class="wiki__content">
+    <div v-show="!collapsed" class="divider" role="separator" tabindex="0" aria-label="目录宽度"
+      aria-orientation="vertical" :aria-valuenow="directoryWidth" aria-valuemin="200" aria-valuemax="460"
+      title="拖动调整目录宽度，双击恢复" @pointerdown="beginResize" @pointermove="resizeDirectory"
+      @dblclick="directoryWidth=244" @keydown.home.prevent="directoryWidth=244"
+      @keydown.left.prevent="resizeBy(-20)" @keydown.right.prevent="resizeBy(20)"></div>
+    <div class="reading" :inert="saving">
+      <nav class="doc-nav" aria-label="打开的文档">
+        <button class="toggle-dir" :title="collapsed?'展开目录':'收起目录'" @click="collapsed=!collapsed">
+          <el-icon><Fold v-if="!collapsed"/><Expand v-else/></el-icon>目录
+        </button>
+        <div class="doc-tabs" ref="tabStrip">
+          <button :aria-current="!currentPage?'page':undefined" @click="goHome">首页</button>
+          <div v-for="tab in tabs" :key="tab.id" :data-page="tab.id" :class="{active:currentPage?.id===tab.id}"
+            @mousedown.middle.prevent="closeTab(tab.id)">
+            <button :aria-current="currentPage?.id===tab.id?'page':undefined" :title="tab.title" @click="openPage(tab.id)">
+              <i v-if="dirty(tab.id)" aria-label="未保存"></i>{{ tab.title }}
+            </button>
+            <button class="close-tab" :aria-label="'关闭 '+tab.title" @click="closeTab(tab.id)"><el-icon><Close /></el-icon></button>
+          </div>
+        </div>
+        <el-dropdown v-if="tabs.length" trigger="click" @command="closeGroup">
+          <button class="tab-menu" aria-label="标签管理"><el-icon><MoreFilled/></el-icon></button>
+          <template #dropdown><el-dropdown-menu>
+            <el-dropdown-item command="others" :disabled="!currentPage || tabs.length===1">关闭其他标签</el-dropdown-item>
+            <el-dropdown-item command="all">关闭全部标签</el-dropdown-item>
+          </el-dropdown-menu></template>
+        </el-dropdown>
+      </nav>
+      <main class="wiki__content" ref="reader">
+      <el-alert v-if="readError" type="error" :closable="false">文档未能打开 <el-button link @click="openPage(readError)">重试</el-button></el-alert>
       <section v-if="!currentPage && !editing" class="library">
         <small>项目知识库 · {{ flatTree.length }} 篇文档</small>
         <h2>从一份文档开始</h2>
@@ -128,17 +158,20 @@
         <!-- 编辑模式 -->
         <div v-else-if="editing" class="wiki__editor" :inert="saving">
           <el-input v-model="editForm.title" placeholder="页面标题" size="large" class="wiki__editor-title" />
-          <WikiWriter v-model="editForm.content" @paste-image="handlePaste" />
+          <el-alert v-if="staleDraft" type="warning" :closable="false">原文已有新版本。请先复制草稿，再取消编辑并核对最新正文。</el-alert>
+          <small v-else>切换标签可保留草稿，离开知识库前请保存。</small>
+          <WikiWriter :key="currentPage?.id" v-model="editForm.content" @paste-image="handlePaste" />
           <el-input v-model="editForm.changeSummary" placeholder="变更摘要（可选，会记录在版本历史中）" size="small" />
           <div class="wiki__editor-actions">
-            <el-button type="primary" :loading="saving" @click="saveEdit">
+            <el-button type="primary" :loading="saving" :disabled="staleDraft" @click="saveEdit">
               <el-icon><Check /></el-icon>保存
             </el-button>
             <el-button @click="cancelEdit">取消</el-button>
           </div>
         </div>
       </template>
-    </main>
+      </main>
+    </div>
 
     <!-- 新建页面弹窗 -->
     <el-dialog v-model="createDialogVisible" title="新建页面" width="min(900px, 96vw)" top="5vh" :close-on-click-modal="false" :show-close="!creating" :close-on-press-escape="!creating" destroy-on-close>
@@ -221,14 +254,15 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted } from "vue"
+import { ref, computed, onMounted, nextTick, onBeforeUnmount } from "vue"
 import WikiWriter from "./WikiWriter.vue"
 import WikiContent from "./WikiContent.vue"
-import { useRoute } from "vue-router"
+import { useRoute, onBeforeRouteLeave, onBeforeRouteUpdate } from "vue-router"
 import { ElMessage, ElMessageBox } from "element-plus"
 import {
   Search,
   Plus,
+  Fold, Expand, Close,
   MoreFilled,
   Edit,
   Document,
@@ -304,12 +338,83 @@ async function applyTemplate(body:string) {
   if (createForm.value.content.trim() && !await ElMessageBox.confirm("切换模板将替换当前正文，继续吗？","切换模板").then(()=>true,()=>false)) return
   createForm.value.content = body
 }
+const workspace = ref<HTMLElement>()
+const reader = ref<HTMLElement>()
+const tabStrip = ref<HTMLElement>()
+const directoryWidth = ref(244)
+const collapsed = ref(false)
+const tabs = ref<{id:number;title:string}[]>([])
+const readError = ref(0)
+const positions = new Map<number,number>()
+const drafts = ref<Record<number,{version:number;original:string;title:string;form:typeof editForm.value}>>({})
+const staleDraft = computed(()=>!!currentPage.value && editing.value &&
+  drafts.value[currentPage.value.id]?.version !== currentPage.value.version)
 let readSequence = 0
+let origin = 0
+function beginResize(e:PointerEvent) {
+  if (e.button !== 0) return
+  origin = (e.currentTarget as HTMLElement).getBoundingClientRect().left - e.clientX
+  ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
+}
+function resizeBy(delta:number) {
+  directoryWidth.value = Math.max(200,Math.min(460,directoryWidth.value+delta))
+}
+function resizeDirectory(e:PointerEvent) {
+  if (!(e.currentTarget as HTMLElement).hasPointerCapture(e.pointerId) || !workspace.value) return
+  const box = workspace.value.getBoundingClientRect()
+  directoryWidth.value = Math.round(Math.max(200,Math.min(460,box.width*.48,e.clientX+origin-box.left)))
+}
+function dirty(id:number) {
+  const d = drafts.value[id]
+  return !!d && (d.form.content!==d.original || d.form.title!==d.title || !!d.form.changeSummary)
+}
+function hasDrafts() {return tabs.value.some(tab=>dirty(tab.id))}
+function confirmDiscard(message:string) {
+  return ElMessageBox.confirm(message,"有未保存的修改",{confirmButtonText:"放弃修改",cancelButtonText:"继续保留",type:"warning"}).then(()=>true,()=>false)
+}
+function guardLeave() {return !hasDrafts() || confirmDiscard("离开知识库将丢失未保存的草稿。")}
+onBeforeRouteLeave(guardLeave)
+onBeforeRouteUpdate((to,from)=>to.path===from.path || guardLeave())
+function preventLoss(e:BeforeUnloadEvent) {
+  if (hasDrafts()) {e.preventDefault(); e.returnValue=true}
+}
+onMounted(()=>window.addEventListener("beforeunload",preventLoss))
+onBeforeUnmount(()=>window.removeEventListener("beforeunload",preventLoss))
+function rememberPosition() {
+  if (currentPage.value && reader.value && !editing.value) positions.set(currentPage.value.id,reader.value.scrollTop)
+}
 function goHome(){
+  rememberPosition()
   readSequence++
+  readError.value=0
+  editing.value=false
   currentPage.value = null
   attachments.value = []
   clearSearch()
+  if (reader.value) reader.value.scrollTop=0
+  if (tabStrip.value) tabStrip.value.scrollLeft=0
+}
+function forget(id:number) {
+  delete drafts.value[id]
+  positions.delete(id)
+  tabs.value=tabs.value.filter(tab=>tab.id!==id)
+}
+async function closeTab(id:number) {
+  if (dirty(id) && !await confirmDiscard("关闭此标签将丢失这篇文档的修改。")) return
+  const index=tabs.value.findIndex(tab=>tab.id===id)
+  const active=currentPage.value?.id===id
+  if (active) goHome()
+  else readSequence++
+  forget(id)
+  const next=tabs.value[index] || tabs.value[index-1]
+  if (active && next) await openPage(next.id)
+}
+async function closeGroup(command:string) {
+  const ids=tabs.value.filter(tab=>command==="all" || tab.id!==currentPage.value?.id).map(tab=>tab.id)
+  if (ids.some(dirty) && !await confirmDiscard("关闭这些标签将丢失其中未保存的草稿。")) return
+  if (command==="all") goHome()
+  else readSequence++
+  ids.forEach(forget)
 }
 function cleanLinks(body:string) {
   return body.replace(/(\/api\/wiki\/attachments\/\d+\/download)\?token=[^)\s"']*/g,"$1")
@@ -364,11 +469,28 @@ async function handleNodeDrop(
 
 async function openPage(id: number) {
   const seq = ++readSequence
-  const page = (await getWikiPage(id)).data
+  readError.value=0
+  let page:WikiPageVO
+  try {page = (await getWikiPage(id)).data}
+  catch {
+    if (seq===readSequence) readError.value=id
+    return
+  }
   if (seq !== readSequence) return
+  rememberPosition()
   currentPage.value = page
-  editing.value = false
+  const tab=tabs.value.find(item=>item.id===id)
+  if (tab) tab.title=page.title
+  else tabs.value.push({id,title:page.title})
+  if (drafts.value[id]?.version!==page.version && !dirty(id)) delete drafts.value[id]
+  const draft=drafts.value[id]
+  editing.value=!!draft
+  if (draft) editForm.value=draft.form
   attachments.value = []
+  await nextTick()
+  if (seq!==readSequence) return
+  if (reader.value) reader.value.scrollTop=draft ? 0 : positions.get(id) || 0
+  tabStrip.value?.querySelector('[data-page="'+id+'"]')?.scrollIntoView({block:"nearest",inline:"nearest"})
   await refreshFiles(id)
 }
 async function refreshFiles(pageId:number) {
@@ -406,21 +528,24 @@ async function handleCreate() {
 
 function startEdit() {
   if (!currentPage.value) return
+  rememberPosition()
   editForm.value = {
     title: currentPage.value.title,
     content: cleanLinks(currentPage.value.content ?? ""),
     changeSummary: "",
   }
+  drafts.value[currentPage.value.id]={version:currentPage.value.version,original:editForm.value.content,title:editForm.value.title,form:editForm.value}
   editing.value = true
 }
 
 async function saveEdit() {
   if (!currentPage.value) return
-  if (saving.value) return
+  if (saving.value || staleDraft.value) return
   if (!editForm.value.title.trim()) {
     ElMessage.warning("标题不能为空")
     return
   }
+  readSequence++
   saving.value = true
   try {
     const page = (await updateWikiPage(currentPage.value.id, {
@@ -428,6 +553,7 @@ async function saveEdit() {
       content: cleanLinks(editForm.value.content),
       changeSummary: editForm.value.changeSummary || undefined,
     })).data
+    delete drafts.value[page.id]
     ElMessage.success("已保存")
     editing.value = false
     await loadTree()
@@ -437,8 +563,13 @@ async function saveEdit() {
   }
 }
 
-function cancelEdit() {
+async function cancelEdit() {
+  const id=currentPage.value?.id
+  if (!id || (dirty(id) && !await confirmDiscard("取消编辑会丢失本次修改。"))) return
+  delete drafts.value[id]
   editing.value = false
+  await nextTick()
+  if (reader.value) reader.value.scrollTop=positions.get(id) || 0
 }
 
 async function handleDeletePage(id = currentPage.value?.id) {
@@ -448,10 +579,20 @@ async function handleDeletePage(id = currentPage.value?.id) {
     confirmButtonText: "删除",
     cancelButtonText: "取消",
   }).then(()=>true,()=>false)) return
+  const removed = new Set<number>()
+  function collect(node:WikiTreeVO) {
+    removed.add(node.id)
+    node.children?.forEach(collect)
+  }
+  const target=flatTree.value.find(node=>node.id===id)
+  if (target) collect(target)
+  else removed.add(id)
+  if ([...removed].some(dirty) && !await confirmDiscard("要删除的页面中有未保存的草稿，继续删除吗？")) return
   await deleteWikiPage(id)
   ElMessage.success("页面已删除")
-  currentPage.value = null
-  attachments.value = []
+  readSequence++
+  if (currentPage.value && removed.has(currentPage.value.id)) goHome()
+  removed.forEach(forget)
   await loadTree()
 }
 
@@ -559,7 +700,7 @@ async function handlePaste(e: ClipboardEvent) {
   const pageId = currentPage.value.id
   ElMessage.info("正在上传图片...")
   const att = (await uploadWikiAttachment(pageId, img)).data
-  if (!editing.value || currentPage.value?.id !== pageId) return
+  if (!editing.value || currentPage.value?.id !== pageId || !(e.target as HTMLTextAreaElement).isConnected) return
   const md = `
 ![${att.fileName}](/api/wiki/attachments/${att.id}/download)
 `
@@ -632,9 +773,26 @@ onMounted(async () => {
   border: 1px solid var(--el-border-color-lighter);
 }
 
+/* 文档工作区 */
+.reading {flex:1;min-width:0;display:flex;flex-direction:column}
+.divider {position:relative;width:6px;cursor:col-resize;touch-action:none;flex-shrink:0}
+.divider::after {content:"";position:absolute;inset:46% 1px;border-radius:6px;background:var(--el-border-color)}
+.divider:hover::after,.divider:focus-visible::after {background:var(--el-color-primary)}
+.doc-nav,.doc-tabs,.doc-tabs>div,.doc-nav button {display:flex;align-items:center}
+.doc-nav {border-bottom:1px solid var(--el-border-color-light);background:var(--el-fill-color-lighter);min-height:46px;flex-shrink:0}
+.doc-tabs {flex:1;overflow-x:auto;scrollbar-width:thin;min-width:0}
+.doc-nav button {font:inherit;font-size:13px;cursor:pointer;color:var(--el-text-color-regular);background:none;border:0;padding:0 12px;min-height:42px;white-space:nowrap;gap:6px}
+.doc-tabs>div {border-left:1px solid var(--el-border-color-light);flex-shrink:0}
+.doc-tabs>div.active,.doc-tabs>button[aria-current] {background:var(--el-bg-color);box-shadow:inset 0 -3px var(--el-color-primary)}
+.doc-tabs button[aria-current],.doc-nav button:hover {color:var(--el-color-primary);font-weight:600}
+.doc-tabs>div button:first-child {display:block;max-width:174px;text-overflow:ellipsis;overflow:hidden;padding-right:4px}
+.doc-tabs .close-tab {padding:0 9px}
+.doc-tabs button>i:not(.el-icon) {display:inline-block;background:#e18132;width:7px;height:7px;border-radius:50%;margin-right:6px}
+.doc-nav .toggle-dir {color:var(--el-color-primary);font-weight:600}
+.doc-nav .tab-menu {padding-inline:14px}
 /* 左栏 */
 .wiki__sidebar {
-  width: clamp(220px,26%,310px);
+  width:min(48%,var(--directory-width));
   flex-shrink:0;
   border-right: 1px solid var(--el-border-color-lighter);
   display: flex;
@@ -946,8 +1104,9 @@ onMounted(async () => {
 @media(max-width:740px){
  .wiki {flex-direction:column;height:auto}
  .wiki__sidebar {width:100%;max-height:210px;border-bottom:1px solid var(--el-border-color)}
- .wiki__sidebar[inert] {display:none}
+ .divider {display:none}
  .wiki__content {padding:18px 14px}
+ .reading {min-height:460px}
  .wiki__tree-more {opacity:1}
 }
 </style>

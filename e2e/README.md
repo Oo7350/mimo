@@ -1,5 +1,7 @@
 # Mimo 端到端用例（核心链路）
 
+工作区回归 `node e2e/workspace-writing.mjs` 还覆盖知识库目录拖动及双击复位、双文档阅读位置、草稿恢复、放弃确认、版本变化保护、中键关闭与手机标签管理。
+
 ## 建卡附件、时间线与知识库
 
 运行 `node e2e/workspace-writing.mjs`，使用 dashboard-shortcuts.mjs 相同的演示账号、MIMO_TEST_BASE 和 MIMO_STORY_PATH。真实登录并读取项目与看板详情，浏览器拦截建卡、上传、时间线及知识库接口。覆盖部分失败重试、依赖、模板、图片下载及手机布局。设置 SHOTS 可保存截图。
