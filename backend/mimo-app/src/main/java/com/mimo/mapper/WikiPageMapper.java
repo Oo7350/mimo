@@ -17,7 +17,7 @@ public interface WikiPageMapper extends BaseMapper<WikiPage> {
      */
     @Select("SELECT id, project_id, parent_id, title, slug, author_id, editor_id, " +
             "version, sort_order, is_pinned, view_count, created_at, updated_at " +
-            "FROM wiki_pages WHERE project_id = #{projectId} " +
+            "FROM wiki_pages WHERE project_id = #{projectId} AND id NOT IN (SELECT page_id FROM wiki_trash) " +
             "ORDER BY is_pinned DESC, sort_order ASC, id ASC")
     List<WikiPage> listTreeByProject(@Param("projectId") Long projectId);
 
@@ -27,7 +27,7 @@ public interface WikiPageMapper extends BaseMapper<WikiPage> {
     @Select("SELECT id, project_id, parent_id, title, author_id, editor_id, version, " +
             "is_pinned, view_count, created_at, updated_at, " +
             "LEFT(content, 300) AS content " +
-            "FROM wiki_pages WHERE project_id = #{projectId} " +
+            "FROM wiki_pages WHERE project_id = #{projectId} AND id NOT IN (SELECT page_id FROM wiki_trash) " +
             "AND (title LIKE CONCAT('%', #{q}, '%') OR content LIKE CONCAT('%', #{q}, '%')) " +
             "ORDER BY updated_at DESC LIMIT 50")
     List<WikiPage> search(@Param("projectId") Long projectId, @Param("q") String q);

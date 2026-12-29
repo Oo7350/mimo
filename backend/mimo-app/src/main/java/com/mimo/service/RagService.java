@@ -47,7 +47,7 @@ public class RagService {
     @Transactional
     public IndexResultVO rebuildIndex(Long projectId) {
         List<WikiPage> pages = wikiPageMapper.selectList(new LambdaQueryWrapper<WikiPage>()
-                .eq(WikiPage::getProjectId, projectId));
+                .eq(WikiPage::getProjectId, projectId).notInSql(WikiPage::getId,"SELECT page_id FROM wiki_trash"));
         List<Issue> issues = issueMapper.selectList(new LambdaQueryWrapper<Issue>()
                 .eq(Issue::getProjectId, projectId));
         Map<Long, Issue> issueById = issues.stream()
@@ -219,7 +219,8 @@ public class RagService {
 
     private List<ScoredDocument> retrieve(Long projectId, String question, int topK) {
         List<RagDocument> documents = ragDocumentMapper.selectList(
-                new LambdaQueryWrapper<RagDocument>().eq(RagDocument::getProjectId, projectId));
+                new LambdaQueryWrapper<RagDocument>().eq(RagDocument::getProjectId, projectId)
+                        .apply("(source_type != 'WIKI' OR source_id NOT IN (SELECT page_id FROM wiki_trash))"));
         if (documents.isEmpty()) return List.of();
         Set<String> queryTerms = tokenize(question);
         if (queryTerms.isEmpty()) return List.of();

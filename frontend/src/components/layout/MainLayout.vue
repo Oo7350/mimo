@@ -232,6 +232,7 @@ const navGroups = [
       // v2.22.36：这一条以前不存在 —— 审批申请的「我的申请」页签藏在管理员的「审批管理」里，
       // 普通成员菜单上看不到；变更申请更是只有"回那张卡里翻"一条路。放在常用组第一屏。
       { label: '我的申请', path: '/my-requests', icon: 'nav-approval' },
+      { label: '总知识库', path: '/knowledge', icon: 'nav-wiki' },
       { label: '日历', path: '/calendar', icon: 'nav-calendar' },
       { label: '公告', path: '/announcements', icon: 'nav-megaphone' },
       { label: '收件箱', path: '/email/inbox', icon: 'nav-inbox' },
@@ -397,6 +398,11 @@ async function handleNotifClick(n: any) {
   if (!n.isRead) await handleMarkRead(n.id)
   if (account !== userStore.userInfo?.id) return
   showNotifications.value = false
+  if (id && n.relatedType === 'WIKI') {
+    const {default:request}=await import('@/api/request')
+    const project=(await request.get('/wiki/pages/'+id+'/project')).data
+    return router.push('/projects/'+project+'/wiki?page='+id)
+  }
   if (id && n.relatedType === 'ISSUE') {
     const group = notificationGroup(n)
     const tab = group === '审批' ? 'governance' : group === '验收' ? 'reviews' : group === '提及' ? 'comments' : undefined

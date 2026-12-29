@@ -22,6 +22,28 @@ public class WikiController {
 
     private final WikiService wikiService;
 
+    @GetMapping("/trash")
+    public Result<List<java.util.Map<String,Object>>> trash(@RequestParam Long projectId,Authentication auth){
+        return Result.success(wikiService.trash(projectId,getUserId(auth)));
+    }
+
+    @PostMapping("/pages/{id}/recover")
+    public Result<Void> recover(@PathVariable Long id,Authentication auth){
+        wikiService.recover(id,getUserId(auth));
+        return Result.successMessage("已恢复");
+    }
+
+    @PutMapping("/pages/{id}/subscription")
+    public Result<Void> subscribe(@PathVariable Long id,@RequestParam boolean enabled,Authentication auth){
+        wikiService.subscribe(id,getUserId(auth),enabled);
+        return Result.successMessage("已更新订阅");
+    }
+
+    @GetMapping("/pages/{id}/project")
+    public Result<Long> project(@PathVariable Long id,Authentication auth){
+        return Result.success(wikiService.projectForPage(id,getUserId(auth)));
+    }
+
     /** 目录树（轻量，不含正文）；需要项目成员身份 */
     @GetMapping("/tree")
     public Result<List<WikiDTO.TreeVO>> tree(@RequestParam Long projectId, Authentication auth) {
@@ -48,7 +70,7 @@ public class WikiController {
     @DeleteMapping("/pages/{id}")
     public Result<Void> delete(@PathVariable Long id, Authentication auth) {
         wikiService.delete(id, getUserId(auth));
-        return Result.successMessage("页面已删除");
+        return Result.successMessage("已移入知识库回收站");
     }
 
     /** 移动页面（拖拽排序）：body { parentId?, targetId, position: before|after|inner } */

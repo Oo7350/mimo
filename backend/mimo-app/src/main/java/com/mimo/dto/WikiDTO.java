@@ -29,6 +29,7 @@ public class WikiDTO {
 
     @Data
     public static class PageVO {
+        private boolean subscribed;
         private Long id;
         private Long projectId;
         private Long parentId;

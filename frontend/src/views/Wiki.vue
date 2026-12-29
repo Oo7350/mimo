@@ -18,6 +18,10 @@
         <button @click="transfer?.open('out')"><el-icon><Download/></el-icon>批量导出</button>
         <button :aria-pressed="onlyStars" @click="clearSearch(); onlyStars=!onlyStars"><el-icon><Star/></el-icon>收藏</button>
       </div>
+      <div class="library-tools">
+        <button @click="$router.push('/knowledge')">总知识库</button>
+        <button @click="showBin">项目回收站</button>
+      </div>
       <!-- 搜索结果 -->
       <div v-if="searching" class="wiki__search-results">
         <div v-for="r in searchResults" :key="r.id" class="wiki__search-item" @click="openPage(r.id)">
@@ -150,6 +154,7 @@
                 <el-button link type="primary" @click="fontSize=16;narrow=false">恢复默认</el-button>
               </el-popover>
               <el-button size="small" @click="copyLink(currentPage.id)">复制链接</el-button>
+              <el-button size="small" :loading="watching" @click="toggleWatch">{{currentPage.subscribed?'取消订阅':'订阅更新'}}</el-button>
               <el-button size="small" @click="startEdit">
                 <el-icon><Edit /></el-icon>编辑
               </el-button>
@@ -229,6 +234,16 @@
       </template>
     </el-dialog>
 
+    <el-dialog v-model="binVisible" title="项目知识库回收站" width="min(600px,94vw)">
+      <p>恢复时将一并还原子页面、历史和附件。原父页面仍在回收站时，恢复至根目录。</p>
+      <el-skeleton v-if="binLoading" :rows="3" />
+      <el-alert v-else-if="binFailed" type="error">读取失败 <el-button link @click="showBin">重试</el-button></el-alert>
+      <el-empty v-else-if="!bin.length" description="回收站为空" />
+      <div class="bin-row" v-for="entry in bin" :key="entry.id">
+        <div>{{ entry.title }} · {{ entry.total }} 页 <small>{{formatTime(entry.deletedAt)}}</small></div>
+        <el-button :disabled="recovering" @click="recover(entry.id)">恢复</el-button>
+      </div>
+    </el-dialog>
     <!-- 版本历史抽屉 -->
     <el-drawer v-model="versionsDrawer" title="版本历史" size="400px">
       <div v-if="currentVersion" class="wiki__version-preview">
@@ -289,6 +304,8 @@
 
 <script setup lang="ts">
 import { ref, computed, onMounted, nextTick, onBeforeUnmount } from "vue"
+import request from '@/api/request'
+import {watch} from 'vue'
 import WikiTransfer from './WikiTransfer.vue'
 import {exportPage,stripTokens,type Format} from '@/utils/wikiFiles'
 import {useUserStore} from '@/store/user'
@@ -343,7 +360,40 @@ const projectId = Number(route.params.id)
 const tree = ref<WikiTreeVO[]>([])
 const flatTree = ref<WikiTreeVO[]>([])
 const depthMap = ref<Record<number, number>>({})
-const currentPage = ref<WikiPageVO | null>(null)
+const currentPage = ref<(WikiPageVO & {subscribed?:boolean}) | null>(null)
+const watching=ref(false),binVisible=ref(false),binLoading=ref(false),binFailed=ref(false),recovering=ref(false)
+const bin=ref<{id:number;title:string;total:number;deletedAt:string}[]>([])
+async function toggleWatch(){
+  const page=currentPage.value
+  if(!page || watching.value)return
+  const enabled=!page.subscribed
+  watching.value=true
+  try{
+    await request.put('/wiki/pages/'+page.id+'/subscription',null,{params:{enabled}})
+    if(currentPage.value?.id===page.id)currentPage.value.subscribed=enabled
+    ElMessage.success(enabled?'他人更新时将收到站内通知':'已取消订阅')
+  }finally{watching.value=false}
+}
+async function showBin(){
+  binVisible.value=true
+  binLoading.value=true
+  binFailed.value=false
+  bin.value=[]
+  try{bin.value=(await request.get('/wiki/trash',{params:{projectId}})).data}
+  catch{binFailed.value=true}
+  finally{binLoading.value=false}
+}
+async function recover(id:number){
+  if(recovering.value)return
+  recovering.value=true
+  try{
+    await request.post('/wiki/pages/'+id+'/recover')
+    bin.value=bin.value.filter(item=>item.id!==id)
+    await loadTree()
+    ElMessage.success('已恢复到项目目录')
+  }finally{recovering.value=false}
+}
+watch(()=>route.query.page,id=>{if(Number(id)>0)openPage(Number(id))})
 const attachments = ref<WikiAttachmentVO[]>([])
 const editing = ref(false)
 const saving = ref(false)
@@ -646,7 +696,7 @@ async function cancelEdit() {
 
 async function handleDeletePage(id = currentPage.value?.id) {
   if (!id) return
-  if (!await ElMessageBox.confirm("删除后子页面与历史版本将一并删除，确定删除该页面？", "删除页面", {
+  if (!await ElMessageBox.confirm("此页面和子页面将移入项目回收站，保留历史版本与附件。继续吗？", "删除页面", {
     type: "warning",
     confirmButtonText: "删除",
     cancelButtonText: "取消",
@@ -661,7 +711,7 @@ async function handleDeletePage(id = currentPage.value?.id) {
   else removed.add(id)
   if ([...removed].some(dirty) && !await confirmDiscard("要删除的页面中有未保存的草稿，继续删除吗？")) return
   await deleteWikiPage(id)
-  ElMessage.success("页面已删除")
+  ElMessage.success("已移入项目回收站")
   readSequence++
   if (currentPage.value && removed.has(currentPage.value.id)) goHome()
   removed.forEach(forget)
@@ -871,7 +921,9 @@ onMounted(async () => {
 .reading-body {margin:auto}
 .wiki__page-actions :deep(.el-button) {margin-left:0}
 .wiki__page-head .wiki__page-actions {justify-content:flex-start}
-@media(max-width:740px){.wiki .wiki__sidebar {max-height:270px}}
+@media(max-width:740px){.wiki .wiki__sidebar {max-height:312px}}
+.bin-row {display:flex;justify-content:space-between;align-items:center;gap:8px;overflow-wrap:anywhere;padding:14px 0;border-bottom:1px solid var(--el-border-color)}
+.bin-row small {display:block;color:var(--el-text-color-secondary)}
 /* 左栏 */
 .wiki__sidebar {
   width:min(48%,var(--directory-width));

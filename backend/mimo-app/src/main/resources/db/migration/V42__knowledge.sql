@@ -1,0 +1,28 @@
+CREATE TABLE IF NOT EXISTS knowledge_notes (
+ id BIGINT AUTO_INCREMENT PRIMARY KEY,
+ author_id BIGINT NOT NULL,
+ title VARCHAR(200) NOT NULL,
+ content LONGTEXT NOT NULL,
+ visibility VARCHAR(16) NOT NULL DEFAULT 'PRIVATE',
+ version INT NOT NULL DEFAULT 1,
+ updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+ deleted_at DATETIME NULL,
+ INDEX idx_notes_owner(author_id,deleted_at),
+ INDEX idx_notes_shared(visibility,deleted_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS wiki_trash (
+ page_id BIGINT PRIMARY KEY,
+ root_id BIGINT NOT NULL,
+ deleted_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ deleted_by BIGINT NOT NULL,
+ INDEX idx_wiki_trash_root(root_id),
+ FOREIGN KEY(page_id) REFERENCES wiki_pages(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS wiki_watch (
+ page_id BIGINT NOT NULL,
+ user_id BIGINT NOT NULL,
+ PRIMARY KEY(page_id,user_id),
+ FOREIGN KEY(page_id) REFERENCES wiki_pages(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

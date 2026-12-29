@@ -44,6 +44,8 @@ import java.util.stream.Collectors;
 @Slf4j
 public class WikiService {
 
+    private final org.springframework.jdbc.core.JdbcTemplate db;
+    private final NotificationService notifications;
     private final WikiPageMapper wikiPageMapper;
     private final WikiVersionMapper wikiVersionMapper;
     private final WikiAttachmentMapper wikiAttachmentMapper;
@@ -93,27 +95,31 @@ public class WikiService {
 
     public WikiDTO.PageVO getPage(Long id, Long userId) {
         WikiPage p = mustGet(id);
-        if (userId != null) requireMember(p.getProjectId(), userId);
+        requireMember(p.getProjectId(), userId);
         // 浏览量 +1（延迟更新失败不影响读）
         p.setViewCount((p.getViewCount() == null ? 0 : p.getViewCount()) + 1);
         try {
-            wikiPageMapper.updateById(p);
+            db.update("UPDATE wiki_pages SET view_count=view_count+1,updated_at=updated_at WHERE id=?",id);
         } catch (Exception e) {
             log.warn("[Wiki] 浏览量更新失败 pageId={}", id, e);
         }
         User author = userMapper.selectById(p.getAuthorId());
         User editor = p.getEditorId() != null && !p.getEditorId().equals(p.getAuthorId())
                 ? userMapper.selectById(p.getEditorId()) : author;
-        return toPageVO(p, author == null ? null : author.getUsername(),
+        WikiDTO.PageVO result = toPageVO(p, author == null ? null : author.getUsername(),
                 editor == null ? null : editor.getUsername());
+        result.setSubscribed(db.queryForObject("SELECT COUNT(*) FROM wiki_watch WHERE page_id=? AND user_id=?",Integer.class,id,userId)>0);
+        return result;
     }
 
-    @Transactional
+    @Transactional(isolation=org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
     public WikiDTO.PageVO create(WikiDTO.CreateRequest req, Long userId) {
         requireMember(req.getProjectId(), userId);
         if (!StringUtils.hasText(req.getTitle())) {
             throw new BusinessException(ResultCode.BAD_REQUEST, "页面标题不能为空");
         }
+        lockProject(req.getProjectId());
+        validateParent(req.getProjectId(),null,req.getParentId());
         WikiPage p = new WikiPage();
         p.setProjectId(req.getProjectId());
         p.setParentId(req.getParentId());
@@ -128,12 +134,17 @@ public class WikiService {
         return toPageVO(p, u == null ? null : u.getUsername(), u == null ? null : u.getUsername());
     }
 
-    @Transactional
+    @Transactional(isolation=org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
     public WikiDTO.PageVO update(Long id, WikiDTO.UpdateRequest req, Long userId) {
-        WikiPage p = mustGet(id);
-        requireMember(p.getProjectId(), userId);
+        WikiPage p = lockedPage(id,userId);
+
 
         // 保存当前版本快照（历史版本 = 编辑前的状态）
+        if ((req.getTitle()==null || req.getTitle().isBlank() || req.getTitle().trim().equals(p.getTitle()))
+                && (req.getContent()==null || req.getContent().equals(p.getContent()))
+                && (req.getParentId()==null || req.getParentId().equals(p.getParentId())))
+            return toPageVO(p,null,null);
+        validateParent(p.getProjectId(),id,req.getParentId());
         saveVersionSnapshot(p, userId, req.getChangeSummary());
 
         boolean changed = false;
@@ -153,38 +164,111 @@ public class WikiService {
             p.setVersion((p.getVersion() == null ? 1 : p.getVersion()) + 1);
             p.setEditorId(userId);
             wikiPageMapper.updateById(p);
+        notifyWatchers(p,userId);
         }
         User u = userMapper.selectById(userId);
         return toPageVO(p, u == null ? null : u.getUsername(), u == null ? null : u.getUsername());
     }
 
-    @Transactional
-    public void delete(Long id, Long userId) {
-        WikiPage p = mustGet(id);
-        requireMember(p.getProjectId(), userId);
-        deleteRecursive(p);
+    private void lockProject(Long projectId) {
+        db.queryForObject("SELECT id FROM projects WHERE id=? FOR UPDATE",Long.class,projectId);
     }
 
-    private void deleteRecursive(WikiPage p) {
-        List<WikiPage> children = wikiPageMapper.selectList(new LambdaQueryWrapper<WikiPage>()
-                .eq(WikiPage::getParentId, p.getId()));
-        for (WikiPage c : children) {
-            deleteRecursive(c);
+    private WikiPage lockedPage(Long id,Long uid) {
+        Long projectId=db.queryForObject("SELECT MAX(project_id) FROM wiki_pages WHERE id=?",Long.class,id);
+        if(projectId==null) throw new BusinessException(ResultCode.NOT_FOUND,"页面不存在");
+        requireMember(projectId,uid);
+        lockProject(projectId);
+        return mustGet(id);
+    }
+
+    private void validateParent(Long projectId,Long id,Long parent) {
+        Set<Long> seen=new java.util.HashSet<>();
+        while(parent!=null) {
+            WikiPage row=mustGet(parent);
+            if(!seen.add(parent) || parent.equals(id) || !projectId.equals(row.getProjectId()))
+                throw new BusinessException(ResultCode.BAD_REQUEST,"不可跨项目移动或形成循环目录");
+            parent=row.getParentId();
         }
-        wikiVersionMapper.delete(new LambdaQueryWrapper<WikiVersion>().eq(WikiVersion::getPageId, p.getId()));
-        deleteAttachmentFiles(p.getId());
-        wikiAttachmentMapper.delete(new LambdaQueryWrapper<WikiAttachment>().eq(WikiAttachment::getPageId, p.getId()));
-        wikiPageMapper.deleteById(p.getId());
+    }
+
+    @Transactional(isolation=org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
+    public void delete(Long id, Long userId) {
+        WikiPage p=lockedPage(id,userId);
+        Map<Long,List<Long>> children=new HashMap<>();
+        for(WikiPage row:wikiPageMapper.listTreeByProject(p.getProjectId()))
+            children.computeIfAbsent(row.getParentId(),k->new ArrayList<>()).add(row.getId());
+        var pending=new java.util.ArrayDeque<Long>();
+        Set<Long> seen=new java.util.HashSet<>();
+        pending.add(id);
+        while(!pending.isEmpty()){
+            Long child=pending.remove();
+            if(!seen.add(child))continue;
+            db.update("INSERT INTO wiki_trash(page_id,root_id,deleted_by) VALUES(?,?,?)",child,id,userId);
+            pending.addAll(children.getOrDefault(child,List.of()));
+        }
+    }
+
+    public List<Map<String,Object>> trash(Long projectId,Long userId) {
+        requireMember(projectId,userId);
+        return db.queryForList("SELECT w.id,w.title,t.deleted_at AS deletedAt,"
+                +"(SELECT COUNT(*) FROM wiki_trash s WHERE s.root_id=w.id) AS total "
+                +"FROM wiki_pages w JOIN wiki_trash t ON w.id=t.page_id AND w.id=t.root_id "
+                +"WHERE w.project_id=? ORDER BY t.deleted_at DESC",projectId);
+    }
+
+    @Transactional(isolation=org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
+    public void recover(Long id,Long userId) {
+        WikiPage p=wikiPageMapper.selectById(id);
+        if(p==null) throw new BusinessException(ResultCode.NOT_FOUND,"文档不存在");
+        requireMember(p.getProjectId(),userId);
+        lockProject(p.getProjectId());
+        if(db.update("DELETE FROM wiki_trash WHERE root_id=?",id)==0)
+            throw new BusinessException(ResultCode.BAD_REQUEST,"该组页面已恢复或不存在");
+        if(p.getParentId()!=null && inTrash(p.getParentId()))
+            db.update("UPDATE wiki_pages SET parent_id=NULL WHERE id=?",id);
+    }
+
+    private boolean inTrash(Long id) {
+        return db.queryForObject("SELECT COUNT(*) FROM wiki_trash WHERE page_id=?",Integer.class,id)>0;
+    }
+
+    @Transactional(isolation=org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
+    public void subscribe(Long id,Long uid,boolean enabled) {
+        lockedPage(id,uid);
+        if(enabled)db.update("INSERT INTO wiki_watch(page_id,user_id) VALUES(?,?) ON DUPLICATE KEY UPDATE user_id=user_id",id,uid);
+        else db.update("DELETE FROM wiki_watch WHERE page_id=? AND user_id=?",id,uid);
+    }
+
+    private void notifyWatchers(WikiPage page,Long editor) {
+        for(Long uid:db.queryForList("SELECT user_id FROM wiki_watch WHERE page_id=? AND user_id<>?",Long.class,page.getId(),editor)){
+            if(!projectAccessService.canAccessProject(page.getProjectId(),uid)) continue;
+            var n=new com.mimo.entity.Notification();
+            n.setUserId(uid);
+            n.setType("WIKI_UPDATED");
+            n.setRelatedId(page.getId());
+            n.setRelatedType("WIKI");
+            n.setTitle("订阅的文档有更新");
+            n.setContent(page.getTitle()+" · v"+page.getVersion());
+            n.setIsRead(0);
+            notifications.create(n);
+        }
+    }
+
+    public Long projectForPage(Long id,Long uid){
+        WikiPage p=mustGet(id);
+        requireMember(p.getProjectId(),uid);
+        return p.getProjectId();
     }
 
     /**
      * 移动页面：position = before/after（参照兄弟 targetId）/ inner（作为 targetId 的子节点，追加到末尾）
      * 重新压实新父级下所有兄弟的 sort_order（0..n-1），避免空洞
      */
-    @Transactional
+    @Transactional(isolation=org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
     public WikiDTO.PageVO movePage(Long id, Long parentId, Long targetId, String position, Long userId) {
-        WikiPage p = mustGet(id);
-        requireMember(p.getProjectId(), userId);
+        WikiPage p = lockedPage(id,userId);
+
         if (targetId != null && targetId.equals(id)) {
             throw new BusinessException(ResultCode.BAD_REQUEST, "不能移动到自身");
         }
@@ -200,6 +284,7 @@ public class WikiService {
                 throw new BusinessException(ResultCode.BAD_REQUEST, "inner 移动需要指定目标父节点");
             }
             WikiPage target = mustGet(targetId);
+            if(!p.getProjectId().equals(target.getProjectId())) throw new BusinessException(ResultCode.BAD_REQUEST,"不可跨项目移动");
             requireProject(target.getProjectId());
             newParentId = target.getId();
         } else {
@@ -207,6 +292,7 @@ public class WikiService {
                 throw new BusinessException(ResultCode.BAD_REQUEST, "before/after 移动需要指定参照节点");
             }
             WikiPage target = mustGet(targetId);
+            if(!p.getProjectId().equals(target.getProjectId())) throw new BusinessException(ResultCode.BAD_REQUEST,"不可跨项目移动");
             if (target.getParentId() == null) {
                 newParentId = null;
             } else {
@@ -214,9 +300,10 @@ public class WikiService {
             }
         }
 
+        validateParent(p.getProjectId(),id,newParentId);
         // 加载新父级全部兄弟（含自身则先移除）
         List<WikiPage> siblings = wikiPageMapper.selectList(new LambdaQueryWrapper<WikiPage>()
-                .eq(WikiPage::getProjectId, p.getProjectId())
+                .eq(WikiPage::getProjectId, p.getProjectId()).notInSql(WikiPage::getId,"SELECT page_id FROM wiki_trash")
                 .eq(newParentId != null, WikiPage::getParentId, newParentId)
                 .isNull(newParentId == null, WikiPage::getParentId)
                 .orderByAsc(WikiPage::getSortOrder).orderByAsc(WikiPage::getId));
@@ -272,10 +359,10 @@ public class WikiService {
         return toVersionVO(v, editor == null ? null : editor.getUsername());
     }
 
-    @Transactional
+    @Transactional(isolation=org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
     public WikiDTO.PageVO restoreVersion(Long pageId, Integer version, Long userId) {
-        WikiPage p = mustGet(pageId);
-        requireMember(p.getProjectId(), userId);
+        WikiPage p = lockedPage(pageId,userId);
+
         WikiVersion v = wikiVersionMapper.selectOne(new LambdaQueryWrapper<WikiVersion>()
                 .eq(WikiVersion::getPageId, pageId).eq(WikiVersion::getVersion, version));
         if (v == null) {
@@ -288,6 +375,7 @@ public class WikiService {
         p.setVersion((p.getVersion() == null ? 1 : p.getVersion()) + 1);
         p.setEditorId(userId);
         wikiPageMapper.updateById(p);
+        notifyWatchers(p,userId);
         User u = userMapper.selectById(userId);
         return toPageVO(p, u == null ? null : u.getUsername(), u == null ? null : u.getUsername());
     }
@@ -453,7 +541,7 @@ public class WikiService {
 
     private WikiPage mustGet(Long id) {
         WikiPage p = wikiPageMapper.selectById(id);
-        if (p == null) {
+        if (p == null || inTrash(id)) {
             throw new BusinessException(ResultCode.NOT_FOUND, "页面不存在");
         }
         return p;

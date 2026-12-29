@@ -57,7 +57,7 @@ class WikiServiceTest {
         // 才能保证"非成员被拒、管理员放行"是真的在测规则，而不是测 mock
         ProjectAccessService projectAccessService =
                 new ProjectAccessService(projectMapper, projectMemberMapper, issueMapper, userMapper, teamService, accessControlService);
-        return new WikiService(wikiPageMapper, wikiVersionMapper, wikiAttachmentMapper,
+        return new WikiService(null,null,wikiPageMapper, wikiVersionMapper, wikiAttachmentMapper,
                 projectMapper, userMapper, teamService, projectAccessService, accessControlService, jwtUtil);
     }
 

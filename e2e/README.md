@@ -1,5 +1,7 @@
 # Mimo 端到端用例（核心链路）
 
+运行 `node e2e/knowledge-hub.mjs` 需要单独的演示后端和数据库，含 seed-demo.sql 的三个账号与团队 1。MIMO_ISOLATED_API 需为 http://127.0.0.1:18092/api 这类测试地址，MIMO_TEST_BASE 指向本地前端。脚本实际创建项目、笔记、订阅和通知，执行软删除与恢复，不可连接日常业务库。支持 PLAYWRIGHT_MODULE 和 SHOTS。
+
 工作区脚本 `node e2e/workspace-writing.mjs` 增加富文本回归，覆盖表格增行增列、中英文加粗、Markdown 切换、预览、新建图片内嵌及已有页面粘贴附件。文档和附件写入均使用模拟接口。
 
 使用 workspace-writing.mjs 相同环境变量运行 `node e2e/wiki-files.mjs`。本地登录后模拟知识库接口，在浏览器验证五种下载、ZIP 内容、DOCX 往返和批量重试。不会向真实项目导入测试文档。
