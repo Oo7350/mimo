@@ -8,7 +8,7 @@
         <el-select v-model="filterBugStatus" size="small" clearable placeholder="缺陷状态" style="width: 120px">
           <el-option v-for="(label, key) in BUG_STATUS_LABEL" :key="key" :label="label" :value="key" />
         </el-select>
-        <el-input v-model="localKeyword" size="small" placeholder="搜索..." clearable style="width: 160px" />
+        <el-button v-if="filterSeverity || filterBugStatus" link type="primary" @click="filterSeverity = ''; filterBugStatus = ''">重置缺陷条件</el-button>
       </div>
       <el-button type="primary" size="small" @click="$emit('create-bug')">
         <el-icon><Plus /></el-icon> 新建缺陷
@@ -65,7 +65,6 @@ import { Plus } from '@element-plus/icons-vue'
 
 const props = defineProps<{
   bugs: IssueCard[]
-  searchKeyword?: string
 }>()
 
 defineEmits<{
@@ -75,9 +74,6 @@ defineEmits<{
 
 const filterSeverity = ref('')
 const filterBugStatus = ref('')
-const localKeyword = ref('')
-
-const searchKeyword = computed(() => props.searchKeyword || localKeyword.value)
 
 type TagType = 'primary' | 'success' | 'warning' | 'info' | 'danger'
 function sevLabel(s: string) { return (SEVERITY_LABEL as Record<string, string>)[s] || s }
@@ -99,14 +95,6 @@ const filteredBugs = computed(() => {
   return props.bugs.filter(b => {
     if (filterSeverity.value && b.severity !== filterSeverity.value) return false
     if (filterBugStatus.value && b.bugStatus !== filterBugStatus.value) return false
-    if (searchKeyword.value) {
-      const kw = searchKeyword.value.toLowerCase()
-      return (
-        (b.title?.toLowerCase() || '').includes(kw) ||
-        (b.issueKey?.toLowerCase() || '').includes(kw) ||
-        (b.assigneeName?.toLowerCase() || '').includes(kw)
-      )
-    }
     return true
   })
 })
@@ -114,7 +102,7 @@ const filteredBugs = computed(() => {
 
 <style scoped lang="scss">
 .bug-table-view {
-  &__header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
-  &__filters { display: flex; gap: 8px; }
+  &__header { display: flex; flex-wrap: wrap; gap: 8px; justify-content: space-between; align-items: center; margin-bottom: 12px; }
+  &__filters { display: flex; flex-wrap: wrap; gap: 8px; }
 }
 </style>

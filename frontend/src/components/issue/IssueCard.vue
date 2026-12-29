@@ -2,13 +2,14 @@
   <div
     class="issue-card-wrapper"
     @click="$emit('click', issue)"
-    @mouseenter="hovering = true"
-    @mouseleave="hovering = false"
+    :data-issue-id="issue.id"
   >
-    <StoryCard v-if="issue.type === 'STORY'" :issue="issue" />
-    <BugCard v-else-if="issue.type === 'BUG'" :issue="issue" />
-    <TaskCard v-else :issue="issue" />
-
+    <div class="issue-card__open" :title="issue.title" role="button" tabindex="0" :aria-label="`打开 ${issue.issueKey} ${issue.title}`"
+      @keydown.enter.self.prevent="$emit('click', issue)" @keydown.space.self.prevent="$emit('click', issue)">
+      <StoryCard v-if="issue.type === 'STORY'" :issue="issue" />
+      <BugCard v-else-if="issue.type === 'BUG'" :issue="issue" />
+      <TaskCard v-else :issue="issue" />
+    </div>
     <!-- 进行中计时：只要任务停在「进行中」列就一直走 -->
     <el-tooltip :content="timerTooltip" placement="left" :show-after="300">
       <div v-if="isRunning || elapsedSeconds > 0" :class="['issue-card__timer', { 'is-running': isRunning }]">
@@ -17,56 +18,53 @@
       </div>
     </el-tooltip>
 
-    <!-- Hover 快捷操作 -->
-    <Transition name="actions-fade">
-      <div v-if="hovering" class="issue-card__actions" @click.stop @mousedown.stop>
-        <!-- 「这一步能推到哪 / 缺什么」（v2.22.19）：以前只有拖过去被拦下才知道，
-             规则写在设计器里、拦的理由藏在拖拽失败里，看板上没有任何预告 -->
-        <el-popover placement="right" :width="300" trigger="click" @show="loadRoute">
-          <template #reference>
-            <button
-              class="issue-card__action issue-card__action--route"
-              data-test="card-route"
-              title="这一步能推到哪"
-              aria-label="这一步能推到哪"
-              @click.stop
+    <div class="issue-card__actions" @click.stop @mousedown.stop>
+      <!-- 「这一步能推到哪 / 缺什么」（v2.22.19）：以前只有拖过去被拦下才知道，
+           规则写在设计器里、拦的理由藏在拖拽失败里，看板上没有任何预告 -->
+      <el-popover placement="right" :width="300" trigger="click" @show="loadRoute">
+        <template #reference>
+          <button
+            class="issue-card__action issue-card__action--route"
+            data-test="card-route"
+            title="这一步能推到哪"
+            aria-label="这一步能推到哪"
+            @click.stop
+          >
+            <el-icon :size="14"><Guide /></el-icon>
+          </button>
+        </template>
+        <div class="route-panel" data-test="card-route-panel">
+          <div class="route-panel__title">这一步能推到哪</div>
+          <div v-if="routeLoading" class="route-panel__hint">正在算…</div>
+          <template v-else-if="routeItems.length">
+            <div
+              v-for="item in routeItems"
+              :key="item.toColumnId"
+              :class="['route-panel__row', { 'is-blocked': !item.allowed }]"
+              :data-allowed="item.allowed ? '1' : '0'"
             >
-              <el-icon :size="14"><Guide /></el-icon>
-            </button>
+              <span class="route-panel__mark">{{ item.allowed ? '✓' : '✗' }}</span>
+              <span class="route-panel__text">
+                <template v-if="item.allowed">可以推到「{{ item.toColumnName }}」</template>
+                <template v-else>推不到「{{ item.toColumnName }}」：{{ item.reason || '条件不满足' }}</template>
+              </span>
+            </div>
+            <div class="route-panel__foot">带「✗」的只能等条件补齐；具体规则在项目 →「工作流」里</div>
           </template>
-          <div class="route-panel" data-test="card-route-panel">
-            <div class="route-panel__title">这一步能推到哪</div>
-            <div v-if="routeLoading" class="route-panel__hint">正在算…</div>
-            <template v-else-if="routeItems.length">
-              <div
-                v-for="item in routeItems"
-                :key="item.toColumnId"
-                :class="['route-panel__row', { 'is-blocked': !item.allowed }]"
-                :data-allowed="item.allowed ? '1' : '0'"
-              >
-                <span class="route-panel__mark">{{ item.allowed ? '✓' : '✗' }}</span>
-                <span class="route-panel__text">
-                  <template v-if="item.allowed">可以推到「{{ item.toColumnName }}」</template>
-                  <template v-else>推不到「{{ item.toColumnName }}」：{{ item.reason || '条件不满足' }}</template>
-                </span>
-              </div>
-              <div class="route-panel__foot">带「✗」的只能等条件补齐；具体规则在项目 →「工作流」里</div>
-            </template>
-            <div v-else class="route-panel__hint">{{ routeEmptyText }}</div>
-          </div>
-        </el-popover>
-        <el-tooltip v-if="!isDone" content="标记完成" placement="top">
-          <button class="issue-card__action issue-card__action--done" @click.stop="$emit('complete', issue)">
-            <el-icon :size="14"><Check /></el-icon>
-          </button>
-        </el-tooltip>
-        <el-tooltip content="编辑" placement="top">
-          <button class="issue-card__action" @click.stop="$emit('edit', issue)">
-            <el-icon :size="14"><EditPen /></el-icon>
-          </button>
-        </el-tooltip>
-      </div>
-    </Transition>
+          <div v-else class="route-panel__hint">{{ routeEmptyText }}</div>
+        </div>
+      </el-popover>
+      <el-tooltip v-if="!isDone" content="标记完成" placement="top">
+        <button aria-label="标记完成" class="issue-card__action issue-card__action--done" @click.stop="$emit('complete', issue)">
+          <el-icon :size="14"><Check /></el-icon>
+        </button>
+      </el-tooltip>
+      <el-tooltip content="编辑" placement="top">
+        <button aria-label="编辑" class="issue-card__action" @click.stop="$emit('edit', issue)">
+          <el-icon :size="14"><EditPen /></el-icon>
+        </button>
+      </el-tooltip>
+    </div>
   </div>
 </template>
 
@@ -112,6 +110,7 @@ async function loadRoute() {
   const projectId = props.projectId ?? props.issue.projectId
   if (!projectId) {
     routeFailed.value = true
+    routeLoading.value = false
     routeItems.value = []
     return
   }
@@ -148,15 +147,15 @@ const isDone = computed(() => {
   return props.issue.status === 'DONE'
 })
 
-const hovering = ref(false)
+
 </script>
 
 <style scoped lang="scss">
 /* 进行中计时徽标：右下角小胶囊，等宽数字避免秒数跳动时抖动 */
 .issue-card__timer {
   position: absolute;
-  right: 8px;
-  bottom: 6px;
+  left: 10px;
+  bottom: 9px;
   display: inline-flex;
   align-items: center;
   gap: 3px;
@@ -190,17 +189,32 @@ const hovering = ref(false)
   position: relative;
   margin-bottom: 10px;
   border-radius: var(--border-radius-md);
-  transition: all 0.3s cubic-bezier(0.34, 1.56, 0.64, 1);
+  cursor: pointer;
 
-  &:hover {
-    transform: translateY(-3px) scale(1.01);
-    box-shadow: 0 8px 28px rgba(0, 0, 0, 0.1), 0 2px 6px rgba(79, 70, 229, 0.06);
+  &:hover, &:focus-within { box-shadow: 0 0 0 1px var(--color-primary); }
+}
+.issue-card__open {
+  border-radius: inherit;
+  &:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 1px; }
+  :deep(.task-card__title), :deep(.story-card__title), :deep(.bug-card__title) {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    white-space: normal;
+    overflow: hidden;
+  }
+  :deep(.task-card), :deep(.story-card), :deep(.bug-card) {
+    margin: 0;
+    padding-bottom: 38px;
+    overflow-wrap: anywhere;
+    transform: none;
+    box-shadow: none;
   }
 }
 
 .issue-card__actions {
   position: absolute;
-  top: 8px;
+  bottom: 4px;
   right: 8px;
   display: flex;
   gap: 5px;
@@ -215,25 +229,19 @@ const hovering = ref(false)
   height: 28px;
   border: none;
   border-radius: 8px;
-  background: rgba(255, 255, 255, 0.92);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  box-shadow:
-    0 4px 14px rgba(0, 0, 0, 0.12),
-    0 1px 3px rgba(0, 0, 0, 0.06);
+  background: transparent;
   cursor: pointer;
   color: var(--text-secondary);
-  transition: all 0.25s cubic-bezier(0.34, 1.56, 0.64, 1);
+  transition: color .15s, background .15s;
 
   &:hover {
     color: var(--color-primary);
-    transform: scale(1.15) rotate(-5deg);
-    box-shadow: 0 6px 18px rgba(79, 70, 229, 0.25);
+    background: var(--bg-hover);
   }
 
   &--done:hover {
     color: var(--color-success);
-    box-shadow: 0 6px 18px rgba(16, 185, 129, 0.25);
+    background: var(--color-primary-lighter);
   }
 
   &--danger:hover {
@@ -241,15 +249,7 @@ const hovering = ref(false)
   }
 }
 
-.actions-fade-enter-active,
-.actions-fade-leave-active {
-  transition: opacity 0.2s ease, transform 0.25s cubic-bezier(0.34, 1.56, 0.64, 1) ease;
-}
-.actions-fade-enter-from,
-.actions-fade-leave-to {
-  opacity: 0;
-  transform: translateY(-6px) scale(0.85);
-}
+
 
 /* 「这一步能推到哪」面板（v2.22.19） */
 .issue-card__action--route:hover {

@@ -11,7 +11,7 @@
         </el-button>
         <div class="board__project-info">
           <h3 class="board__title">{{ projectName }}</h3>
-          <span class="board__subtitle">看板 · 拖拽卡片更新状态</span>
+          <span class="board__subtitle">{{ currentView === 'kanban' ? '拖动卡片改状态 · 长按可拖动' : currentView === 'buglist' ? '按严重程度和状态排查缺陷' : '按故事梳理需求' }}</span>
         </div>
         <div class="segmented-control board__view-switcher">
           <button
@@ -39,64 +39,19 @@
     <div v-if="currentView === 'kanban' || currentView === 'buglist'" class="board__filters">
       <el-input
         v-model="searchKeyword"
-        placeholder="搜索标题、编号、指派人..."
+        placeholder="搜索标题、编号、指派人或标签"
         :prefix-icon="Search"
         clearable
         size="default"
         class="board__search"
       />
-      <el-select v-model="filterAssignee" placeholder="指派人" clearable class="board__filter-select">
-        <el-option v-for="a in assigneeOptions" :key="a" :label="a" :value="a" />
-      </el-select>
-      <el-select v-model="filterPriority" placeholder="优先级" clearable class="board__filter-select board__filter-select--sm">
-        <el-option label="最高" value="HIGHEST" />
-        <el-option label="高" value="HIGH" />
-        <el-option label="中" value="MEDIUM" />
-        <el-option label="低" value="LOW" />
-        <el-option label="最低" value="LOWEST" />
-      </el-select>
-      <el-select v-if="currentView === 'kanban'" v-model="swimlaneMode" placeholder="泳道" class="board__filter-select board__filter-select--sm">
-        <el-option label="无泳道" value="" />
-        <el-option label="按指派人" value="assignee" />
-        <el-option label="按史诗" value="epic" />
-      </el-select>
-      <!--
-        管理员快捷入口（v2.19.8）：泳道本来就能按指派人分组，但没人知道那是"看全员任务流"的办法。
-        这里给它一个显式开关，管理员点一下就是每人一条泳道。
-      -->
-      <el-tooltip
-        v-if="canSeeTeamFlow && currentView === 'kanban'"
-        content="管理员视角：每位成员一条泳道，谁的活在哪个状态一目了然"
-        placement="bottom"
-      >
-        <button
-          :class="['board__admin-flow', { 'is-active': swimlaneMode === 'assignee' }]"
-          @click="toggleAdminFlow"
-        >
-          <el-icon><Files /></el-icon>
-          全员泳道
-        </button>
-      </el-tooltip>
-      <div class="board__presets">
-        <button
-          v-for="p in filterPresets"
-          :key="p.name"
-          :class="['board__preset-btn', { 'is-active': activePreset === p.name }]"
-          @click="applyPreset(p)"
-        >
-          {{ p.name }}
-        </button>
-      </div>
-      <div class="board__type-filters">
-        <button
-          v-for="t in typeFilters"
-          :key="t.value"
-          :class="['board__type-btn', { 'is-active': filterType === t.value }, t.class]"
-          @click="filterType = filterType === t.value && t.value ? '' : t.value"
-        >
-          {{ t.label }}
-        </button>
-      </div>
+      <button class="board__preset-btn" :class="{ 'is-active': mine }" :aria-pressed="mine"
+        :disabled="!userStore.username" @click="filterAssignee = mine ? '' : userStore.username">只看我的</button>
+      <button class="board__preset-btn" :class="{ 'is-active': moreFilters || extraCount }"
+        :aria-expanded="moreFilters" @click="moreFilters = !moreFilters">
+        筛选{{ extraCount ? ' · ' + extraCount : '' }}<el-icon :style="{transform: moreFilters ? 'rotate(180deg)' : ''}"><ArrowDown /></el-icon>
+      </button>
+      <el-button v-if="hasFilters" link type="primary" @click="clearFilters">清空筛选</el-button>
       <div class="board__toolbar-actions">
         <el-button class="board__report-btn" @click="$router.push(`/projects/${projectId}/reports`)">
           <el-icon><Document /></el-icon>报告<span v-if="recentReportCount > 0" class="board__report-badge">{{ recentReportCount }}</span>
@@ -114,6 +69,40 @@
           </template>
         </el-dropdown>
       </div>
+      <div v-show="moreFilters" class="board__extra">
+        <el-select v-model="filterAssignee" placeholder="指派人" clearable class="board__filter-select" filterable>
+          <el-option v-for="a in assigneeOptions" :key="a" :label="a" :value="a" />
+        </el-select>
+        <el-select v-model="filterPriority" placeholder="优先级" clearable class="board__filter-select board__filter-select--sm">
+          <el-option label="最高" value="HIGHEST" />
+          <el-option label="高" value="HIGH" />
+          <el-option label="中" value="MEDIUM" />
+          <el-option label="低" value="LOW" />
+          <el-option label="最低" value="LOWEST" />
+        </el-select>
+        <el-select v-if="showTasks" v-model="swimlaneMode" placeholder="泳道" class="board__filter-select board__filter-select--sm">
+          <el-option label="无泳道" value="" />
+          <el-option label="按指派人" value="assignee" />
+          <el-option label="按史诗" value="epic" />
+        </el-select>
+        <!--
+          管理员快捷入口（v2.19.8）：泳道本来就能按指派人分组，但没人知道那是"看全员任务流"的办法。
+          这里给它一个显式开关，管理员点一下就是每人一条泳道。
+        -->
+        <el-tooltip
+          v-if="canSeeTeamFlow && showTasks"
+          content="管理员视角：每位成员一条泳道，谁的活在哪个状态一目了然"
+          placement="bottom"
+        >
+          <button
+            :class="['board__admin-flow', { 'is-active': swimlaneMode === 'assignee' }]"
+            @click="toggleAdminFlow"
+          >
+            <el-icon><Files /></el-icon>
+            全员泳道
+          </button>
+        </el-tooltip>
+      </div>
     </div>
 
     <!-- Kanban View -->
@@ -127,6 +116,17 @@
           <el-icon><WarningFilled /></el-icon> 缺陷
           <span class="board__tab-count">{{ bugTotal }}</span>
         </button>
+        <div v-if="showTasks" class="board__type-filters">
+          <button
+            v-for="t in typeFilters"
+            :key="t.value"
+            :class="['board__type-btn', { 'is-active': filterType === t.value }, t.class]"
+            :aria-pressed="filterType === t.value"
+            @click="filterType = filterType === t.value && t.value ? '' : t.value"
+          >
+            {{ t.label }}
+          </button>
+        </div>
       </div>
 
       <!-- 故事 & 任务 区域 -->
@@ -158,7 +158,7 @@
           <template #item="{ element: col, index: idx }">
           <div
             :key="'task-' + col.id"
-            :class="['board__column', { 'column-drop-target': dragOverColumnId === col.id }]"
+            :class="['board__column', { 'column-drop-target': dragOverColumnId === String(col.id) }]"
           >
             <div
               class="board__column-header board__column-header--draggable"
@@ -246,12 +246,19 @@
               :pull="true"
               :put="(to: any, from: any) => !from?.el?.classList?.contains('bug-column-body')"
               @change="(evt: any) => handleDragChange(evt, col.id)"
-              @start="() => dragOverColumnId = col.id"
+              :data-drop-id="col.id"
+              :move="previewDrop"
+              :animation="130"
+              filter=".issue-card__actions"
+              :prevent-on-filter="false"
               @end="() => dragOverColumnId = null"
               class="board__column-body"
             >
               <template #item="{ element }">
                 <div :class="['board__drag-item', { 'is-hidden': !issueMatchesFilter(element) }]">
+                  <div v-if="lanes.has(element.id)" class="board__lane">
+                    {{ laneLabel(element) }} · {{ lanes.get(element.id) }}
+                  </div>
                   <IssueCard
                     :issue="element"
                     :project-id="projectId"
@@ -270,7 +277,7 @@
                  （`pointer-events: none`），既看得见"这列是空的"，又不挡投放。 -->
             <div v-if="filteredIssues(col).length === 0" class="board__column-empty">
               <el-icon :size="28"><Box /></el-icon>
-              <span>暂无任务</span>
+              <span>{{ col.issues.length ? '没有匹配的工作项' : '暂无任务' }}</span>
             </div>
           </div>
           </template>
@@ -292,10 +299,11 @@
             v-for="bcol in bugColumns"
             :key="bcol.id"
             class="board__column board__column--bug bug-column"
+            :class="{ 'column-drop-target': dragOverColumnId === String(bcol.id) }"
           >
             <div class="board__column-header" :style="{ borderTopColor: bcol.color }">
               <span class="board__column-name">{{ bcol.label }}</span>
-              <span class="board__column-count">{{ bcol.issues.length }}</span>
+              <span class="board__column-count">{{ filteredIssues(bcol).length }}</span>
             </div>
 
             <!-- 缺陷泳道的卡片同理（v2.22.24）：触摸要按住 120ms 才进拖拽，轻扫交给滚动。
@@ -317,12 +325,16 @@
               :pull="true"
               :put="(to: any, from: any) => from?.el?.classList?.contains('bug-column-body')"
               @change="(evt: any) => handleBugDragChange(evt, bcol.key)"
-              @start="() => dragOverColumnId = bcol.id"
+              :data-drop-id="bcol.id"
+              :move="previewDrop"
+              :animation="130"
+              filter=".issue-card__actions"
+              :prevent-on-filter="false"
               @end="() => dragOverColumnId = null"
               class="board__column-body bug-column-body"
             >
               <template #item="{ element }">
-                <div class="board__drag-item">
+                <div :class="['board__drag-item', { 'is-hidden': !issueMatchesFilter(element) }]">
                   <IssueCard
                     :issue="element"
                     :project-id="projectId"
@@ -335,8 +347,9 @@
             </draggable>
 
             <!-- 同任务列：占位在列表外、用绝对定位压在列表上（见上面的注释） -->
-            <div v-if="bcol.issues.length === 0" class="board__column-empty">
+            <div v-if="filteredIssues(bcol).length === 0" class="board__column-empty">
               <el-icon :size="20"><Box /></el-icon>
+              <span>{{ bcol.issues.length ? '没有匹配的缺陷' : '暂无缺陷' }}</span>
             </div>
           </div>
         </div>
@@ -375,8 +388,7 @@
     <!-- Bug Table View -->
     <div v-else-if="currentView === 'buglist'" class="board__alt-view">
       <BugTableView
-        :bugs="allBugs"
-        :search-keyword="searchKeyword"
+        :bugs="allBugs.filter(issueMatchesFilter)"
         @select="openIssue"
         @create-bug="showCreateIssue = true"
       />
@@ -396,6 +408,7 @@
 
     <IssueDetailDialog
       v-model:visible="showCreateIssue"
+      :initial-type="createType"
       :project-id="projectId"
       :team-id="teamId"
       :columns="columns"
@@ -545,14 +558,25 @@ const initialTab = ref<'basic' | 'reviews' | 'governance'>('basic')
 watch([showCreateIssue, showEditIssue], ([creating, editing]) => {
   if (creating || editing) abortTourOnNavigate()
 })
+watch(showEditIssue, open => {
+  if (open || !route.query.issue) return
+  const query = { ...route.query }
+  delete query.issue
+  delete query.tab
+  void router.replace({ query, hash: route.hash })
+})
 const editingIssueId = ref<number>(0)
-const dragOverColumnId = ref<string | number | null>(null)
+const dragOverColumnId = ref<string | null>(null)
+function previewDrop(event: { to: HTMLElement }) {
+  dragOverColumnId.value = event.to.dataset.dropId || null
+  return true
+}
 const searchKeyword = ref("")
 const filterAssignee = ref("")
 const filterPriority = ref("")
 const filterType = ref("")
 const swimlaneMode = ref<'assignee' | 'epic' | ''>('')
-const activePreset = ref("全部")
+const moreFilters = ref(false)
 const currentView = ref<'kanban' | 'buglist' | 'storymap'>('kanban')
 const recentReportCount = ref(0)
 
@@ -653,13 +677,12 @@ async function moveColumn(col: any, delta: number) {
 
 // 看板 Tab 切换
 const kanbanTab = ref<'tasks' | 'bugs'>('tasks')
-const taskTotal = computed(() => taskColumns.value.reduce((s: number, c: any) => s + (c.issues?.length || 0), 0))
-const bugTotal = computed(() => bugColumns.value.reduce((s: number, c: any) => s + (c.issues?.length || 0), 0))
+const taskTotal = computed(() => orderedColumns.value.reduce((s, c) => s + filteredIssues(c).length, 0))
+const bugTotal = computed(() => bugColumns.value.reduce((s, c) => s + filteredIssues(c).length, 0))
 
 function switchKanbanTab(tab: 'tasks' | 'bugs') {
   kanbanTab.value = tab
-  // 自动切换类型过滤
-  filterType.value = tab === 'bugs' ? 'BUG' : ''
+  filterType.value = ''
 }
 
 const views = [
@@ -672,7 +695,6 @@ const typeFilters = [
   { value: '', label: '全部', class: '' },
   { value: 'STORY', label: '故事', class: 'board__type-btn--story' },
   { value: 'TASK', label: '任务', class: 'board__type-btn--task' },
-  { value: 'BUG', label: '缺陷', class: 'board__type-btn--bug' },
 ]
 
 /**
@@ -727,14 +749,14 @@ const boardStats = computed(() => {
 const issueMatchesFilter = (issue: any) => {
   if (filterAssignee.value && issue.assigneeName !== filterAssignee.value) return false
   if (filterPriority.value && issue.priority !== filterPriority.value) return false
-  if (filterType.value && issue.type !== filterType.value) return false
-  if (searchKeyword.value) {
-    const kw = searchKeyword.value.toLowerCase()
+  if (issue.type !== 'BUG' && filterType.value && issue.type !== filterType.value) return false
+  if (searchKeyword.value.trim()) {
+    const kw = searchKeyword.value.trim().toLowerCase()
     return (
       issue.title?.toLowerCase().includes(kw) ||
       issue.issueKey?.toLowerCase().includes(kw) ||
       issue.assigneeName?.toLowerCase().includes(kw) ||
-      (issue.labels || []).some((l: any) => l.label?.toLowerCase().includes(kw))
+      (issue.labels || []).some((l: any) => (typeof l === 'string' ? l : l.label)?.toLowerCase().includes(kw))
     )
   }
   return true
@@ -754,24 +776,22 @@ function laneKey(issue: any): string {
 
 function laneLabel(issue: any) { return laneKey(issue) }
 
-function sortedVisibleIssues(col: any) {
-  const list = filteredIssues(col)
-  if (!swimlaneMode.value) return list
-  return [...list].sort((a, b) => laneKey(a).localeCompare(laneKey(b), 'zh'))
-}
-
-function shouldShowLaneHeader(col: any, issue: any): boolean {
-  if (!swimlaneMode.value) return false
-  const sorted = sortedVisibleIssues(col)
-  const idx = sorted.findIndex((i: any) => i.id === issue.id)
-  if (idx <= 0) return true
-  return laneKey(sorted[idx - 1]) !== laneKey(issue)
-}
-
-function laneIssueCount(col: any, issue: any): number {
-  const key = laneKey(issue)
-  return filteredIssues(col).filter((i: any) => laneKey(i) === key).length
-}
+// 每列一次遍历，筛选隐藏的卡片不占用组标题。
+const lanes = computed(() => {
+  const headers = new Map<number, number>()
+  if (!swimlaneMode.value) return headers
+  for (const col of orderedColumns.value) {
+    let previous: string | undefined
+    let header = 0
+    for (const issue of filteredIssues(col)) {
+      const key = laneKey(issue)
+      if (key !== previous) header = issue.id
+      previous = key
+      headers.set(header, (headers.get(header) || 0) + 1)
+    }
+  }
+  return headers
+})
 
 function sortColumnsByLane() {
   columns.value.forEach((col: any) => {
@@ -779,17 +799,14 @@ function sortColumnsByLane() {
   })
 }
 
-interface FilterPreset {
-  name: string
-  apply: () => void
-}
-
-const filterPresets = computed<FilterPreset[]>(() => [
-  { name: '全部', apply: () => { clearFilters(); kanbanTab.value = 'tasks' } },
-  { name: '缺陷', apply: () => { clearFilters(); filterType.value = 'BUG'; kanbanTab.value = 'bugs' } },
-  { name: '故事', apply: () => { clearFilters(); filterType.value = 'STORY'; kanbanTab.value = 'tasks' } },
-  { name: '我的', apply: () => { clearFilters(); filterAssignee.value = userStore.username || '' } },
-])
+const showTasks = computed(() => currentView.value === 'kanban' && kanbanTab.value === 'tasks')
+const mine = computed(() => !!filterAssignee.value && filterAssignee.value === userStore.username)
+const extraCount = computed(() => [filterPriority.value, !mine.value && filterAssignee.value,
+  showTasks.value && swimlaneMode.value].filter(Boolean).length)
+const hasFilters = computed(() => !!(searchKeyword.value || filterAssignee.value || filterPriority.value ||
+  (showTasks.value && filterType.value)))
+const createType = computed(() => currentView.value === 'buglist' || (currentView.value === 'kanban' && !showTasks.value)
+  ? 'BUG' : showTasks.value && filterType.value === 'STORY' ? 'STORY' : 'TASK')
 
 function clearFilters() {
   searchKeyword.value = ''
@@ -797,15 +814,6 @@ function clearFilters() {
   filterPriority.value = ''
   filterType.value = ''
 }
-
-function applyPreset(p: FilterPreset) {
-  activePreset.value = p.name
-  p.apply()
-}
-
-watch([searchKeyword, filterAssignee, filterPriority, filterType], () => {
-  activePreset.value = ''
-})
 
 watch(swimlaneMode, (mode) => {
   if (mode) sortColumnsByLane()
@@ -954,6 +962,7 @@ async function fetchBoard() {
     ])
     if (id !== boardRequest) return
     columns.value = boardRes.data?.columns || []
+    if (swimlaneMode.value) sortColumnsByLane()
     projectName.value = projRes.data?.name || ""
     teamId.value = projRes.data?.teamId || 0
     recentReportCount.value = (reportRes.data || []).filter((r: any) => {
@@ -1013,22 +1022,27 @@ async function handleDragChange(evt: any, targetColId: number) {  // 跨列拖�
     if (!issue?.id) return
     const targetCol = columns.value.find((c: any) => c.id === targetColId)
     if (!targetCol) return
-    // 先更新本地状态（状态更新）
-    if (issue.type === 'BUG') {
-      issue.bugStatus = bugStatusToColumn(targetCol)
-    } else {
-      issue.status = columnToStatus(targetCol)
-    }
+    const sourceColumnId = issue.columnId
+    issue.columnId = targetColId
+    issue.status = columnToStatus(targetCol)
     try {
       await moveIssue(
         { issueId: issue.id, targetColumnId: targetColId, sortOrder: evt.added.newIndex ?? 0 },
         async message => {
           if (!/工作流|负责|条件/.test(message)) return message
-          const hint = await whereCanIGo(issue)
+          const hint = await whereCanIGo({ ...issue, columnId: sourceColumnId })
           if (!hint.text || hint.text === message) return message
           return hint.ok ? message + '。当前可以从这里去：' + hint.text : message + '。' + hint.text
         },
       )
+      // 拖动的是过滤后的副本。即使 WebSocket 未连接，切换泳道也要保留新列。
+      const source = columns.value.find(c => c.id === sourceColumnId)
+      const index = source?.issues?.findIndex((item: any) => item.id === issue.id) ?? -1
+      if (columns.value.includes(targetCol) && index >= 0 && !targetCol.issues.some((item: any) => item.id === issue.id)) {
+        source.issues.splice(index, 1)
+        targetCol.issues.splice(evt.added.newIndex ?? 0, 0, issue)
+        if (swimlaneMode.value) sortColumnsByLane()
+      }
     } catch (e: any) {
       if (!wasReported(e)) ElMessage.error(e?.message || '移动失败')
       await fetchBoard()
@@ -1058,11 +1072,11 @@ async function handleBugDragChange(evt: any, targetBugStatus: string) {
   const issue = evt.added.element
   if (!issue?.id || issue.type !== 'BUG') return
   if (targetBugStatus === 'CLOSED') {
-    await quickComplete(issue)
-    await fetchBoard()
+    await quickComplete(issue, true)
     return
   }
   issue.bugStatus = targetBugStatus
+  issue.status = 'IN_PROGRESS'
   try {
     await updateIssue({
       id: issue.id,
@@ -1076,14 +1090,20 @@ async function handleBugDragChange(evt: any, targetBugStatus: string) {
   }
 }
 
-async function quickComplete(issue: any) {
+async function quickComplete(issue: any, restoreOnCancel = false) {
   try {
     const columnId = await chooseCompletionColumn(issue.id)
-    if (columnId == null) return
+    if (columnId == null) {
+      if (restoreOnCancel) await fetchBoard()
+      return
+    }
     await updateIssue({ id: issue.id, status: 'DONE', columnId })
     ElMessage.success(`${issue.issueKey} 已标记完成`)
     await fetchBoard()
-  } catch { /* 请求拦截器展示原因 */ }
+  } catch (error) {
+    if (!wasReported(error)) ElMessage.error('完成失败，请重试')
+    if (restoreOnCancel) await fetchBoard()
+  }
 }
 
 function handleBoardSync(event: any) {
@@ -1110,6 +1130,7 @@ function handleBoardSync(event: any) {
             movedIssue.status = columnToStatus(targetCol)
           }
           targetCol.issues?.push(movedIssue)
+          if (swimlaneMode.value) sortColumnsByLane()
         }
       }
       break
@@ -1202,6 +1223,21 @@ onMounted(async () => {
   &__title { font-size: 20px; font-weight: 750; color: var(--text-primary); letter-spacing: -0.4px; line-height: 1.2; }
   &__subtitle { font-size: 12px; color: var(--text-secondary); margin-top: 1px; }
   &__view-switcher { margin-left: 6px; }
+  &__toolbar-left, &__project-info { min-width: 0; overflow-wrap: anywhere; }
+  &__view-switcher .segmented-control__item { padding-inline: 10px; }
+  @media (max-width: 680px) {
+    &__view-switcher { margin: 0; width: 100%; flex-wrap: wrap; }
+    &__view-switcher .segmented-control__item { flex: 1; justify-content: center; padding-inline: 4px; }
+    &__toolbar-left, &__toolbar-right { width: 100%; }
+    &__toolbar-right .el-button { flex: 1; margin: 0; }
+    &__toolbar-left &__project-info { flex: 1; }
+    &__toolbar-left &__title { font-size: 17px; }
+    &__toolbar-left &__subtitle { font-size: 12px; }
+    & &__overview { flex-wrap: wrap; padding: 12px; gap: 12px; justify-content: space-between; }
+    &__overview-divider { display: none; }
+    & &__overview-link { margin: 0 auto; }
+    & &__kanban-tabs &__type-filters { margin-left: 0; }
+  }
 
   // 筛选栏
   &__filters {
@@ -1217,7 +1253,6 @@ onMounted(async () => {
   &__search { width: 220px; }
   &__filter-select { width: 120px; &--sm { width: 100px; } }
   &__type-filters { display: flex; gap: 6px; }
-  &__presets { display: flex; gap: 6px; margin-left: auto; }
 
   &__preset-btn {
     padding: 5px 12px; border-radius: 7px; font-size: 12px; font-weight: 600;
@@ -1425,7 +1460,16 @@ onMounted(async () => {
     border-radius: 11px; padding: 18px;
   }
 
-  &__column--drag-over { border-color: var(--text-muted) !important; }
+  &__column.column-drop-target {
+    outline: 2px solid var(--color-primary);
+    outline-offset: -2px;
+    background: var(--color-primary-lighter);
+  }
+  &__lane { padding: 6px 2px 8px; color: var(--text-secondary); font-weight: 600; font-size: 12px; }
+  &__extra { display:flex; flex-wrap:wrap; gap:10px; flex:1 0 100%; border-top:1px solid var(--border-color); padding-top:12px; }
+  &__kanban-tabs { flex-wrap:wrap; }
+  &__kanban-tabs &__type-filters { margin-left:auto; }
+  &__filters &__search { flex:1 1 230px; min-width:0; }
 
   // Tab 切换
   &__kanban-tabs { display: flex; gap: 5px; margin-bottom: 18px; padding: 0 2px; }
@@ -1451,7 +1495,7 @@ onMounted(async () => {
   &__section--bug-full .board__columns--bugs {
     gap: 12px;
     .board__column {
-      flex: 0 0 calc((100% - 60px) / 6); min-width: 150px;
+      flex: 0 0 calc((100% - 60px) / 6); min-width: 226px;
       max-height: calc(100vh - 260px);
       .board__column-header { padding: 10px 12px 8px; border-top-width: 2px; }
       .board__column-name { font-size: 12.5px; }
@@ -1526,7 +1570,6 @@ onMounted(async () => {
 .board__filter-select { width: 132px; }
 .board__filter-select--sm { width: 110px; }
 
-.board__presets,
 .board__type-filters,
 .board__kanban-tabs,
 .board__toolbar-actions {

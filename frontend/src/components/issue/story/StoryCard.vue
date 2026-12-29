@@ -10,6 +10,10 @@
     </div>
     <div class="story-card__title">{{ issue.title }}</div>
     <div class="story-card__meta">
+      <div class="story-card__assignee" v-if="issue.assigneeName">
+        <el-avatar :size="16" :src="issue.assigneeAvatar">{{ issue.assigneeName?.[0] }}</el-avatar>
+        {{ issue.assigneeName }}
+      </div>
       <span v-if="issue.userRole" class="story-card__role">{{ issue.userRole }}</span>
       <span v-if="issue.storyPoints" class="story-card__points">
         <el-icon :size="12"><Coin /></el-icon> {{ issue.storyPoints }} pts
@@ -25,14 +29,11 @@
       <el-icon :size="12"><List /></el-icon>
       <span>{{ issue.subTasks.length }} 个子任务</span>
     </div>
-    <div class="story-card__footer">
+    <div v-if="issue.labels?.length" class="story-card__footer">
       <div class="story-card__labels">
         <el-tag v-for="l in issue.labels" :key="l.id" size="small" :color="l.color" effect="light">
           {{ l.label }}
         </el-tag>
-      </div>
-      <div class="story-card__assignee" v-if="issue.assigneeName">
-        <el-avatar :size="20" :src="issue.assigneeAvatar">{{ issue.assigneeName?.[0] }}</el-avatar>
       </div>
     </div>
   </div>
@@ -66,14 +67,14 @@ const acPercent = computed(() => acCount.value > 0 ? Math.round((acDone.value / 
     box-shadow: 0 4px 12px rgba(0,0,0,.08);
   }
   &__header { margin-bottom: 6px; }
-  &__key-row { display: flex; align-items: center; gap: 6px; font-size: 12px; }
+  &__key-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; }
   &__key { color: var(--text-secondary); font-family: monospace; font-weight: 600; }
   &__title {
     font-weight: 600; font-size: 14px; color: var(--text-primary);
     margin-bottom: 6px; line-height: 1.4;
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   }
-  &__meta { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-secondary); margin-bottom: 4px; }
+  &__meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 12px; color: var(--text-secondary); margin-bottom: 4px; }
   &__role { font-style: italic; }
   &__points { display: flex; align-items: center; gap: 2px; }
   &__progress { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; }
@@ -81,6 +82,6 @@ const acPercent = computed(() => acCount.value > 0 ? Math.round((acDone.value / 
   &__subtasks { display: flex; align-items: center; gap: 4px; font-size: 12px; color: var(--text-secondary); margin-bottom: 4px; }
   &__footer { display: flex; justify-content: space-between; align-items: center; }
   &__labels { display: flex; gap: 3px; flex-wrap: wrap; max-width: 70%; }
-  &__assignee { flex-shrink: 0; }
+  &__assignee { display:flex; align-items:center; gap:4px; }
 }
 </style>

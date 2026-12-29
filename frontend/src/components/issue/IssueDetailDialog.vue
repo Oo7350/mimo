@@ -357,6 +357,7 @@ const props = defineProps<{
   projectId: number
   teamId?: number
   columns: any[]
+  initialType?: "TASK" | "STORY" | "BUG"
   initialTab?: "basic" | "reviews" | "governance"
   issueId?: number
   mode?: string
@@ -567,10 +568,11 @@ function goReports() {
   router.push(`/projects/${props.projectId}/reports`)
 }
 
+const issueKey = ref("")
 const dialogTitle = computed(() => {
   if (isEdit.value) {
     const type = form.type || 'TASK'
-    return `编辑${TYPE_LABEL[type as keyof typeof TYPE_LABEL] || '任务'}`
+    return `编辑${TYPE_LABEL[type as keyof typeof TYPE_LABEL] || '任务'} ${issueKey.value}`
   }
   return '新建工作项'
 })
@@ -629,6 +631,7 @@ async function loadIssue() {
   if (!props.issueId) return
   const res = await getIssueById(props.issueId)
   const issue = res.data
+  issueKey.value = issue.issueKey || ""
   Object.assign(form, {
     id: issue.id, title: issue.title, type: issue.type,
     priority: issue.priority, status: issue.status,
@@ -852,6 +855,7 @@ async function fetchMembers() {
 // ---- Watch dialog open ----
 watch(() => props.visible, async (v) => {
   if (v) {
+    issueKey.value = ""
     expandedCreate.value = false
     activeTab.value = props.initialTab || "basic"
     polishedText.value = ""
@@ -861,7 +865,7 @@ watch(() => props.visible, async (v) => {
     stories.value = []
     if (!isEdit.value) fetchStories()
     Object.assign(form, {
-      id: null, title: "", type: "TASK", priority: "MEDIUM", status: "TODO",
+      id: null, title: "", type: props.initialType || "TASK", priority: "MEDIUM", status: "TODO",
       columnId: null, assigneeId: null, reporterId: null, storyPoints: null,
       dueDate: null, description: "", severity: null, stepsToRepro: null,
       labels: [], sprintId: null,

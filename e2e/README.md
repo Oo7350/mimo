@@ -1,5 +1,9 @@
 # Mimo 端到端用例（核心链路）
 
+## 看板交互
+
+使用与 dashboard-shortcuts.mjs 相同的本地环境变量、演示管理员和示例项目运行 `node e2e/board-interactions.mjs`。项目首列需要有可打开详情的卡片，另需第二列和至少一张缺陷。浏览器拦截移动请求，先模拟冲突再模拟成功，检查目标高亮、单次提示、回滚、重新分组及手机宽度。可设置 SHOTS 输出截图。
+
 ## 建项目、邀请和迭代快捷操作
 
 沿用 dashboard-shortcuts.mjs 的 MIMO_TEST_BASE、MIMO_STORY_PATH、演示管理员和可选 SHOTS，执行 `node e2e/team-shortcuts.mjs`。管理员需已加入首个团队且可按用户名搜索到自己，目标项目需有至少两期迭代。团队列表模拟零、一、多团队，项目创建冲突、权限变化、审批失败和 Sprint 创建使用浏览器拦截。迭代选中检查复用已有 ID 读取详情。邀请只搜索，不发送。
