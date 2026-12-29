@@ -1,0 +1,358 @@
+{
+  "mode" : "OFFLINE",
+  "prompt" : "REPORT_RETRO@v1",
+  "fingerprint" : "d28c8c4f",
+  "temperature" : 0.2,
+  "maxTokens" : 480,
+  "cases" : [ {
+    "name" : "空报告",
+    "snapshot" : [ ],
+    "expected" : { },
+    "rules" : [ ]
+  }, {
+    "name" : "待办",
+    "snapshot" : [ {
+      "id" : 1,
+      "type" : "TASK",
+      "status" : "TODO"
+    }, {
+      "id" : 2,
+      "type" : "TASK",
+      "status" : "TODO"
+    } ],
+    "expected" : {
+      "TODO" : [ 1, 2 ]
+    },
+    "rules" : [ {
+      "code" : "TODO",
+      "label" : "期末待办",
+      "issueIds" : [ 1, 2 ],
+      "question" : "哪些任务需要先明确下一步？"
+    } ]
+  }, {
+    "name" : "进行中",
+    "snapshot" : [ {
+      "id" : 1,
+      "type" : "TASK",
+      "status" : "IN_PROGRESS"
+    }, {
+      "id" : 2,
+      "type" : "TASK",
+      "status" : "IN_PROGRESS"
+    } ],
+    "expected" : {
+      "ACTIVE" : [ 1, 2 ]
+    },
+    "rules" : [ {
+      "code" : "ACTIVE",
+      "label" : "期末仍在进行",
+      "issueIds" : [ 1, 2 ],
+      "question" : "团队能帮忙解除哪些交付障碍？"
+    } ]
+  }, {
+    "name" : "历史完成",
+    "snapshot" : [ {
+      "id" : 1,
+      "type" : "TASK",
+      "status" : "DONE"
+    } ],
+    "expected" : {
+      "DONE" : [ 1 ]
+    },
+    "rules" : [ {
+      "code" : "DONE",
+      "label" : "期末已完成",
+      "issueIds" : [ 1 ],
+      "question" : "哪些交付经验值得保留？"
+    } ]
+  }, {
+    "name" : "验收后完成",
+    "snapshot" : [ {
+      "id" : 1,
+      "type" : "TASK",
+      "status" : "DONE",
+      "completedAt" : "2026-12-01T12:00:00",
+      "approvedRound" : 1
+    }, {
+      "id" : 2,
+      "type" : "TASK",
+      "status" : "DONE",
+      "completedAt" : "2026-12-01T12:00:00",
+      "approvedRound" : 1
+    } ],
+    "expected" : {
+      "ACCEPTED" : [ 1, 2 ],
+      "DONE" : [ 1, 2 ]
+    },
+    "rules" : [ {
+      "code" : "ACCEPTED",
+      "label" : "期间完成前有验收通过记录",
+      "issueIds" : [ 1, 2 ],
+      "question" : "哪些验收做法值得在下次迭代复用？"
+    }, {
+      "code" : "DONE",
+      "label" : "期末已完成",
+      "issueIds" : [ 1, 2 ],
+      "question" : "哪些交付经验值得保留？"
+    } ]
+  }, {
+    "name" : "完成无通过记录",
+    "snapshot" : [ {
+      "id" : 1,
+      "type" : "TASK",
+      "status" : "DONE",
+      "completedAt" : "2026-12-01T12:00:00"
+    } ],
+    "expected" : {
+      "NO_REVIEW" : [ 1 ],
+      "DONE" : [ 1 ]
+    },
+    "rules" : [ {
+      "code" : "NO_REVIEW",
+      "label" : "期间完成时无验收通过记录",
+      "issueIds" : [ 1 ],
+      "question" : "哪些工作项需要补充验收依据？"
+    }, {
+      "code" : "DONE",
+      "label" : "期末已完成",
+      "issueIds" : [ 1 ],
+      "question" : "哪些交付经验值得保留？"
+    } ]
+  }, {
+    "name" : "缺陷处理中",
+    "snapshot" : [ {
+      "id" : 1,
+      "type" : "BUG",
+      "status" : "IN_PROGRESS"
+    }, {
+      "id" : 2,
+      "type" : "TASK",
+      "status" : "IN_PROGRESS"
+    } ],
+    "expected" : {
+      "BUG" : [ 1 ],
+      "ACTIVE" : [ 1, 2 ]
+    },
+    "rules" : [ {
+      "code" : "BUG",
+      "label" : "期末未完成的缺陷",
+      "issueIds" : [ 1 ],
+      "question" : "哪些缺陷需要优先安排回归验证？"
+    }, {
+      "code" : "ACTIVE",
+      "label" : "期末仍在进行",
+      "issueIds" : [ 1, 2 ],
+      "question" : "团队能帮忙解除哪些交付障碍？"
+    } ]
+  }, {
+    "name" : "验收后重开",
+    "snapshot" : [ {
+      "id" : 1,
+      "type" : "TASK",
+      "status" : "IN_PROGRESS",
+      "completedAt" : "2026-12-01T12:00:00",
+      "approvedRound" : 1
+    } ],
+    "expected" : {
+      "REOPENED" : [ 1 ],
+      "ACTIVE" : [ 1 ],
+      "ACCEPTED" : [ 1 ]
+    },
+    "rules" : [ {
+      "code" : "REOPENED",
+      "label" : "期间完成后期末未完成",
+      "issueIds" : [ 1 ],
+      "question" : "重开后需要补充哪些验收条件？"
+    }, {
+      "code" : "ACTIVE",
+      "label" : "期末仍在进行",
+      "issueIds" : [ 1 ],
+      "question" : "团队能帮忙解除哪些交付障碍？"
+    }, {
+      "code" : "ACCEPTED",
+      "label" : "期间完成前有验收通过记录",
+      "issueIds" : [ 1 ],
+      "question" : "哪些验收做法值得在下次迭代复用？"
+    } ]
+  }, {
+    "name" : "缺陷重开",
+    "snapshot" : [ {
+      "id" : 1,
+      "type" : "BUG",
+      "status" : "IN_PROGRESS",
+      "completedAt" : "2026-12-01T12:00:00"
+    }, {
+      "id" : 2,
+      "type" : "TASK",
+      "status" : "TODO"
+    } ],
+    "expected" : {
+      "REOPENED" : [ 1 ],
+      "BUG" : [ 1 ],
+      "NO_REVIEW" : [ 1 ],
+      "ACTIVE" : [ 1 ],
+      "TODO" : [ 2 ]
+    },
+    "rules" : [ {
+      "code" : "REOPENED",
+      "label" : "期间完成后期末未完成",
+      "issueIds" : [ 1 ],
+      "question" : "重开后需要补充哪些验收条件？"
+    }, {
+      "code" : "BUG",
+      "label" : "期末未完成的缺陷",
+      "issueIds" : [ 1 ],
+      "question" : "哪些缺陷需要优先安排回归验证？"
+    }, {
+      "code" : "NO_REVIEW",
+      "label" : "期间完成时无验收通过记录",
+      "issueIds" : [ 1 ],
+      "question" : "哪些工作项需要补充验收依据？"
+    } ]
+  }, {
+    "name" : "不同验收路径",
+    "snapshot" : [ {
+      "id" : 1,
+      "type" : "TASK",
+      "status" : "DONE",
+      "completedAt" : "2026-12-01T12:00:00",
+      "approvedRound" : 1
+    }, {
+      "id" : 2,
+      "type" : "TASK",
+      "status" : "DONE",
+      "completedAt" : "2026-12-01T12:00:00"
+    }, {
+      "id" : 3,
+      "type" : "TASK",
+      "status" : "DONE"
+    } ],
+    "expected" : {
+      "NO_REVIEW" : [ 2 ],
+      "ACCEPTED" : [ 1 ],
+      "DONE" : [ 1, 2, 3 ]
+    },
+    "rules" : [ {
+      "code" : "NO_REVIEW",
+      "label" : "期间完成时无验收通过记录",
+      "issueIds" : [ 2 ],
+      "question" : "哪些工作项需要补充验收依据？"
+    }, {
+      "code" : "ACCEPTED",
+      "label" : "期间完成前有验收通过记录",
+      "issueIds" : [ 1 ],
+      "question" : "哪些验收做法值得在下次迭代复用？"
+    }, {
+      "code" : "DONE",
+      "label" : "期末已完成",
+      "issueIds" : [ 1, 2, 3 ],
+      "question" : "哪些交付经验值得保留？"
+    } ]
+  }, {
+    "name" : "完成与在途",
+    "snapshot" : [ {
+      "id" : 1,
+      "type" : "TASK",
+      "status" : "DONE",
+      "completedAt" : "2026-12-01T12:00:00",
+      "approvedRound" : 1
+    }, {
+      "id" : 2,
+      "type" : "TASK",
+      "status" : "IN_PROGRESS"
+    }, {
+      "id" : 3,
+      "type" : "TASK",
+      "status" : "TODO"
+    }, {
+      "id" : 4,
+      "type" : "BUG",
+      "status" : "IN_PROGRESS"
+    } ],
+    "expected" : {
+      "BUG" : [ 4 ],
+      "ACTIVE" : [ 2, 4 ],
+      "ACCEPTED" : [ 1 ],
+      "TODO" : [ 3 ],
+      "DONE" : [ 1 ]
+    },
+    "rules" : [ {
+      "code" : "BUG",
+      "label" : "期末未完成的缺陷",
+      "issueIds" : [ 4 ],
+      "question" : "哪些缺陷需要优先安排回归验证？"
+    }, {
+      "code" : "ACTIVE",
+      "label" : "期末仍在进行",
+      "issueIds" : [ 2, 4 ],
+      "question" : "团队能帮忙解除哪些交付障碍？"
+    }, {
+      "code" : "ACCEPTED",
+      "label" : "期间完成前有验收通过记录",
+      "issueIds" : [ 1 ],
+      "question" : "哪些验收做法值得在下次迭代复用？"
+    } ]
+  }, {
+    "name" : "多组重叠",
+    "snapshot" : [ {
+      "id" : 1,
+      "type" : "BUG",
+      "status" : "IN_PROGRESS",
+      "completedAt" : "2026-12-01T12:00:00"
+    }, {
+      "id" : 2,
+      "type" : "TASK",
+      "status" : "IN_PROGRESS",
+      "completedAt" : "2026-12-01T12:00:00",
+      "approvedRound" : 1
+    }, {
+      "id" : 3,
+      "type" : "TASK",
+      "status" : "DONE",
+      "completedAt" : "2026-12-01T12:00:00",
+      "approvedRound" : 1
+    }, {
+      "id" : 4,
+      "type" : "TASK",
+      "status" : "TODO"
+    }, {
+      "id" : 5,
+      "type" : "TASK",
+      "status" : "DONE",
+      "completedAt" : "2026-12-01T12:00:00"
+    }, {
+      "id" : 6,
+      "type" : "BUG",
+      "status" : "IN_PROGRESS"
+    }, {
+      "id" : 7,
+      "type" : "TASK",
+      "status" : "DONE"
+    } ],
+    "expected" : {
+      "REOPENED" : [ 1, 2 ],
+      "BUG" : [ 1, 6 ],
+      "NO_REVIEW" : [ 1, 5 ],
+      "ACTIVE" : [ 1, 2, 6 ],
+      "ACCEPTED" : [ 2, 3 ],
+      "TODO" : [ 4 ],
+      "DONE" : [ 3, 5, 7 ]
+    },
+    "rules" : [ {
+      "code" : "REOPENED",
+      "label" : "期间完成后期末未完成",
+      "issueIds" : [ 1, 2 ],
+      "question" : "重开后需要补充哪些验收条件？"
+    }, {
+      "code" : "BUG",
+      "label" : "期末未完成的缺陷",
+      "issueIds" : [ 1, 6 ],
+      "question" : "哪些缺陷需要优先安排回归验证？"
+    }, {
+      "code" : "NO_REVIEW",
+      "label" : "期间完成时无验收通过记录",
+      "issueIds" : [ 1, 5 ],
+      "question" : "哪些工作项需要补充验收依据？"
+    } ]
+  } ]
+}
