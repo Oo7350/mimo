@@ -21,11 +21,18 @@
           :loading="generating"
           @click="generate(fetchProjects)"
         >生成示例数据</el-button>
-        <RippleButton @click="$router.push('/teams')">
+        <RippleButton :disabled="findingTeam" @click="beginProject">
           <el-icon><Plus /></el-icon> 创建项目
         </RippleButton>
       </template>
     </PageHeader>
+    <el-dialog v-model="choosingTeam" title="在哪个团队创建项目？" width="min(420px, 94vw)">
+      <el-select v-model="selectedTeam" filterable placeholder="搜索团队名称" @change="openProjectForm">
+        <el-option v-for="team in teams" :key="team.id" :value="team.id" :label="team.name">
+          {{ team.name }} · {{ team.ownerName }}
+        </el-option>
+      </el-select>
+    </el-dialog>
 
     <div class="project-tools" v-if="projects.length && !failed">
       <el-input v-model="query" clearable placeholder="搜索项目名、编号或团队" aria-label="搜索项目" prefix-icon="Search" />
@@ -87,7 +94,7 @@
       <el-button @click="query = ''">清除搜索</el-button>
     </el-empty>
     <el-empty v-else description="暂无参与的项目">
-      <el-button type="primary" @click="$router.push('/teams')">前往团队创建</el-button>
+      <el-button type="primary" @click="beginProject" :loading="findingTeam">创建项目</el-button>
     </el-empty>
   </div>
 </template>
@@ -107,6 +114,38 @@ import { Delete, Grid, DataAnalysis, Document } from "@element-plus/icons-vue"
 import { useUserStore } from "@/store/user"
 import { usePermissionStore } from "@/store/permission"
 import { useDemoData } from "@/composables/useDemoData"
+
+import { useRouter } from "vue-router"
+import { getMyTeams } from "@/api/team"
+import type { TeamVO } from "@/types"
+
+const router = useRouter()
+const teams = ref<TeamVO[]>([])
+const selectedTeam = ref<number>()
+const findingTeam = ref(false)
+const choosingTeam = ref(false)
+
+function openProjectForm(id: number) {
+  return router.push({ path: `/teams/${id}`, query: { action: 'project' } })
+}
+
+async function beginProject() {
+  if (findingTeam.value) return
+  findingTeam.value = true
+  try {
+    teams.value = (await getMyTeams()).data || []
+    if (!teams.value.length) await router.push('/teams?action=project')
+    else if (teams.value.length === 1) await openProjectForm(teams.value[0].id)
+    else {
+      selectedTeam.value = undefined
+      choosingTeam.value = true
+    }
+  } catch (error) {
+    if (!wasReported(error)) ElMessage.error('无法读取团队，请重试')
+  } finally {
+    findingTeam.value = false
+  }
+}
 
 const permissionStore = usePermissionStore()
 const { generating, clearing, existed, refreshStatus, generate, clear } = useDemoData()

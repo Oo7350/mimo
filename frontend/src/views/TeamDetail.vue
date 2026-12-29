@@ -291,14 +291,16 @@
     </div>
 
     <!-- 邀请成员 Dialog -->
-    <el-dialog v-model="showInviteDialog" title="邀请成员" width="420px">
+    <el-dialog v-model="showInviteDialog" title="邀请成员" width="min(420px, 94vw)" @closed="resetInvite" :close-on-click-modal="false">
       <el-form label-position="top">
         <el-form-item label="搜索用户">
           <el-select
             v-model="inviteUserId"
             filterable
             remote
-            reserve-keyword
+            clearable
+            no-match-text="未找到用户"
+            no-data-text="没有匹配的用户"
             placeholder="输入用户名或邮箱搜索..."
             :remote-method="searchUserOptions"
             :loading="searchingUsers"
@@ -307,6 +309,7 @@
             <el-option
               v-for="u in userSearchResults"
               :key="u.id"
+              :disabled="memberIds.has(u.id)"
               :label="`${u.username} (${u.email})`"
               :value="u.id"
             >
@@ -315,6 +318,7 @@
                   {{ u.username.charAt(0).toUpperCase() }}
                 </div>
                 <span>{{ u.username }}</span>
+                <el-tag v-if="memberIds.has(u.id)" size="small" type="info">已加入</el-tag>
                 <span style="color: var(--text-secondary); font-size: 12px">{{ u.email }}</span>
               </div>
             </el-option>
@@ -329,18 +333,19 @@
       </el-form>
       <template #footer>
         <el-button @click="showInviteDialog = false">取消</el-button>
-        <el-button type="primary" :disabled="!inviteUserId" @click="handleInvite">邀请</el-button>
+        <el-button type="primary" :loading="inviting" :disabled="!inviteUserId || memberIds.has(inviteUserId)" @click="handleInvite">邀请</el-button>
       </template>
     </el-dialog>
 
     <!-- 创建项目 Dialog -->
-    <el-dialog v-model="showCreateProject" title="创建项目" width="450px">
+    <el-dialog v-model="showCreateProject" title="创建项目" width="min(450px, 94vw)" :close-on-click-modal="false">
+      <p style="margin: 0 0 16px">{{ team?.name }} · {{ needsApproval ? '提交后由管理员审批' : '创建后团队成员即可参与' }}</p>
       <el-form :model="projectForm" label-position="top">
         <el-form-item label="项目名称" required>
-          <el-input v-model="projectForm.name" placeholder="如: Mimo敏捷管理" />
+          <el-input v-model="projectForm.name" @input="suggestKey" placeholder="如: Mimo敏捷管理" />
         </el-form-item>
         <el-form-item label="项目Key" required>
-          <el-input v-model="projectForm.key" placeholder="如: MIMO" style="text-transform: uppercase" />
+          <el-input v-model="projectForm.key" @input="keyEdited = true" placeholder="如: MIMO" style="text-transform: uppercase" />
         </el-form-item>
         <el-form-item label="模板">
           <el-select v-model="projectForm.template" style="width: 100%">
@@ -367,7 +372,7 @@
       </el-form>
       <template #footer>
         <el-button @click="showCreateProject = false">取消</el-button>
-        <el-button type="primary" @click="handleCreateProject">创建</el-button>
+        <el-button type="primary" :loading="savingProject" :disabled="!team" @click="handleCreateProject">{{ needsApproval ? '提交申请' : '创建' }}</el-button>
       </template>
     </el-dialog>
 
@@ -425,6 +430,17 @@ const teamId = Number(route.params.id)
 const team = ref<any>(null)
 const members = ref<any[]>([])
 const projects = ref<any[]>([])
+const memberIds = computed(() => new Set(members.value.map(m => m.userId)))
+const inviting = ref(false)
+let searchSequence = 0
+function resetInvite() {
+  searchSequence++
+  searchingUsers.value = false
+  userSearchResults.value = []
+  inviteUserId.value = null
+  inviteRole.value = "ROLE_MEMBER"
+}
+
 const showInviteDialog = ref(false)
 const inviteUserId = ref<number | null>(null)
 const inviteRole = ref("ROLE_MEMBER")
@@ -471,7 +487,11 @@ async function requestApproval(targetType: string, title: string, dataJson: any)
       dataJson: JSON.stringify(dataJson),
     })
     ElMessage.success('审批请求已提交，等待管理员审核')
-  } catch { /* handled by interceptor */ }
+    return true
+  } catch (error) {
+    if (!wasReported(error)) ElMessage.error('申请提交失败，请重试')
+    return false
+  }
 }
 
 // 审批通过
@@ -838,13 +858,17 @@ function renderMention(content: string): string {
 
 // ========== 基础操作 ==========
 async function searchUserOptions(query: string) {
-  if (!query || query.length < 1) { userSearchResults.value = []; return }
-  searchingUsers.value = true
+  const sequence = ++searchSequence
+  userSearchResults.value = []
+  searchingUsers.value = Boolean(query.trim())
+  if (!searchingUsers.value) return
   try {
-    const res = await searchUsers(query)
-    userSearchResults.value = res.data || []
+    const res = await searchUsers(query.trim())
+    if (sequence === searchSequence) userSearchResults.value = res.data || []
+  } catch (error) {
+    if (!wasReported(error)) ElMessage.error('搜索失败，请重试')
   } finally {
-    searchingUsers.value = false
+    if (sequence === searchSequence) searchingUsers.value = false
   }
 }
 
@@ -862,12 +886,18 @@ async function fetchData() {
 }
 
 async function handleInvite() {
-  if (!inviteUserId.value) { ElMessage.warning("请选择要邀请的用户"); return }
-  await inviteMember({ teamId, userId: inviteUserId.value, role: inviteRole.value })
-  ElMessage.success("邀请成功")
-  showInviteDialog.value = false
-  inviteUserId.value = null
-  await fetchData()
+  if (inviting.value || !inviteUserId.value || memberIds.value.has(inviteUserId.value)) return
+  inviting.value = true
+  try {
+    await inviteMember({ teamId, userId: inviteUserId.value, role: inviteRole.value })
+    ElMessage.success("邀请成功")
+    showInviteDialog.value = false
+    await fetchData()
+  } catch (error) {
+    if (!wasReported(error)) ElMessage.error(showInviteDialog.value ? '邀请失败，请重试' : '成员列表刷新失败')
+  } finally {
+    inviting.value = false
+  }
 }
 
 async function handleRemove(userId: number) {
@@ -877,53 +907,48 @@ async function handleRemove(userId: number) {
   await fetchData()
 }
 
-async function handleCreateProject() {
-  if (!projectForm.name || !projectForm.key) { ElMessage.warning("请填写项目信息"); return }
+const savingProject = ref(false)
+const approvalOnly = ref(false)
+const needsApproval = computed(() => !isTeamAdmin.value || approvalOnly.value)
+const keyEdited = ref(false)
 
-  // 非管理员需要走审批流程
-  const isAdminUser = isTeamAdmin.value
-  if (!isAdminUser) {
-    try {
-      await requestApproval('PROJECT_CREATE', `创建项目: ${projectForm.name}`, {
-        name: projectForm.name,
-        key: projectForm.key,
-        template: projectForm.template,
-      })
-    } catch (e) {
-      console.error('创建审批请求失败:', e)
-      if (!wasReported(e)) ElMessage.error('提交审批请求失败，请稍后重试')
-      return
+function suggestKey(name: string) {
+  if (keyEdited.value) return
+  const words = name.match(/[a-z0-9]+/gi) || []
+  const base = words.length > 1 ? words.map(w => w[0]).join('') : words[0]
+  projectForm.key = base?.slice(0, 8).toUpperCase() || ''
+}
+
+async function handleCreateProject() {
+  if (savingProject.value || !team.value) return
+  const name = projectForm.name.trim()
+  const key = projectForm.key.trim().toUpperCase()
+  if (!name || !key) { ElMessage.warning("请填写项目名称和 Key"); return }
+  const data = { name, key, template: projectForm.template }
+  savingProject.value = true
+  try {
+    if (needsApproval.value) {
+      if (!await requestApproval('PROJECT_CREATE', `创建项目: ${name}`, data)) return
+    } else {
+      try {
+        await createProject({ ...data, teamId })
+      } catch (error: any) {
+        // 权限变化后允许手动申请。服务异常时不能另发一份审批。
+        if (error?.response?.status === 403 || error?.response?.data?.code === 403) approvalOnly.value = true
+        throw error
+      }
+      ElMessage.success("项目创建成功")
     }
     showCreateProject.value = false
     projectForm.name = ""
     projectForm.key = ""
-    return
+    keyEdited.value = false
+    if (!needsApproval.value) await fetchData()
+  } catch (error) {
+    if (!wasReported(error)) ElMessage.error(showCreateProject.value ? '创建失败，请重试' : '项目列表刷新失败')
+  } finally {
+    savingProject.value = false
   }
-
-  // 管理员直接创建（如果后端返回403/500则自动降级为审批）
-  try {
-    await createProject({ ...projectForm, teamId })
-    ElMessage.success("项目创建成功")
-  } catch (e: any) {
-    // 后端权限拦截时自动降级为审批请求
-    const status = e?.response?.status
-    if (status === 403 || status >= 500) {
-      await requestApproval('PROJECT_CREATE', `创建项目: ${projectForm.name}`, {
-        name: projectForm.name,
-        key: projectForm.key,
-        template: projectForm.template,
-      })
-      showCreateProject.value = false
-      projectForm.name = ""
-      projectForm.key = ""
-      return
-    }
-    throw e
-  }
-  showCreateProject.value = false
-  projectForm.name = ""
-  projectForm.key = ""
-  await fetchData()
 }
 
 async function handleDeleteProject(p: any) {
@@ -965,9 +990,21 @@ async function handleDeleteProject(p: any) {
 }
 
 onMounted(() => {
-  fetchData()
+  const action = route.query.action
+  void fetchData().then(() => {
+    if (Number(route.params.id) !== teamId) return
+    if (action === 'project' || action === 'invite') {
+      if (action === 'project') showCreateProject.value = true
+      else showInviteDialog.value = true
+      const query = { ...route.query }
+      delete query.action
+      void router.replace({ query })
+    }
+    void fetchPendingApprovals()
+  }).catch(error => {
+    if (!wasReported(error)) ElMessage.error('团队加载失败，请刷新重试')
+  })
   loadChatHistory()
-  fetchPendingApprovals()
   // 在线人数：首次很可能在 WebSocket 连上之前就查完了（会显示 0 人在线），
   // 所以补两次短延时刷新，之后每 30 秒一次——在线状态本来允许几十秒滞后。
   refreshPresence()
@@ -983,6 +1020,7 @@ onUnmounted(() => {
 
 <style scoped lang="scss">
 .team-detail-page {
+  container-type: inline-size;
   max-width: 1100px;
   margin: 0 auto;
 }
@@ -1076,7 +1114,7 @@ onUnmounted(() => {
 // ========== 网格布局 ==========
 .td-grid {
   display: grid;
-  grid-template-columns: 1fr 380px;
+  grid-template-columns: minmax(0, 1fr) 380px;
   gap: 18px;
   align-items: start;
 }
@@ -1616,9 +1654,11 @@ onUnmounted(() => {
 }
 
 // 响应式：窄屏时聊天面板下移
-@media (max-width: 900px) {
+@container (max-width: 940px) {
+  .td-hero__body, .td-hero__actions, .td-member { flex-wrap: wrap; }
+  .td-member__info { min-width: 125px; overflow-wrap: anywhere; }
   .td-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
   .td-chat-panel {
     position: static;

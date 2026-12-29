@@ -316,7 +316,7 @@
     </template>
 
     <!-- 新建 Sprint 对话框 -->
-    <el-dialog v-model="showCreateDialog" title="新建 Sprint" width="480px" :close-on-click-modal="false">
+    <el-dialog @open="abortTourOnNavigate" v-model="showCreateDialog" title="新建 Sprint" width="min(480px, 94vw)" :close-on-click-modal="false">
       <el-form :model="createForm" :rules="createRules" ref="createFormRef" label-position="top">
         <el-form-item label="Sprint 名称" prop="name">
           <el-input v-model="createForm.name" placeholder="例如：Sprint 12" maxlength="60" show-word-limit />
@@ -325,6 +325,11 @@
           <el-input v-model="createForm.goal" type="textarea" :rows="3" placeholder="本次迭代要达成的目标" maxlength="200" show-word-limit />
         </el-form-item>
         <el-form-item label="起止时间" prop="dateRange">
+          <div class="sprint-presets">
+            <el-button size="small" @click="presetDates(7)">今天起一周</el-button>
+            <el-button size="small" @click="presetDates(14)">今天起两周</el-button>
+            <el-button v-if="lastEnd" size="small" :title="'从 ' + lastEnd + ' 的次日开始'" @click="presetDates(14, lastEnd)">接上期两周</el-button>
+          </div>
           <el-date-picker
             v-model="createForm.dateRange"
             type="daterange"
@@ -343,6 +348,7 @@
     </el-dialog>
 
     <el-drawer
+      @open="abortTourOnNavigate"
       v-model="planDrawerVisible"
       :title="`AI Sprint 规划${planSprint ? ' · ' + planSprint.name : ''}`"
       size="780px"
@@ -488,7 +494,7 @@
       而后端其实什么都不做 —— 那些卡会永远挂在这个已结束的迭代上。现在必须选一个去向，
       而且数字来自后端预检（不在前端猜）。
     -->
-    <el-dialog v-model="completeDialog" title="完成迭代" width="520px">
+    <el-dialog @open="abortTourOnNavigate" v-model="completeDialog" title="完成迭代" width="min(520px, 94vw)">
       <div v-if="completeInfo" class="complete-dlg">
         <p class="complete-dlg__lead">
           「<b>{{ completeInfo.sprintName }}</b>」里还有
@@ -535,7 +541,8 @@
 <script setup lang="ts">
 import { wasReported } from '@/api/request'
 
-import { ref, computed, onMounted, onUnmounted } from 'vue'
+import { abortTourOnNavigate } from '@/composables/useTour'
+import { ref, computed, onMounted, onUnmounted, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox, FormInstance, FormRules } from 'element-plus'
 import {
@@ -596,7 +603,7 @@ const createForm = ref({
   dateRange: [] as string[],
 })
 const createRules: FormRules = {
-  name: [{ required: true, message: '请输入 Sprint 名称', trigger: 'blur' }],
+  name: [{ required: true, whitespace: true, message: '请输入 Sprint 名称', trigger: 'blur' }],
   dateRange: [{ required: true, message: '请选择起止时间', trigger: 'change' }],
 }
 
@@ -782,23 +789,41 @@ function selectSprint(id: number) {
   loadHealth(id)
 }
 
+const lastEnd = computed(() => sprints.value.map(s => s.endDate).filter(Boolean).sort().pop())
+
+function presetDates(days: number, after?: string) {
+  // 使用本地日历加天，避免 UTC 换日和夏令时偏差。
+  const date = after ? new Date(after + 'T12:00:00') : new Date()
+  const day = () => [date.getFullYear(), String(date.getMonth() + 1).padStart(2, '0'), String(date.getDate()).padStart(2, '0')].join('-')
+  if (after) date.setDate(date.getDate() + 1)
+  const start = day()
+  date.setDate(date.getDate() + days - 1)
+  createForm.value.dateRange = [start, day()]
+  if (!createForm.value.name.trim()) {
+    const names = new Set(sprints.value.map(s => s.name))
+    let number = sprints.value.length + 1
+    while (names.has(`Sprint ${number}`)) number++
+    createForm.value.name = `Sprint ${number}`
+  }
+}
+
 async function handleCreate() {
-  if (!createFormRef.value) return
+  if (creating.value || !createFormRef.value) return
   // validate() 校验不过时是 reject：不接住它就是一个未处理的 Promise 异常
   // （控制台报 pageerror，错误被悄悄吞掉）。表单红字照常会显示，但没人知道异常发生过。
   const valid = await createFormRef.value.validate().catch(() => false)
   if (!valid) return
   // 理论上 validate 通过就不会走到这里；留着兜底，别再出现"点了没反应"。
-  if (createForm.value.dateRange.length !== 2) {
+  if (createForm.value.dateRange?.length !== 2) {
     ElMessage.warning('请选择 Sprint 的起止时间')
     return
   }
   creating.value = true
   try {
     const [startDate, endDate] = createForm.value.dateRange
-    await createSprint({
+    const created = await createSprint({
       projectId,
-      name: createForm.value.name,
+      name: createForm.value.name.trim(),
       goal: createForm.value.goal,
       startDate,
       endDate,
@@ -807,9 +832,10 @@ async function handleCreate() {
     showCreateDialog.value = false
     createForm.value = { name: '', goal: '', dateRange: [] }
     await loadSprints()
-    if (selectedId.value) {
-      loadBurndown(selectedId.value)
-      loadHealth(selectedId.value)
+    if (!loadFailed.value && sprints.value.some(s => s.id === created.data?.id)) {
+      selectSprint(created.data.id)
+      await nextTick()
+      document.querySelector('.sprint-card--active')?.scrollIntoView({ block: 'nearest' })
     }
   } catch (e: any) {
     if (!wasReported(e)) ElMessage.error(e?.response?.data?.message || e?.message || '创建失败')
@@ -1072,7 +1098,10 @@ onUnmounted(() => {
 </script>
 
 <style scoped lang="scss">
+.sprint-presets { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.sprint-presets .el-button { margin: 0; }
 .sprint-page {
+  container-type: inline-size;
   max-width: 1400px;
   margin: 0 auto;
   padding: 24px 28px;
@@ -1115,13 +1144,11 @@ onUnmounted(() => {
 
 .sprint-page__grid {
   display: grid;
-  grid-template-columns: 380px 1fr;
+  grid-template-columns: minmax(300px, 32%) minmax(0, 1fr);
   gap: 20px;
   align-items: start;
 }
-@media (max-width: 900px) {
-  .sprint-page__grid { grid-template-columns: 1fr; }
-}
+
 
 .sprint-list {
   display: flex;
@@ -1745,7 +1772,16 @@ onUnmounted(() => {
   .planner-item__reason { background: rgba(16,185,129,0.12); color: #6ee7b7; }
 }
 
-@media (max-width: 900px) {
+@container (max-width: 960px) {
+  .sprint-page__grid { grid-template-columns: minmax(0, 1fr); }
+  .sprint-list {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr));
+    max-height: 340px;
+  }
+  .sprint-page__hero, .sprint-card__header, .sprint-detail__header { flex-wrap: wrap; }
+}
+@container (max-width: 600px) {
   .health-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .health-progress__row { grid-template-columns: 1fr 50px; }
   .health-progress__label { grid-column: 1 / -1; }

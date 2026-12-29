@@ -52,6 +52,7 @@
               <span>{{ team.ownerName }}</span>
             </div>
             <div class="team-card__actions">
+              <el-button v-if="userStore.isAdmin || team.ownerId === userStore.userInfo?.id" size="small" text type="primary" @click.stop="router.push(`/teams/${team.id}?action=invite`)">邀请成员</el-button>
               <el-button
                 type="danger"
                 size="small"
@@ -79,7 +80,8 @@
     </div>
 
     <!-- 创建团队 Dialog -->
-    <el-dialog v-model="showCreateDialog" title="创建团队" width="450px" :close-on-click-modal="false">
+    <el-dialog v-model="showCreateDialog" title="创建团队" width="min(450px, 94vw)" @closed="continueProject = false" :close-on-click-modal="false">
+      <p v-if="continueProject">项目需要归属团队。创建团队后，将继续填写项目信息。</p>
       <el-form :model="createForm" label-position="top">
         <el-form-item label="团队名称" required>
           <el-input v-model="createForm.name" placeholder="如：前端开发组" />
@@ -99,7 +101,8 @@
 <script setup lang="ts">
 import { wasReported } from "@/api/request"
 import { ref, reactive, onMounted } from "vue"
-import { useRouter } from "vue-router"
+import { useUserStore } from "@/store/user"
+import { useRoute, useRouter } from "vue-router"
 import { createTeam, getMyTeams, deleteTeam } from "@/api/team"
 import { ElMessage, ElMessageBox } from "element-plus"
 import { Plus, User, ArrowRight, UserFilled, Delete } from "@element-plus/icons-vue"
@@ -108,7 +111,10 @@ import type { TeamVO } from "@/types"
 import ShinyText from "@/components/common/ShinyText.vue"
 import RippleButton from "@/components/common/RippleButton.vue"
 
+const userStore = useUserStore()
 const router = useRouter()
+const route = useRoute()
+const continueProject = ref(route.query.action === 'project')
 const teams = ref<TeamVO[]>([])
 const showCreateDialog = ref(false)
 const creating = ref(false)
@@ -139,11 +145,15 @@ async function handleCreate() {
   
   creating.value = true
   try {
-    await createTeam(createForm)
+    const result = await createTeam(createForm)
     ElMessage.success("团队创建成功")
     showCreateDialog.value = false
     createForm.name = ""
     createForm.description = ""
+    if (continueProject.value && result.data?.id) {
+      await router.replace(`/teams/${result.data.id}?action=project`)
+      return
+    }
     await fetchTeams()
   } catch (error) {
     if (!wasReported(error)) throw error
@@ -171,7 +181,15 @@ async function handleDelete(team: TeamVO) {
   }
 }
 
-onMounted(fetchTeams)
+onMounted(() => {
+  if (continueProject.value) {
+    showCreateDialog.value = true
+    const query = { ...route.query }
+    delete query.action
+    void router.replace({ query })
+  }
+  void fetchTeams()
+})
 </script>
 
 <style scoped lang="scss">
@@ -327,6 +345,7 @@ onMounted(fetchTeams)
   }
 
   &__footer {
+    flex-wrap: wrap;
     display: flex;
     align-items: center;
     gap: 8px;
@@ -352,6 +371,7 @@ onMounted(fetchTeams)
   }
 
   &__actions {
+    margin-left: auto;
     display: flex;
     align-items: center;
     gap: 4px;

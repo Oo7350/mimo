@@ -1,5 +1,9 @@
 # Mimo 端到端用例（核心链路）
 
+## 建项目、邀请和迭代快捷操作
+
+沿用 dashboard-shortcuts.mjs 的 MIMO_TEST_BASE、MIMO_STORY_PATH、演示管理员和可选 SHOTS，执行 `node e2e/team-shortcuts.mjs`。管理员需已加入首个团队且可按用户名搜索到自己，目标项目需有至少两期迭代。团队列表模拟零、一、多团队，项目创建冲突、权限变化、审批失败和 Sprint 创建使用浏览器拦截。迭代选中检查复用已有 ID 读取详情。邀请只搜索，不发送。
+
 ## 空库注册回归（v2.22.48）
 
 仅用一次性 MySQL 8.0.16+ 实例，在本机建立空库 `mimo` 和 `mimo_registration_test`。测试账号需能查看前者、建表和修改后者。设置 `MIMO_DB_USERNAME`、`MIMO_DB_PASSWORD` 和该实例的 `MIMO_TEST_MYSQL_PORT` 后，在仓库根目录执行 `mvn -B -f backend/pom.xml test`。未设置端口时跳过这两项测试。
