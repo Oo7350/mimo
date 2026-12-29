@@ -6,7 +6,7 @@
       </el-button>
       <div class="gantt-page__hero-info">
         <h2 class="gantt-page__title">甘特图</h2>
-        <p class="gantt-page__subtitle">直观查看任务计划时间线与依赖关系</p>
+        <p class="gantt-page__subtitle">对照计划日期，查看并行任务和前后依赖</p>
       </div>
       <div class="gantt-page__hero-extra">
         <el-radio-group v-model="filterType" size="small">
@@ -22,7 +22,9 @@
       <SkeletonLoader variant="card" :count="2" />
     </div>
 
+    <el-alert v-else-if="failed" type="error" :closable="false">排期加载失败 <el-button link @click="load">重试</el-button></el-alert>
     <div v-else class="gantt-page__card">
+      <p style="margin-bottom:12px">已排期 {{ filtered.length }} 项 · 已完成 {{ filtered.filter(item => ['DONE','CLOSED'].includes(item.status || '')).length }} 项</p>
       <div class="gantt-page__legend">
         <span class="lg-item"><i class="lg-dot" style="background: #4f46e5"></i> 故事</span>
         <span class="lg-item"><i class="lg-dot" style="background: #0ea5e9"></i> 任务</span>
@@ -31,10 +33,10 @@
         <span class="lg-item"><i class="lg-dot" style="background: #cbd5e1"></i> 依赖</span>
         <span class="gantt-page__legend-spacer" />
         <span class="gantt-page__legend-tip">
-          为 Issue 设置「计划起止」后，将在此处按时间线展示，依赖关系用灰线连接
+          深色表示已过去的计划时间，绿色表示已完成。灰箭头指向后续任务。点击任务可查看或调整排期。
         </span>
       </div>
-      <GanttChart :data="filtered" />
+      <GanttChart :data="filtered" @open="id => $router.push('/projects/'+projectId+'/board?issue='+id)" />
     </div>
   </div>
 </template>
@@ -53,6 +55,7 @@ import SkeletonLoader from '@/components/common/SkeletonLoader.vue'
 const route = useRoute()
 const projectId = Number(route.params.id)
 
+const failed = ref(false)
 const loading = ref(true)
 const items = ref<GanttItem[]>([])
 const filterType = ref<'' | 'STORY' | 'TASK' | 'BUG'>('')
@@ -63,12 +66,14 @@ const filtered = computed(() => {
 })
 
 async function load() {
+  failed.value = false
   loading.value = true
   try {
     const res = await getGanttByProject(projectId)
     items.value = res.data || []
   } catch (e: any) {
     if (!wasReported(e)) ElMessage.error(e?.response?.data?.message || e?.message || '加载失败')
+    failed.value = true
     items.value = []
   } finally {
     loading.value = false
@@ -106,4 +111,6 @@ onMounted(load)
 .lg-dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
 .gantt-page__legend-spacer { flex: 1; }
 .gantt-page__legend-tip { color: var(--text-muted); font-size: 12px; }
+.gantt-page__hero {flex-wrap:wrap}
+@media(max-width:680px){.gantt-page{padding:0}.gantt-page__card{padding:12px}.gantt-page__hero-extra{width:100%}}
 </style>

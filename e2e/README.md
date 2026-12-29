@@ -1,5 +1,9 @@
 # Mimo 端到端用例（核心链路）
 
+## 建卡附件、时间线与知识库
+
+运行 `node e2e/workspace-writing.mjs`，使用 dashboard-shortcuts.mjs 相同的演示账号、MIMO_TEST_BASE 和 MIMO_STORY_PATH。真实登录并读取项目与看板详情，浏览器拦截建卡、上传、时间线及知识库接口。覆盖部分失败重试、依赖、模板、图片下载及手机布局。设置 SHOTS 可保存截图。
+
 ## 通知与收件箱
 
 使用 dashboard-shortcuts.mjs 相同的演示账号、环境变量和可访问的故事工作项，运行 `node e2e/inbox-notifications.mjs`。脚本在 Chromium 中拦截通知与邮件请求，验证分类批量标记、部分失败重试、全部已读确认与取消、工作项页签定位、邮件搜索、慢响应、空列表及手机阅读。登录和工作项详情依赖本地服务。

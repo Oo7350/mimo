@@ -419,7 +419,18 @@ export async function maybeAutoTour(path: string) {
   if (sessionStorage.getItem(sessionKey)) return
 
   // 稍等一下，让页面把弹窗/骨架屏收掉
-  await new Promise((r) => setTimeout(r, topic === 'board' ? 400 : 700))
+  // 等待期间用户已开始操作时，不再用延迟引导打断本次访问。
+  let interacted = false
+  const onInteraction = () => { interacted = true }
+  document.addEventListener('pointerdown', onInteraction, true)
+  document.addEventListener('keydown', onInteraction, true)
+  try {
+    await new Promise((r) => setTimeout(r, topic === 'board' ? 400 : 700))
+  } finally {
+    document.removeEventListener('pointerdown', onInteraction, true)
+    document.removeEventListener('keydown', onInteraction, true)
+  }
+  if (interacted) return
   if (generation !== autoGeneration || isTourActive.value || hasSeen(topic)) return
   if (document.querySelector('.el-overlay:not([style*="display: none"]) .el-dialog')) return
   if (startTour(topic)) sessionStorage.setItem(sessionKey, '1')

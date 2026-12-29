@@ -9,8 +9,8 @@
           </el-select>
         </el-form-item>
       </el-col>
-      <el-col :span="12">
-        <el-form-item label="缺陷状态" v-if="isEdit">
+      <el-col v-if="isEdit" :span="12">
+        <el-form-item label="缺陷状态">
           <el-select v-model="form.bugStatus" style="width: 100%">
             <el-option v-if="form.bugStatus" :value="form.bugStatus" :label="BUG_STATUS_LABEL[form.bugStatus]" disabled />
             <el-option
@@ -22,21 +22,7 @@
           </el-select>
         </el-form-item>
       </el-col>
-    </el-row>
-
-    <!-- Version info + assignee -->
-    <el-row :gutter="16">
-      <el-col :span="8">
-        <el-form-item label="发现版本">
-          <el-input v-model="form.foundVersion" placeholder="如: 1.2.0" />
-        </el-form-item>
-      </el-col>
-      <el-col :span="8">
-        <el-form-item label="修复版本">
-          <el-input v-model="form.fixedVersion" placeholder="如: 1.2.1" />
-        </el-form-item>
-      </el-col>
-      <el-col :span="8">
+      <el-col v-if="!isEdit" :span="12">
         <el-form-item label="指派人">
           <el-select v-model="form.assigneeId" style="width: 100%" clearable filterable placeholder="选择成员">
             <el-option v-for="m in members" :key="m.userId" :label="m.username" :value="m.userId" />
@@ -45,6 +31,27 @@
       </el-col>
     </el-row>
 
+    <details :open="isEdit"><summary>版本与环境信息</summary>
+    <!-- Version info + assignee -->
+    <el-row :gutter="16">
+      <el-col :span="isEdit ? 8 : 12">
+        <el-form-item label="发现版本">
+          <el-input v-model="form.foundVersion" placeholder="如: 1.2.0" />
+        </el-form-item>
+      </el-col>
+      <el-col :span="isEdit ? 8 : 12">
+        <el-form-item label="修复版本">
+          <el-input v-model="form.fixedVersion" placeholder="如: 1.2.1" />
+        </el-form-item>
+      </el-col>
+      <el-col v-if="isEdit" :span="8">
+        <el-form-item label="指派人">
+          <el-select v-model="form.assigneeId" style="width: 100%" clearable filterable placeholder="选择成员">
+            <el-option v-for="m in members" :key="m.userId" :label="m.username" :value="m.userId" />
+          </el-select>
+        </el-form-item>
+      </el-col>
+    </el-row>
     <!-- Environment info -->
     <el-form-item label="环境信息">
       <el-row :gutter="12">
@@ -60,25 +67,27 @@
       </el-row>
     </el-form-item>
 
+    </details>
     <!-- Expected vs Actual result side-by-side -->
     <el-row :gutter="16">
       <el-col :span="12">
         <el-form-item label="期望结果">
-          <el-input v-model="form.expectedResult" type="textarea" :rows="3" placeholder="期望的正确行为..." />
+          <el-input v-model="form.expectedResult" type="textarea" :rows="2" placeholder="期望的正确行为..." />
         </el-form-item>
       </el-col>
       <el-col :span="12">
         <el-form-item label="实际结果">
-          <el-input v-model="form.actualResult" type="textarea" :rows="3" placeholder="实际的错误行为..." />
+          <el-input v-model="form.actualResult" type="textarea" :rows="2" placeholder="实际的错误行为..." />
         </el-form-item>
       </el-col>
     </el-row>
 
     <!-- Steps to reproduce -->
     <el-form-item label="复现步骤">
-      <el-input v-model="form.stepsToRepro" type="textarea" :rows="3" placeholder="1. 打开...\n2. 点击...\n3. 观察..." />
+      <el-input v-model="form.stepsToRepro" type="textarea" :rows="2" placeholder="1. 打开…&#10;2. 点击…&#10;3. 观察…" />
     </el-form-item>
 
+    <details :open="isEdit || !!form.description || !!form.labels?.length"><summary>补充描述与标签</summary>
     <!-- Description -->
     <el-form-item label="补充描述">
       <el-input v-model="form.description" type="textarea" :rows="2" placeholder="补充信息..." />
@@ -91,6 +100,7 @@
         <el-tag v-for="(l, i) in form.labels" :key="i" closable @close="form.labels.splice(i, 1)">{{ l }}</el-tag>
       </div>
     </el-form-item>
+    </details>
   </div>
 </template>
 
@@ -158,4 +168,9 @@ defineExpose({ envString })
 
 <style scoped lang="scss">
 .bug-form { /* placeholder */ }
+</style>
+
+<style scoped>
+summary {cursor:pointer;color:var(--el-color-primary);margin-bottom:14px;font-weight:600}
+@media(max-width:600px){.bug-form .el-col { flex:0 0 100%;max-width:100% }}
 </style>

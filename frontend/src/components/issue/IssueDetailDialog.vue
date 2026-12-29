@@ -6,6 +6,8 @@
     width="780px"
     :close-on-click-modal="false"
     @opened="!isEdit && titleInput?.focus()"
+    :show-close="!loading && !createdId"
+    :close-on-press-escape="!loading && !createdId"
     destroy-on-close
     class="issue-dialog"
   >
@@ -77,7 +79,22 @@
     <el-tabs v-else ref="tabsRef" v-model="activeTab" class="issue-dialog__tabs" :class="{ 'single-pane': !isEdit }">
       <!-- Tab 1: Type-specific form -->
       <el-tab-pane :label="tab1Label" name="basic">
-        <el-form :model="form" label-position="top">
+        <el-form @paste="pasteFiles" :inert="loading || !!createdId" :model="form" label-position="top">
+          <!-- Type selector (only in create mode, or auto-set) -->
+          <div v-if="!isEdit" class="issue-dialog__type-select">
+            <el-radio-group v-model="form.type" size="default">
+              <el-radio-button value="STORY">
+                <el-icon><Notebook /></el-icon> 故事
+              </el-radio-button>
+              <el-radio-button value="TASK">
+                <el-icon><Check /></el-icon> 任务
+              </el-radio-button>
+              <el-radio-button value="BUG">
+                <el-icon><WarningFilled /></el-icon> 缺陷
+              </el-radio-button>
+            </el-radio-group>
+          </div>
+
           <!-- Title + Priority (common across all types) -->
           <el-form-item label="标题" required>
             <el-input ref="titleInput" v-model="form.title" :placeholder="titlePlaceholder" />
@@ -136,21 +153,6 @@
             </div>
           </div>
 
-          <!-- Type selector (only in create mode, or auto-set) -->
-          <div v-if="!isEdit" class="issue-dialog__type-select">
-            <el-radio-group v-model="form.type" size="default">
-              <el-radio-button value="STORY">
-                <el-icon><Notebook /></el-icon> 故事
-              </el-radio-button>
-              <el-radio-button value="TASK">
-                <el-icon><Check /></el-icon> 任务
-              </el-radio-button>
-              <el-radio-button value="BUG">
-                <el-icon><WarningFilled /></el-icon> 缺陷
-              </el-radio-button>
-            </el-radio-group>
-          </div>
-
           <!-- Type-specific form fields -->
           <div v-if="isEdit && changeGoverned" class="issue-policy">
             <span>已排入迭代，修改需求需审批。状态和负责人可直接调整。</span>
@@ -181,6 +183,17 @@
             :stories="stories"
           />
 
+          <section v-if="!isEdit" class="file-zone" @dragover.prevent @drop.prevent="addFiles($event.dataTransfer?.files)">
+            <header><strong>图片与附件 · {{ pendingFiles.length }}/9</strong>
+              <el-button size="small" :disabled="pendingFiles.length >= 9" @click="picker?.click()">选择文件</el-button>
+            </header>
+            <input ref="picker" type="file" multiple hidden @change="pickFiles">
+            <small>拖入文件或在表单中粘贴截图 · 每个最多 10 MB，提交前请遮挡敏感信息</small>
+            <div v-for="(file,i) in pendingFiles" :key="i">
+              <span>{{ file.name }} · {{ formatSize(file.size) }}</span>
+              <el-button link type="danger" @click="pendingFiles.splice(i,1)">移除</el-button>
+            </div>
+          </section>
           <!-- AI 润色描述：三种类型的描述都绑在 form.description 上，统一放这里一份就够 -->
           <el-button v-if="compactTask" type="primary" text bg @click="expandedCreate = true">
             更多选项 · 优先级、故事点、标签、AI 与排期
@@ -308,6 +321,12 @@
     </el-tabs>
 
     <template #footer>
+      <template v-if="createdId">
+        <span role="status">已建卡 · {{ loading ? '上传中' : '上传中断' }}，剩余 {{ pendingFiles.length }} 个</span>
+        <el-button :disabled="loading" @click="emit('update:visible', false)">跳过剩余附件</el-button>
+        <el-button type="primary" :loading="loading" @click="handleSave">重试上传</el-button>
+      </template>
+      <template v-else>
       <el-button v-if="canDelete && activeTab === 'basic'" class="issue-delete" type="danger" text @click="handleDelete" :loading="loading">删除</el-button>
       <el-button
         v-if="canClaim && activeTab === 'basic'"
@@ -324,10 +343,11 @@
       <el-button v-if="activeTab !== 'basic' && changedKeys.length" link type="primary" @click="activeTab = 'basic'">
         返回未保存的修改
       </el-button>
-      <el-button @click="$emit('update:visible', false)">{{ activeTab === 'basic' ? '取消' : '关闭' }}</el-button>
+      <el-button :disabled="loading" @click="$emit('update:visible', false)">{{ activeTab === 'basic' ? '取消' : '关闭' }}</el-button>
       <el-button v-if="activeTab === 'basic' && (!isEdit || form.id)" type="primary" @click="handleSave" :loading="loading">
         {{ changeOnly ? (versionPanelRef?.hasPending ? '查看待审申请' : '申请变更') : isEdit ? '保存' : '创建' }}
       </el-button>
+      </template>
     </template>
 
     <AiTaskSplitter
@@ -921,7 +941,30 @@ async function openDetail() {
     if (!wasReported(error)) ElMessage.error("工作项加载失败")
   }
 }
+const picker = ref<HTMLInputElement>()
+const pendingFiles = ref<File[]>([])
+const createdId = ref<number>()
+function addFiles(files?: FileList) {
+  if (!files || isEdit.value || loading.value || createdId.value) return
+  const incoming = Array.from(files)
+  if (incoming.length + pendingFiles.value.length > 9) return ElMessage.warning("最多选择 9 个附件，本次未添加")
+  if (incoming.some(file => file.size > 10 * 1024 * 1024 || !file.size))
+    return ElMessage.warning("包含空文件或超过 10 MB 的文件，本次未添加")
+  pendingFiles.value.push(...incoming)
+}
+function pickFiles(event: Event) {
+  const input = event.target as HTMLInputElement
+  addFiles(input.files ?? undefined)
+  input.value = ""
+}
+function pasteFiles(event: ClipboardEvent) {
+  if (isEdit.value || !event.clipboardData?.files.length) return
+  event.preventDefault()
+  addFiles(event.clipboardData.files)
+}
 watch(() => props.visible, (v) => {
+  createdId.value = undefined
+  pendingFiles.value = []
   detailSession++
   if (v) {
     scheduleOpen.value = false
@@ -1123,8 +1166,15 @@ async function handleSave() {
       if (!await saveEdit()) return
       emit("updated")
     } else {
-      await createIssue(buildPayload())
-      emit("created")
+      if (!createdId.value) {
+        const result = await createIssue(buildPayload())
+        createdId.value = result.data.id
+        emit("created")
+      }
+      while (pendingFiles.value.length && createdId.value) {
+        await uploadAttachment(createdId.value, pendingFiles.value[0])
+        pendingFiles.value.shift()
+      }
     }
     ElMessage.success(isEdit.value ? "保存成功" : "创建成功")
     emit("update:visible", false)
@@ -1171,6 +1221,9 @@ async function handleGovernanceUpdated() {
 .schedule-summary { flex: 1; color: var(--text-secondary); font-size: 12px; font-weight: 400; }
 .issue-dialog__tabs :deep(.el-form-item) { margin-bottom: 12px; }
 .issue-dialog__tabs :deep(.el-form-item__label) { margin-bottom: 5px; }
+.file-zone { border:1px dashed var(--el-color-primary-light-5); border-radius:12px; background:var(--el-fill-color-lighter); padding:14px; margin-bottom:14px; }
+.file-zone header,.file-zone div {display:flex; align-items:center; justify-content:space-between; gap:10px; overflow-wrap:anywhere}
+.file-zone small {display:block;color:var(--el-text-color-secondary);margin:6px 0}
 .issue-fields { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr)); gap:0 16px; }
 .issue-policy { display:flex; align-items:center; flex-wrap:wrap; justify-content:space-between; padding:8px 12px; margin-bottom:14px; background:var(--bg-subtle); border-radius:10px; font-size:13px; line-height:1.6; }
 .issue-dialog__tabs :deep(.el-input__inner:focus) { outline:none; }

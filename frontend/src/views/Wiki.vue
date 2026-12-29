@@ -1,9 +1,10 @@
 <template>
   <div class="wiki">
     <!-- 左栏：目录树 -->
-    <aside class="wiki__sidebar">
+    <aside class="wiki__sidebar" :inert="editing">
+      <button class="library-home" @click="goHome">项目知识库 <small>{{ flatTree.length }} 篇</small></button>
       <div class="wiki__sidebar-head">
-        <el-input v-model="keyword" placeholder="搜索页面..." clearable size="small" @keyup.enter="doSearch">
+        <el-input v-model="keyword" placeholder="搜索页面..." clearable size="small" @clear="clearSearch" @keyup.enter="doSearch">
           <template #prefix><el-icon><Search /></el-icon></template>
         </el-input>
         <el-button type="primary" size="small" @click="openCreateDialog()">
@@ -57,12 +58,20 @@
 
     <!-- 右栏：内容区 -->
     <main class="wiki__content">
-      <el-empty v-if="!currentPage && !editing" description="从左侧选择一个页面，或点击「新建」创建第一篇文章">
-        <el-button type="primary" @click="openCreateDialog()">
-          <el-icon><Plus /></el-icon>新建页面
-        </el-button>
-      </el-empty>
-
+      <section v-if="!currentPage && !editing" class="library">
+        <small>项目知识库 · {{ flatTree.length }} 篇文档</small>
+        <h2>从一份文档开始</h2>
+        <div class="templates">
+          <button v-for="item in templates" :key="item.name" @click="openCreateDialog(undefined,item.body)">
+            <el-icon><component :is="item.icon" /></el-icon><strong>{{ item.name }}</strong><span>{{ item.tip }}</span>
+          </button>
+        </div>
+        <h3>最近更新</h3>
+        <button class="recent" v-for="item in recent" :key="item.id" @click="openPage(item.id)">
+          <span>{{ item.title }}</span><small>{{ item.editorName || item.authorName || "项目成员" }} {{ item.updatedAt ? "· "+formatTime(item.updatedAt) : "" }}</small>
+        </button>
+        <p v-if="!recent.length">还没有页面。选择上面的模板，写下第一份项目记录。</p>
+      </section>
       <template v-else>
         <!-- 查看模式 -->
         <template v-if="!editing && currentPage">
@@ -87,12 +96,12 @@
                 <el-icon><Upload /></el-icon>附件
               </el-button>
               <input ref="uploadRef" type="file" hidden @change="handleUpload" />
-              <el-button size="small" type="danger" plain @click="handleDeletePage">
+              <el-button size="small" type="danger" plain @click="handleDeletePage()">
                 <el-icon><Delete /></el-icon>
               </el-button>
             </div>
           </div>
-          <div class="wiki__page-body markdown-body" v-html="renderedContent"></div>
+          <WikiContent :content="currentPage.content || ''" />
 
           <!-- 附件区 -->
           <div v-if="attachments.length" class="wiki__attachments">
@@ -117,16 +126,9 @@
         </template>
 
         <!-- 编辑模式 -->
-        <div v-else-if="editing" class="wiki__editor">
+        <div v-else-if="editing" class="wiki__editor" :inert="saving">
           <el-input v-model="editForm.title" placeholder="页面标题" size="large" class="wiki__editor-title" />
-          <div class="wiki__editor-tip">支持 Markdown 语法</div>
-          <el-input
-            v-model="editForm.content"
-            type="textarea"
-            :rows="18"
-            placeholder="使用 Markdown 编写内容... 支持标题、列表、引用、表格、代码块；可直接粘贴图片自动上传"
-            @paste="handlePaste"
-          />
+          <WikiWriter v-model="editForm.content" @paste-image="handlePaste" />
           <el-input v-model="editForm.changeSummary" placeholder="变更摘要（可选，会记录在版本历史中）" size="small" />
           <div class="wiki__editor-actions">
             <el-button type="primary" :loading="saving" @click="saveEdit">
@@ -139,8 +141,11 @@
     </main>
 
     <!-- 新建页面弹窗 -->
-    <el-dialog v-model="createDialogVisible" title="新建页面" width="420px" destroy-on-close>
-      <el-form label-width="70px">
+    <el-dialog v-model="createDialogVisible" title="新建页面" width="min(900px, 96vw)" top="5vh" :close-on-click-modal="false" :show-close="!creating" :close-on-press-escape="!creating" destroy-on-close>
+      <el-form label-position="top" :disabled="creating" :inert="creating">
+        <div class="template-row">
+          <el-button v-for="item in templates" :key="item.name" size="small" @click="applyTemplate(item.body)">{{ item.name }}</el-button>
+        </div>
         <el-form-item label="父页面">
           <el-select v-model="createForm.parentId" clearable placeholder="无（顶级页面）" style="width: 100%">
             <el-option v-for="n in flatTree" :key="n.id" :label="'\u3000'.repeat(depthMap[n.id] ?? 0) + n.title" :value="n.id" />
@@ -149,12 +154,10 @@
         <el-form-item label="标题">
           <el-input v-model="createForm.title" placeholder="页面标题" maxlength="200" />
         </el-form-item>
-        <el-form-item label="正文">
-          <el-input v-model="createForm.content" type="textarea" :rows="5" placeholder="可选，创建后也可再编辑" />
-        </el-form-item>
+        <WikiWriter v-model="createForm.content" />
       </el-form>
       <template #footer>
-        <el-button @click="createDialogVisible = false">取消</el-button>
+        <el-button :disabled="creating" @click="createDialogVisible = false">取消</el-button>
         <el-button type="primary" :loading="creating" @click="handleCreate">创建</el-button>
       </template>
     </el-dialog>
@@ -175,7 +178,7 @@
           {{ currentVersion.editorName || "-" }} · {{ formatTime(currentVersion.createdAt) }}
           <span v-if="currentVersion.changeSummary"> · {{ currentVersion.changeSummary }}</span>
         </div>
-        <div class="markdown-body" v-html="renderMarkdown(currentVersion.content)"></div>
+        <WikiContent :content="currentVersion.content || ''" />
       </div>
       <div v-else class="wiki__versions">
         <div class="wiki__diff-open-row">
@@ -219,6 +222,8 @@
 
 <script setup lang="ts">
 import { ref, computed, onMounted } from "vue"
+import WikiWriter from "./WikiWriter.vue"
+import WikiContent from "./WikiContent.vue"
 import { useRoute } from "vue-router"
 import { ElMessage, ElMessageBox } from "element-plus"
 import {
@@ -226,6 +231,8 @@ import {
   Plus,
   MoreFilled,
   Edit,
+  Document,
+  ChatLineSquare,
   Clock,
   Upload,
   Delete,
@@ -255,7 +262,6 @@ import {
   type WikiVersionVO,
   type WikiAttachmentVO,
 } from "@/api/wiki"
-import { renderMarkdown } from "@/utils/markdown"
 import { diffLines } from "@/utils/diff"
 
 const route = useRoute()
@@ -286,7 +292,28 @@ const createForm = ref<{ parentId: number | null; title: string; content: string
   content: "",
 })
 
-const renderedContent = computed(() => renderMarkdown(currentPage.value?.content ?? ""))
+const templates = [
+  { icon:Edit, name:"空白页面", tip:"自由记录", body:"" },
+  { icon:Document, name:"需求说明", tip:"目标与验收", body:"## 背景与目标\n\n\n## 用户场景\n\n\n## 验收标准\n\n- " },
+  { icon:ChatLineSquare, name:"会议纪要", tip:"决策与分工", body:"## 会议议题\n\n\n## 关键决策\n\n\n## 行动项\n\n| 事项 | 负责人 | 截止日期 |\n| --- | --- | --- |\n| | | |" },
+  { icon:DataAnalysis, name:"迭代复盘", tip:"成果与改进", body:"## 交付成果\n\n\n## 问题与原因\n\n\n## 下轮改进\n\n- " },
+]
+const recent = computed(()=>[...flatTree.value].sort((a,b)=>(b.updatedAt || "").localeCompare(a.updatedAt || "")).slice(0,8))
+async function applyTemplate(body:string) {
+  if (createForm.value.content === body) return
+  if (createForm.value.content.trim() && !await ElMessageBox.confirm("切换模板将替换当前正文，继续吗？","切换模板").then(()=>true,()=>false)) return
+  createForm.value.content = body
+}
+let readSequence = 0
+function goHome(){
+  readSequence++
+  currentPage.value = null
+  attachments.value = []
+  clearSearch()
+}
+function cleanLinks(body:string) {
+  return body.replace(/(\/api\/wiki\/attachments\/\d+\/download)\?token=[^)\s"']*/g,"$1")
+}
 
 async function loadTree() {
   const res = await getWikiTree(projectId)
@@ -336,17 +363,26 @@ async function handleNodeDrop(
 }
 
 async function openPage(id: number) {
-  currentPage.value = (await getWikiPage(id)).data
+  const seq = ++readSequence
+  const page = (await getWikiPage(id)).data
+  if (seq !== readSequence) return
+  currentPage.value = page
   editing.value = false
-  attachments.value = (await getWikiAttachments(id)).data
+  attachments.value = []
+  await refreshFiles(id)
+}
+async function refreshFiles(pageId:number) {
+  const files = (await getWikiAttachments(pageId)).data
+  if (currentPage.value?.id === pageId) attachments.value = files
 }
 
-function openCreateDialog(parent?: WikiTreeVO) {
-  createForm.value = { parentId: parent?.id ?? null, title: "", content: "" }
+function openCreateDialog(parent?: WikiTreeVO, content = "") {
+  createForm.value = { parentId: parent?.id ?? null, title: "", content }
   createDialogVisible.value = true
 }
 
 async function handleCreate() {
+  if (creating.value) return
   if (!createForm.value.title.trim()) {
     ElMessage.warning("请输入页面标题")
     return
@@ -357,7 +393,7 @@ async function handleCreate() {
       projectId,
       parentId: createForm.value.parentId,
       title: createForm.value.title.trim(),
-      content: createForm.value.content,
+      content: cleanLinks(createForm.value.content),
     })).data
     createDialogVisible.value = false
     ElMessage.success("页面创建成功")
@@ -372,7 +408,7 @@ function startEdit() {
   if (!currentPage.value) return
   editForm.value = {
     title: currentPage.value.title,
-    content: currentPage.value.content ?? "",
+    content: cleanLinks(currentPage.value.content ?? ""),
     changeSummary: "",
   }
   editing.value = true
@@ -380,6 +416,7 @@ function startEdit() {
 
 async function saveEdit() {
   if (!currentPage.value) return
+  if (saving.value) return
   if (!editForm.value.title.trim()) {
     ElMessage.warning("标题不能为空")
     return
@@ -388,7 +425,7 @@ async function saveEdit() {
   try {
     const page = (await updateWikiPage(currentPage.value.id, {
       title: editForm.value.title.trim(),
-      content: editForm.value.content,
+      content: cleanLinks(editForm.value.content),
       changeSummary: editForm.value.changeSummary || undefined,
     })).data
     ElMessage.success("已保存")
@@ -404,14 +441,14 @@ function cancelEdit() {
   editing.value = false
 }
 
-async function handleDeletePage() {
-  if (!currentPage.value) return
-  await ElMessageBox.confirm("删除后子页面与历史版本将一并删除，确定删除该页面？", "删除页面", {
+async function handleDeletePage(id = currentPage.value?.id) {
+  if (!id) return
+  if (!await ElMessageBox.confirm("删除后子页面与历史版本将一并删除，确定删除该页面？", "删除页面", {
     type: "warning",
     confirmButtonText: "删除",
     cancelButtonText: "取消",
-  })
-  await deleteWikiPage(currentPage.value.id)
+  }).then(()=>true,()=>false)) return
+  await deleteWikiPage(id)
   ElMessage.success("页面已删除")
   currentPage.value = null
   attachments.value = []
@@ -421,8 +458,7 @@ async function handleDeletePage() {
 function handleTreeCommand(cmd: string, node: WikiTreeVO) {
   if (cmd === "create") openCreateDialog(node)
   if (cmd === "delete") {
-    currentPage.value = { id: node.id } as WikiPageVO
-    handleDeletePage()
+    handleDeletePage(node.id)
   }
 }
 
@@ -451,7 +487,7 @@ const diffFrom = ref<number>(0)
 const diffTo = ref<number | null>(null)
 const diffFromContent = ref("")
 const diffToContent = ref("")
-const diffResult = computed(() => diffLines(diffFromContent.value, diffToContent.value))
+const diffResult = computed(() => diffLines(cleanLinks(diffFromContent.value), cleanLinks(diffToContent.value)))
 
 async function openDiffDialog() {
   diffDialogVisible.value = true
@@ -523,9 +559,9 @@ async function handlePaste(e: ClipboardEvent) {
   const pageId = currentPage.value.id
   ElMessage.info("正在上传图片...")
   const att = (await uploadWikiAttachment(pageId, img)).data
-  const token = localStorage.getItem("token") || ""
+  if (!editing.value || currentPage.value?.id !== pageId) return
   const md = `
-![${att.fileName}](/api/wiki/attachments/${att.id}/download?token=${token})
+![${att.fileName}](/api/wiki/attachments/${att.id}/download)
 `
   const ta = e.target as HTMLTextAreaElement
   const start = ta.selectionStart ?? editForm.value.content.length
@@ -542,7 +578,7 @@ async function handleUpload(e: Event) {
   const pageId = currentPage.value.id
   await uploadWikiAttachment(pageId, file)
   ElMessage.success("附件上传成功")
-  attachments.value = (await getWikiAttachments(pageId)).data
+  await refreshFiles(pageId)
 }
 
 async function downloadAttachment(id: number, fileName: string) {
@@ -556,10 +592,10 @@ async function downloadAttachment(id: number, fileName: string) {
 }
 
 async function removeAttachment(id: number) {
-  await ElMessageBox.confirm("确定删除该附件？", "删除附件", { type: "warning" })
+  if (!await ElMessageBox.confirm("确定删除该附件？", "删除附件", { type: "warning" }).then(()=>true,()=>false)) return
   await deleteWikiAttachment(id)
   ElMessage.success("附件已删除")
-  attachments.value = (await getWikiAttachments(id)).data
+  if (currentPage.value) await refreshFiles(currentPage.value.id)
 }
 
 // ============ 工具 ============
@@ -598,8 +634,8 @@ onMounted(async () => {
 
 /* 左栏 */
 .wiki__sidebar {
-  width: 280px;
-  min-width: 280px;
+  width: clamp(220px,26%,310px);
+  flex-shrink:0;
   border-right: 1px solid var(--el-border-color-lighter);
   display: flex;
   flex-direction: column;
@@ -830,49 +866,6 @@ onMounted(async () => {
   margin-top: 4px;
 }
 
-.markdown-body :deep(pre) {
-  background: var(--el-fill-color-light);
-  padding: 12px;
-  border-radius: 6px;
-  overflow-x: auto;
-}
-
-.markdown-body :deep(code) {
-  background: var(--el-fill-color-light);
-  padding: 2px 5px;
-  border-radius: 3px;
-  font-size: 0.92em;
-}
-
-.markdown-body :deep(pre code) {
-  background: none;
-  padding: 0;
-}
-
-.markdown-body :deep(blockquote) {
-  border-left: 3px solid var(--el-color-primary);
-  margin: 8px 0;
-  padding: 4px 12px;
-  color: var(--el-text-color-secondary);
-  background: var(--el-fill-color-lighter);
-  border-radius: 0 6px 6px 0;
-}
-
-.markdown-body :deep(table) {
-  border-collapse: collapse;
-  margin: 12px 0;
-}
-
-.markdown-body :deep(th),
-.markdown-body :deep(td) {
-  border: 1px solid var(--el-border-color);
-  padding: 6px 12px;
-}
-
-.markdown-body :deep(img) {
-  max-width: 100%;
-}
-
 /* 版本对比 */
 .wiki__diff-open-row {
   margin-bottom: 8px;
@@ -932,5 +925,29 @@ onMounted(async () => {
 .wiki__diff-text {
   flex: 1;
   color: var(--el-text-color-primary);
+}
+.library-home,.library button {cursor:pointer;border:0;background:none;text-align:left;color:inherit;font:inherit;overflow-wrap:anywhere}
+.library-home {display:flex;justify-content:space-between;padding:18px 14px 6px;font-weight:700;color:var(--el-color-primary)}
+.library small,.library span,.library-home small {font-size:13px;color:var(--el-text-color-secondary)}
+.library h2 {margin:10px 0 22px;font-size:26px}
+.library h3 {margin:32px 0 8px;font-size:15px}
+.templates {display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(min(175px,100%),1fr))}
+.templates button {display:grid;gap:6px;background:var(--el-fill-color-lighter);padding:16px;border:1px solid var(--el-border-color-lighter);border-radius:12px}
+.templates .el-icon {color:var(--el-color-primary);font-size:20px;margin-bottom:8px}
+.templates button:nth-child(2n) .el-icon {color:#ce7532}
+.library button:hover {background:var(--el-color-primary-light-9);color:var(--el-color-primary)}
+.library .recent {width:100%;padding:14px 0;border-bottom:1px solid var(--el-border-color-lighter);display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px}
+.recent span {color:inherit;font-size:15px;font-weight:600}
+.template-row,.wiki__page-head,.wiki__page-meta,.wiki__attachment {display:flex;flex-wrap:wrap;gap:8px;overflow-wrap:anywhere}
+.template-row {margin-bottom:18px}
+.template-row .el-button {margin:0}
+.wiki__content,.wiki__tree-node {min-width:0}
+.wiki__page-actions {flex-shrink:1}
+@media(max-width:740px){
+ .wiki {flex-direction:column;height:auto}
+ .wiki__sidebar {width:100%;max-height:210px;border-bottom:1px solid var(--el-border-color)}
+ .wiki__sidebar[inert] {display:none}
+ .wiki__content {padding:18px 14px}
+ .wiki__tree-more {opacity:1}
 }
 </style>
