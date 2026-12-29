@@ -2,7 +2,7 @@
   <div class="wiki" ref="workspace" :style="{'--directory-width':directoryWidth+'px'}">
     <WikiTransfer ref="transfer" :pages="flatTree" :project-id="projectId" @refresh="loadTree" />
     <!-- 左栏：目录树 -->
-    <aside v-show="!collapsed" class="wiki__sidebar" :inert="saving">
+    <aside v-show="!collapsed" class="wiki__sidebar" :inert="saving || imageBusy">
       <button class="library-home" @click="goHome">项目知识库 <small>{{ flatTree.length }} 篇</small></button>
       <div class="wiki__sidebar-head">
         <el-input v-model="keyword" placeholder="搜索页面..." clearable size="small" @clear="clearSearch" @keyup.enter="doSearch">
@@ -76,7 +76,7 @@
       @dblclick="directoryWidth=244" @keydown.home.prevent="directoryWidth=244"
       @keydown.left.prevent="resizeBy(-20)" @keydown.right.prevent="resizeBy(20)"></div>
     <div class="reading" :inert="saving">
-      <nav class="doc-nav" aria-label="打开的文档">
+      <nav class="doc-nav" :inert="imageBusy" aria-label="打开的文档">
         <button class="toggle-dir" :title="collapsed?'展开目录':'收起目录'" @click="collapsed=!collapsed">
           <el-icon><Fold v-if="!collapsed"/><Expand v-else/></el-icon>目录
         </button>
@@ -194,10 +194,10 @@
           <el-input v-model="editForm.title" placeholder="页面标题" size="large" class="wiki__editor-title" />
           <el-alert v-if="staleDraft" type="warning" :closable="false">原文已有新版本。请先复制草稿，再取消编辑并核对最新正文。</el-alert>
           <small v-else>切换标签可保留草稿，离开知识库前请保存。</small>
-          <WikiWriter :key="currentPage?.id" v-model="editForm.content" @paste-image="handlePaste" />
+          <WikiWriter :page-id="currentPage?.id" @busy="imageBusy=$event" :key="currentPage?.id" v-model="editForm.content" @paste-image="handlePaste" />
           <el-input v-model="editForm.changeSummary" placeholder="变更摘要（可选，会记录在版本历史中）" size="small" />
           <div class="wiki__editor-actions">
-            <el-button type="primary" :loading="saving" :disabled="staleDraft" @click="saveEdit">
+            <el-button type="primary" :loading="saving" :disabled="!!staleDraft || imageBusy" @click="saveEdit">
               <el-icon><Check /></el-icon>保存
             </el-button>
             <el-button @click="cancelEdit">取消</el-button>
@@ -210,7 +210,7 @@
     <!-- 新建页面弹窗 -->
     <el-dialog v-model="createDialogVisible" title="新建页面" width="min(900px, 96vw)" top="5vh" :close-on-click-modal="false" :show-close="!creating" :close-on-press-escape="!creating" destroy-on-close>
       <el-form label-position="top" :disabled="creating" :inert="creating">
-        <div class="template-row">
+        <div class="template-row" :inert="imageBusy">
           <el-button v-for="item in templates" :key="item.name" size="small" @click="applyTemplate(item.body)">{{ item.name }}</el-button>
         </div>
         <el-form-item label="父页面">
@@ -221,11 +221,11 @@
         <el-form-item label="标题">
           <el-input v-model="createForm.title" placeholder="页面标题" maxlength="200" />
         </el-form-item>
-        <WikiWriter v-model="createForm.content" />
+        <WikiWriter @busy="imageBusy=$event" v-model="createForm.content" />
       </el-form>
       <template #footer>
         <el-button :disabled="creating" @click="createDialogVisible = false">取消</el-button>
-        <el-button type="primary" :loading="creating" @click="handleCreate">创建</el-button>
+        <el-button type="primary" :disabled="imageBusy" :loading="creating" @click="handleCreate">创建</el-button>
       </template>
     </el-dialog>
 
@@ -347,6 +347,7 @@ const currentPage = ref<WikiPageVO | null>(null)
 const attachments = ref<WikiAttachmentVO[]>([])
 const editing = ref(false)
 const saving = ref(false)
+const imageBusy=ref(false)
 const creating = ref(false)
 const restoring = ref(false)
 const keyword = ref("")
