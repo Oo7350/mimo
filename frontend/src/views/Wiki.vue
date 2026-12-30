@@ -102,7 +102,20 @@
           </el-dropdown-menu></template>
         </el-dropdown>
       </nav>
-      <main class="wiki__content" ref="reader">
+      <div class="reading-tools" v-if="currentPage && !editing">
+        <select v-if="outline.length" aria-label="跳转到章节" :value="sectionIndex"
+          @change="goSection(Number(($event.target as HTMLSelectElement).value))">
+          <option value="-1">文章开头</option>
+          <option v-for="(item,index) in outline" :key="index" :value="index">
+            {{ '　'.repeat(item.depth - 1) }}{{ item.title }}
+          </option>
+        </select>
+        <span v-else>正文</span>
+        <span class="read-position">{{ progress }}%</span>
+        <button type="button" @click="goSection(-1)">回到开头</button>
+        <div class="read-track"><i :style="{width:progress+'%'}" /></div>
+      </div>
+      <main class="wiki__content" ref="reader" @scroll.passive="updatePosition">
       <el-alert v-if="readError" type="error" :closable="false">文档未能打开 <el-button link @click="openPage(readError)">重试</el-button></el-alert>
       <section v-if="!currentPage && !editing" class="library">
         <small>项目知识库 · {{ flatTree.length }} 篇文档</small>
@@ -155,7 +168,7 @@
               </el-popover>
               <el-button size="small" @click="copyLink(currentPage.id)">复制链接</el-button>
               <el-button size="small" :loading="watching" @click="toggleWatch">{{currentPage.subscribed?'取消订阅':'订阅更新'}}</el-button>
-              <el-button size="small" @click="startEdit">
+              <el-button size="small" type="primary" @click="startEdit">
                 <el-icon><Edit /></el-icon>编辑
               </el-button>
               <el-button size="small" @click="openVersionsDrawer">
@@ -165,7 +178,7 @@
                 <el-icon><Upload /></el-icon>附件
               </el-button>
               <input ref="uploadRef" type="file" hidden @change="handleUpload" />
-              <el-button size="small" type="danger" plain @click="handleDeletePage()">
+              <el-button size="small" type="danger" plain aria-label="删除当前页面" @click="handleDeletePage()">
                 <el-icon><Delete /></el-icon>
               </el-button>
             </div>
@@ -464,6 +477,58 @@ async function applyTemplate(body:string) {
 }
 const workspace = ref<HTMLElement>()
 const reader = ref<HTMLElement>()
+const outline = ref<{title:string;depth:number}[]>([])
+const sectionIndex = ref(-1)
+const progress = ref(0)
+let headings: HTMLElement[] = []
+
+function updatePosition() {
+  const container = reader.value
+  if (!container || editing.value || !currentPage.value) return
+  const distance = container.scrollHeight - container.clientHeight
+  const y = container.scrollTop
+  progress.value = distance <= 1 ? 100 : Math.min(100, Math.max(0, Math.round(y * 100 / distance)))
+  const top = container.getBoundingClientRect().top + 24
+  let active = -1
+  for (const [index, heading] of headings.entries()) {
+    if (heading.getBoundingClientRect().top > top) break
+    active = index
+  }
+  sectionIndex.value = active
+}
+
+function goSection(index: number) {
+  const container = reader.value
+  if (!container) return
+  const heading = headings[index]
+  container.scrollTop = heading
+    ? container.scrollTop + heading.getBoundingClientRect().top - container.getBoundingClientRect().top - 12
+    : 0
+  updatePosition()
+  if (heading) {
+    heading.tabIndex = -1
+    heading.focus({preventScroll:true})
+    sectionIndex.value = index
+  }
+}
+
+// 直接读取渲染后的标题，避免把代码块里的 Markdown 当成章节。
+watch([reader, currentPage, editing, () => currentPage.value?.content], (_, __, cleanup) => {
+  const container = reader.value
+  const article = container?.querySelector<HTMLElement>('.reading-body')
+  headings = []
+  outline.value = []
+  sectionIndex.value = -1
+  progress.value = 0
+  if (!article || !container || editing.value) return
+  headings = Array.from(article.querySelectorAll<HTMLElement>('h1,h2,h3,h4,h5,h6'))
+  outline.value = headings.map(h => ({title:h.textContent?.trim() || '未命名章节', depth:Number(h.tagName[1])}))
+  const observer = new ResizeObserver(updatePosition)
+  observer.observe(container)
+  observer.observe(article)
+  cleanup(() => observer.disconnect())
+  updatePosition()
+}, {flush:'post'})
 const tabStrip = ref<HTMLElement>()
 const directoryWidth = ref(244)
 const collapsed = ref(false)
@@ -1242,5 +1307,26 @@ onMounted(async () => {
  .wiki__content {padding:18px 14px}
  .reading {min-height:460px}
  .wiki__tree-more {opacity:1}
+}
+
+.reading-tools { position:relative; display:flex; gap:12px; align-items:center; padding:8px 14px; flex:none; font-size:12px; color:var(--text-regular) }
+.reading-tools select { min-width:0; max-width:65%; flex:1; border:0; color:var(--text-primary); background:var(--bg-card); font:inherit; cursor:pointer; text-overflow:ellipsis }
+.read-position { margin-left:auto; font-variant-numeric:tabular-nums }
+.reading-tools button { padding:4px 0; border:none; background:none; color:var(--el-color-primary); cursor:pointer; font:inherit; white-space:nowrap }
+.read-track { position:absolute; bottom:0; left:0; right:0; height:2px; background:var(--bg-subtle) }
+.read-track i { display:block; height:100%; background:var(--el-color-primary) }
+.wiki__page-head { flex-direction:column; gap:14px }
+.wiki__page-title { font-size:24px; line-height:1.35; margin-bottom:8px }
+.wiki__page-actions { padding:8px; background:var(--bg-subtle); border-radius:10px; gap:6px; width:100% }
+.reading-body :deep(:is(h1,h2,h3,h4,h5,h6)) { margin:1.5em 0 .5em; line-height:1.4; color:var(--text-primary) }
+.reading-body :deep(h1) { font-size:1.42em }
+.reading-body :deep(h2) { font-size:1.25em }
+.reading-body :deep(:first-child) { margin-top:0 }
+.reading-body :deep(p) { margin:0 0 1em }
+.reading-body :deep(th) { background:var(--bg-subtle) }
+.reading-body :deep(table) { display:block; max-width:100%; overflow:auto }
+@media(max-width:740px) {
+  .reading:has(.reading-tools) { height:75dvh; min-height:380px }
+  .reading-tools { gap:8px; padding-inline:10px }
 }
 </style>

@@ -85,7 +85,7 @@ try {
   await dialog.waitFor()
   console.log('PASS dependency and board link')
   let doc={id:901,title:'演示文档',content:'## 正文',version:1}
-  const second={id:902,title:'迭代计划',content:'## 里程碑\n\n'+'计划说明\n\n'.repeat(70),version:1}
+  const second={id:902,title:'迭代计划',content:'## 里程碑\n\n'+'计划说明\n\n'.repeat(35)+'## 复盘\n\n'+'行动记录\n\n'.repeat(35),version:1}
   let files=[]
   await page.route('**/api/wiki/**',route=>{
     const url=new URL(route.request().url()).pathname
@@ -163,6 +163,10 @@ try {
   await page.locator('.wiki__tree-label').getByText('迭代计划').click()
   const reader=page.locator('.wiki__content')
   await reader.locator('h2.wiki__page-title').getByText('迭代计划').waitFor()
+  await page.getByLabel('跳转到章节').selectOption('1')
+  assert.ok(await reader.evaluate(el=>el.scrollTop>800))
+  await click('回到开头')
+  assert.equal(await reader.evaluate(el=>el.scrollTop),0)
   await reader.evaluate(el=>el.scrollTop=320)
   const tabs=page.locator('.doc-tabs')
   await tabs.getByTitle('周会').click()

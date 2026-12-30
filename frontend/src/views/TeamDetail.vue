@@ -13,11 +13,11 @@
             {{ (team?.name || '?').charAt(0).toUpperCase() }}
           </div>
         <div class="td-hero__info">
-          <h1 class="td-hero__name">{{ team?.name || '加载中...' }}</h1>
+          <h1 class="td-hero__name">{{ team?.name || (teamFailed ? '团队不可用' : '加载中...') }}</h1>
           <p class="td-hero__desc">{{ team?.description || '暂无描述' }}</p>
         </div>
         <div class="td-hero__actions">
-          <el-tag round effect="dark" type="success">{{ members.length }} 名成员</el-tag>
+
           <el-badge :value="unreadCount" :hidden="unreadCount === 0" :max="99" class="td-hero__badge">
             <el-button type="primary" round @click="scrollToChat">
               <el-icon><ChatDotRound /></el-icon> 群聊
@@ -49,12 +49,20 @@
       </div>
     </div>
 
+    <el-alert v-if="teamFailed" type="error" :closable="false">
+      团队加载失败 <el-button type="primary" link @click="openTeam">重试</el-button>
+    </el-alert>
+    <nav v-if="team" class="team-jumps" aria-label="团队快捷入口">
+      <button @click="memberSection?.scrollIntoView({ block: 'nearest' })">团队成员 <b>{{ members.length }}</b></button>
+      <button @click="projectSection?.scrollIntoView({ block: 'start' })">关联项目 <b>{{ projects.length }}</b></button>
+      <el-button link type="primary" @click="showCreateProject = true"><el-icon><Plus /></el-icon>创建项目</el-button>
+    </nav>
     <!-- 主内容区：左栏信息 + 右栏聊天 -->
     <div class="td-grid">
       <!-- 左侧：成员 & 项目 -->
       <div class="td-left">
         <!-- 成员列表 -->
-        <div class="td-section">
+        <div class="td-section" ref="memberSection">
           <div class="td-section__header">
             <div class="td-section__icon td-section__icon--member">
               <el-icon><UserFilled /></el-icon>
@@ -62,8 +70,16 @@
             <h2>团队成员</h2>
             <span class="td-section__count">{{ members.length }}</span>
           </div>
+          <div class="member-tools">
+            <el-input v-model="memberQuery" clearable placeholder="搜索成员姓名或邮箱" aria-label="搜索团队成员" />
+            <el-select v-model="memberScope" aria-label="按身份筛选">
+              <el-option value="all" label="全部成员" />
+              <el-option value="admins" label="群主和管理员" />
+              <el-option value="online" label="当前在线" />
+            </el-select>
+          </div>
           <div class="td-member-list">
-            <div v-for="m in members" :key="m.userId" class="td-member">
+            <div v-for="m in visibleMembers" :key="m.userId" class="td-member">
               <div class="td-member__avatar" :style="{ background: avatarGradient(m.username, 'user') }">
                 {{ m.username.charAt(0).toUpperCase() }}
                 <span
@@ -84,53 +100,33 @@
               >
                 {{ team?.ownerId === m.userId ? '群主' : (m.role === 'ROLE_ADMIN' ? '管理员' : '成员') }}
               </el-tag>
-              <!-- 群主专属操作 -->
-              <template v-if="isTeamOwner && m.userId !== userStore.userInfo?.id">
-                <el-button
-                  v-if="team?.ownerId !== m.userId"
-                  type="primary"
-                  size="small"
-                  text
-                  @click="handleTransferOwner(m)"
-                >转让群主</el-button>
-                <el-button
-                  v-if="m.role === 'ROLE_ADMIN'"
-                  type="warning"
-                  size="small"
-                  text
-                  @click="handleUnsetAdmin(m)"
-                >取消管理员</el-button>
-                <el-button
-                  v-else-if="team?.ownerId !== m.userId"
-                  type="success"
-                  size="small"
-                  text
-                  @click="handleSetAdmin(m)"
-                >设为管理员</el-button>
-              </template>
-              <!-- 管理员可移除成员（不能移除自己和管理员） -->
-              <el-button
-                v-if="isTeamAdmin && m.role !== 'ROLE_ADMIN' && team?.ownerId !== m.userId && m.userId !== userStore.userInfo?.id"
-                type="danger"
-                size="small"
-                text
-                @click="handleRemove(m.userId)"
-              >移除</el-button>
+              <el-dropdown v-if="(isTeamOwner || (isTeamAdmin && m.role !== 'ROLE_ADMIN')) && m.userId !== userStore.userInfo?.id && m.userId !== team?.ownerId"
+                trigger="click" @command="(action: string) => manageMember(m, action)">
+                <el-button size="small" :disabled="memberBusy" :aria-label="'管理 ' + m.username">管理</el-button>
+                <template #dropdown>
+                  <el-dropdown-menu>
+                    <el-dropdown-item v-if="isTeamOwner" command="transfer">转让群主</el-dropdown-item>
+                    <el-dropdown-item v-if="isTeamOwner" command="admin">{{ m.role === 'ROLE_ADMIN' ? '取消管理员' : '设为管理员' }}</el-dropdown-item>
+                    <el-dropdown-item v-if="isTeamAdmin && m.role !== 'ROLE_ADMIN'" command="remove" :divided="!!isTeamOwner">移除</el-dropdown-item>
+                  </el-dropdown-menu>
+                </template>
+              </el-dropdown>
             </div>
-            <div v-if="members.length === 0" class="td-member-empty">暂无成员，邀请你的队友加入吧</div>
+            <div v-if="!members.length && team" class="td-member-empty">暂无成员，邀请你的队友加入吧</div>
+            <div v-else-if="team && !visibleMembers.length" class="td-member-empty">
+              没有符合条件的成员 <el-button link type="primary" @click="memberQuery = ''; memberScope = 'all'">清空筛选</el-button>
+            </div>
           </div>
         </div>
 
         <!-- 项目列表 -->
-        <div class="td-section">
+        <div class="td-section" ref="projectSection">
           <div class="td-section__header">
             <div class="td-section__icon td-section__icon--project">
               <el-icon><Folder /></el-icon>
             </div>
             <h2>关联项目</h2>
-            <el-button size="small" type="success" round @click="showCreateProject = true">
-              <el-icon><Plus /></el-icon> 创建项目
-            </el-button>
+            <span class="td-section__count">{{ projects.length }}</span>
           </div>
           <div v-if="projects.length" class="td-project-grid">
             <div
@@ -138,13 +134,14 @@
               :key="p.id"
               class="td-project-card"
             >
-              <div class="td-project-card__main" @click="$router.push(`/projects/${p.id}/board`)">
+              <router-link class="td-project-card__main" :to="`/projects/${p.id}/board`">
                 <div class="td-project-card__key">{{ p.key }}</div>
                 <div class="td-project-card__name">{{ p.name }}</div>
                 <el-icon class="td-project-card__arrow"><ArrowRight /></el-icon>
-              </div>
+              </router-link>
               <el-button
                 class="td-project-card__del"
+                :aria-label="'删除项目 ' + p.name"
                 type="danger"
                 size="small"
                 text
@@ -426,6 +423,20 @@ const teamId = Number(route.params.id)
 // ========== 基础数据 ==========
 const team = ref<any>(null)
 const members = ref<any[]>([])
+const memberSection = ref<HTMLElement>()
+const projectSection = ref<HTMLElement>()
+const teamFailed = ref(false)
+const memberBusy = ref(false)
+const memberQuery = ref('')
+const memberScope = ref('all')
+const visibleMembers = computed(() => {
+  const term = memberQuery.value.trim().toLowerCase()
+  return members.value.filter(m => {
+    if (memberScope.value === 'online' && !onlineUserIds.value.has(m.userId)) return false
+    if (memberScope.value === 'admins' && team.value?.ownerId !== m.userId && m.role !== 'ROLE_ADMIN') return false
+    return !term || [m.username, m.email].some(text => text?.toLowerCase().includes(term))
+  })
+})
 const projects = ref<any[]>([])
 const memberIds = computed(() => new Set(members.value.map(m => m.userId)))
 const inviting = ref(false)
@@ -563,39 +574,29 @@ async function handleLeaveTeam() {
 }
 
 // 转让群主
-async function handleTransferOwner(member: any) {
+async function manageMember(member: any, action: string) {
+  if (memberBusy.value || member.userId === userStore.userInfo?.id || member.userId === team.value?.ownerId) return
+  const remove = action === 'remove'
+  if (remove ? (!isTeamAdmin.value || member.role === 'ROLE_ADMIN') : !isTeamOwner.value) return
+  const isAdmin = member.role === 'ROLE_ADMIN'
+  const title = remove ? '移除成员' : action === 'transfer' ? '转让群主' : isAdmin ? '取消管理员' : '设为管理员'
+  memberBusy.value = true
   try {
-    const { value: confirmed } = await ElMessageBox.confirm(
-      `确定将群主身份转让给「${member.username}」？转让后你将变为普通管理员。`,
-      '转让群主',
-      { confirmButtonText: '确定转让', cancelButtonText: '取消', type: 'warning' }
-    )
-    if (confirmed) {
-      await transferOwner(teamId, member.userId)
-      ElMessage.success('群主转让成功')
-      await fetchData()
-    }
-  } catch (e: any) {
-    if (e !== 'cancel' && e !== 'close' && !wasReported(e)) throw e
+    const note = action === 'transfer' ? '转让后你将变为普通管理员。' : ''
+    await ElMessageBox.confirm(`确认对「${member.username}」执行「${title}」？${note}`, title, {
+      confirmButtonText: action === 'transfer' ? '确定转让' : '确认', cancelButtonText: '取消', type: 'warning',
+    })
+    if (remove) await removeMember(teamId, member.userId)
+    else if (action === 'transfer') await transferOwner(teamId, member.userId)
+    else if (action === 'admin') await (isAdmin ? unsetMemberAdmin : setMemberAdmin)(teamId, member.userId)
+    else return
+    ElMessage.success(`${title}成功`)
+    await fetchData()
+  } catch (error) {
+    if (error !== 'cancel' && error !== 'close' && !wasReported(error)) ElMessage.error('操作失败，请刷新后重试')
+  } finally {
+    memberBusy.value = false
   }
-}
-
-// 设置管理员
-async function handleSetAdmin(member: any) {
-  try {
-    await setMemberAdmin(teamId, member.userId)
-    ElMessage.success(`已将 ${member.username} 设为管理员`)
-    await fetchData()
-  } catch { /* handled by interceptor */ }
-}
-
-// 取消管理员
-async function handleUnsetAdmin(member: any) {
-  try {
-    await unsetMemberAdmin(teamId, member.userId)
-    ElMessage.success(`已取消 ${member.username} 的管理员权限`)
-    await fetchData()
-  } catch { /* handled by interceptor */ }
 }
 
 // ========== 聊天 ==========
@@ -901,13 +902,6 @@ async function handleInvite() {
   }
 }
 
-async function handleRemove(userId: number) {
-  await ElMessageBox.confirm("确定移除该成员?", "提示", { type: "warning" })
-  await removeMember(teamId, userId)
-  ElMessage.success("已移除")
-  await fetchData()
-}
-
 const savingProject = ref(false)
 const approvalOnly = ref(false)
 const needsApproval = computed(() => !isTeamAdmin.value || approvalOnly.value)
@@ -990,7 +984,8 @@ async function handleDeleteProject(p: any) {
   }
 }
 
-onMounted(() => {
+function openTeam() {
+  teamFailed.value = false
   const action = route.query.action
   void fetchData().then(() => {
     if (Number(route.params.id) !== teamId) return
@@ -1003,8 +998,12 @@ onMounted(() => {
     }
     void fetchPendingApprovals()
   }).catch(error => {
+    teamFailed.value = true
     if (!wasReported(error)) ElMessage.error('团队加载失败，请刷新重试')
   })
+}
+onMounted(() => {
+  openTeam()
   loadChatHistory()
   // 在线人数：首次很可能在 WebSocket 连上之前就查完了（会显示 0 人在线），
   // 所以补两次短延时刷新，之后每 30 秒一次——在线状态本来允许几十秒滞后。
@@ -1248,7 +1247,7 @@ onUnmounted(() => {
 // ========== 项目卡片 ==========
 .td-project-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 255px), 1fr));
   gap: 8px;
   padding: 14px 18px;
 }
@@ -1788,4 +1787,28 @@ onUnmounted(() => {
 .templates label:has(:checked) { border-color:var(--el-color-primary); background:var(--el-color-primary-light-9) }
 .templates span { grid-column:1/-1; font-size:13px; line-height:1.6; color:var(--text-regular) }
 @media(max-width:520px) { .templates,.project-fields { grid-template-columns:100%; gap:8px } }
+
+.team-jumps,.member-tools { display:flex; gap:10px; align-items:center; flex-wrap:wrap }
+.team-jumps { margin:-8px 0 16px; padding:0 2px }
+.team-jumps > button:not(.el-button) { cursor:pointer; border:none; background:none; color:var(--text-regular); font-weight:600; padding:7px 4px }
+.team-jumps b { margin-left:4px; color:var(--el-color-primary) }
+.team-jumps .el-button { margin-left:auto }
+.member-tools { padding:14px 16px 6px }
+.member-tools .el-input { flex:1 1 140px }
+.member-tools .el-select { width:144px }
+.td-member-list { max-height:360px; overflow-y:auto; scrollbar-width:thin }
+.td-member__info { overflow-wrap:anywhere }
+.td-member__email { overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.td-section { scroll-margin-top:72px }
+@container(max-width:460px) {
+  .member-tools .el-select { width:100% }
+  .td-member { padding:10px; gap:6px }
+  .td-member__info { min-width:0 }
+  .td-hero__body { padding:16px; gap:10px }
+  .td-hero__actions { gap:6px }
+  .team-jumps { gap:6px }
+}
+.td-project-card__main { text-decoration:none }
+.td-project-card:focus-within .td-project-card__del { opacity:1; pointer-events:auto }
+@media(hover:none) { .td-project-card__del { opacity:1; pointer-events:auto } }
 </style>

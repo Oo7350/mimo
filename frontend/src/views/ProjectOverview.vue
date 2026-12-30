@@ -3,7 +3,7 @@
     <!-- 项目头部 -->
     <div class="overview__hero">
       <div class="overview__hero-left">
-        <el-button @click="$router.push('/')" text class="overview__back">
+        <el-button @click="$router.push('/')" text class="overview__back" aria-label="返回工作台">
           <el-icon><ArrowLeft /></el-icon>
         </el-button>
         <div class="overview__project-avatar" :style="{ background: avatarGradient(projectName, 'project') }">
@@ -43,6 +43,9 @@
         <div v-if="loading" class="overview__loading">
           <SkeletonLoader variant="card" :count="4" />
         </div>
+        <el-alert v-else-if="overviewFailed" type="error" :closable="false">
+          概览加载失败 <el-button type="primary" link @click="onIssueCreated">重试</el-button>
+        </el-alert>
         <template v-else>
           <!-- 统计摘要 -->
           <div class="overview__stats">
@@ -93,7 +96,8 @@
                 </div>
                 <span>任务状态分布</span>
               </div>
-              <div ref="statusChartRef" class="ov-card__chart"></div>
+              <div v-if="allIssues.length" ref="statusChartRef" class="ov-card__chart"></div>
+              <div v-else class="ov-card__empty">暂无工作项 <el-button link type="primary" @click="showCreateIssue = true">新建工作项</el-button></div>
             </div>
 
             <!-- 成员工作量 -->
@@ -131,24 +135,22 @@
                 <div class="ov-card__header-icon" style="background: rgba(239,68,68,0.12); color: var(--color-danger)">
                   <el-icon><AlarmClock /></el-icon>
                 </div>
-                <span>即将到期</span>
-                <el-tag v-if="upcomingTasks.length" size="small" type="danger" effect="plain" round>
-                  {{ upcomingTasks.length }}
-                </el-tag>
+                <span>截止提醒</span>
               </div>
-              <div v-if="upcomingTasks.length === 0" class="ov-card__empty">暂无近期截止的任务 🎉</div>
+              <div class="due-filter">
+                <button v-for="group in dueGroups" :key="group.key" :aria-pressed="dueFilter === group.key"
+                  @click="dueFilter = group.key">{{ group.label }} <b>{{ group.items.length }}</b></button>
+              </div>
+              <div v-if="!upcomingTasks.length" class="ov-card__empty">当前范围内没有未完成任务</div>
               <div v-else class="ov-card__list">
-                <div
-                  v-for="t in upcomingTasks"
-                  :key="t.id"
-                  :class="['ov-task', { 'ov-task--overdue': isOverdue(t.dueDate) }]"
-                  @click="$router.push(`/projects/${projectId}/board?issue=${t.id}`)"
-                >
-                  <span class="ov-task__type">{{ typeIcon(t.type) }}</span>
+                <router-link v-for="t in upcomingTasks" :key="t.id" :title="t.title"
+                  :class="['ov-task', { 'ov-task--overdue': t.dueDate < today }]"
+                  :to="`/projects/${projectId}/board?issue=${t.id}`">
+                  <span class="ov-task__type">{{ typeLabel(t.type) }}</span>
                   <span class="ov-task__key">{{ t.issueKey }}</span>
                   <span class="ov-task__title">{{ t.title }}</span>
-                  <span class="ov-task__due">{{ t.dueDate }}</span>
-                </div>
+                  <span class="ov-task__due">{{ t.dueDate === today ? '今天' : t.dueDate }}</span>
+                </router-link>
               </div>
             </div>
 
@@ -167,7 +169,9 @@
                   @click="$router.push(`/projects/${projectId}/sprints/${activeSprint.id}/burndown`)"
                 >查看详情</el-button>
               </div>
-              <div v-if="activeSprint && burndownData" ref="progressChartRef" class="ov-card__chart"></div>
+              <el-skeleton v-if="burnLoading" :rows="3" animated />
+              <div v-else-if="burnFailed" class="ov-card__empty">燃尽数据加载失败 <el-button link type="primary" @click="fetchActiveSprintBurndown()">重试</el-button></div>
+              <div v-else-if="activeSprint && burndownData?.points?.length" ref="progressChartRef" class="ov-card__chart"></div>
               <div v-else class="ov-card__empty">
                 <template v-if="!activeSprint">暂无活跃 Sprint</template>
                 <template v-else>暂无燃尽数据</template>
@@ -403,7 +407,7 @@ import { wasReported } from '@/api/request'
 
 import { ref, computed, onMounted, nextTick } from "vue"
 import { useRoute } from "vue-router"
-import * as echarts from "@/utils/echarts"
+import { usePanelCharts } from "@/composables/usePanelCharts"
 import { getBoard } from "@/api/board"
 import {
   getProjectById,
@@ -444,15 +448,19 @@ const projectTeams = ref<{ id: number; name: string }[]>([])
 const statusChartRef = ref<HTMLElement>()
 const memberChartRef = ref<HTMLElement>()
 const progressChartRef = ref<HTMLElement>()  // 燃尽图 DOM 节点
-let charts: echarts.ECharts[] = []
+const { createChart, disposeCharts } = usePanelCharts()
+const overviewFailed = ref(false)
+const burnFailed = ref(false)
+const burnLoading = ref(false)
+let loadSequence = 0
 
 const recentActivities = ref<any[]>([])
-const stats = ref<any>(null)  // 项目统计
 const activeSprint = ref<any>(null)
 const burndownData = ref<any>(null)
 
-const TYPE_ICONS: Record<string, string> = { STORY: '📖', TASK: '✅', BUG: '🐛' }
-function typeIcon(t: string) { return TYPE_ICONS[t] || '📋' }
+function typeLabel(t: string) {
+  return ({ STORY: '故事', TASK: '任务', BUG: '缺陷' } as Record<string,string>)[t] || '工作项'
+}
 
 const allIssues = computed(() => {
   const issues: any[] = []
@@ -475,7 +483,7 @@ const completionRate = computed(() => {
 })
 
 const memberData = computed(() => {
-  const map: Record<string, number> = {}
+  const map: Record<string, number> = Object.create(null)
   allIssues.value.forEach((i: any) => {
     const name = i.assigneeName || "未指派"
     map[name] = (map[name] || 0) + 1
@@ -485,22 +493,24 @@ const memberData = computed(() => {
     .sort((a, b) => b.count - a.count)
 })
 
-const upcomingTasks = computed(() => {
-  const today = new Date()
-  today.setHours(0, 0, 0, 0)
-  const limit = new Date(today)
-  limit.setDate(limit.getDate() + 3)
-  return allIssues.value
-    .filter((i: any) => i.dueDate && i.status !== "DONE" && new Date(i.dueDate) <= limit)
-    .sort((a: any, b: any) => new Date(a.dueDate).getTime() - new Date(b.dueDate).getTime())
-    .slice(0, 8)
-})
-
-function isOverdue(dateStr: string) {
-  const today = new Date()
-  today.setHours(0, 0, 0, 0)
-  return new Date(dateStr) < today
+function localDay(offset = 0) {
+  const date = new Date()
+  date.setDate(date.getDate() + offset)
+  return [date.getFullYear(), String(date.getMonth()+1).padStart(2,'0'), String(date.getDate()).padStart(2,'0')].join('-')
 }
+const today = ref(localDay())
+const dueFilter = ref('all')
+const dueGroups = computed(() => {
+  const limit = localDay(3)
+  const items = allIssues.value.filter(i => i.status !== 'DONE' && i.dueDate && i.dueDate <= limit)
+    .sort((a,b) => a.dueDate.localeCompare(b.dueDate))
+  return [
+    { key:'all', label:'全部', items },
+    { key:'late', label:'已逾期', items:items.filter(i => i.dueDate < today.value) },
+    { key:'soon', label:'今天至三天后', items:items.filter(i => i.dueDate >= today.value) },
+  ]
+})
+const upcomingTasks = computed(() => dueGroups.value.find(g => g.key === dueFilter.value)?.items || [])
 
 function memberCompletionPct(name: string): number {
   const total = allIssues.value.filter((i: any) => (i.assigneeName || "未指派") === name).length
@@ -515,29 +525,27 @@ function progressColor(pct: number) {
   return '#ef4444'
 }
 
-async function fetchProjectStats() {
-  try {
-    // request 的 baseURL 已经是 /api，这里再写 /api 前缀会变成 /api/api/... → 404
-    const res = await request.get(`/reports/stats/${projectId}`)
-    stats.value = res.data
-  } catch { /* no data */ }
-}
-
 async function fetchActiveSprintBurndown() {
+  const seq = loadSequence
+  burnLoading.value = true
+  burnFailed.value = false
+  burndownData.value = null
   try {
     const res = await getSprints(projectId)
-    const list = (res.data || []) as any[]
-    const active = list.find(s => s.status === 'ACTIVE')
+    if (seq !== loadSequence) return
+    const active = (res.data || []).find((s:any) => s.status === 'ACTIVE')
     activeSprint.value = active || null
     if (active) {
       const bd = await getBurndown(active.id)
-      burndownData.value = bd.data
-    } else {
-      burndownData.value = null
+      if (seq === loadSequence) burndownData.value = bd.data
     }
-  } catch { /* no data */ }
+  } catch {
+    if (seq === loadSequence) burnFailed.value = true
+  } finally {
+    if (seq === loadSequence) burnLoading.value = false
+  }
   await nextTick()
-  renderProgressChart()
+  if (seq === loadSequence && activeTab.value === 'overview') renderProgressChart()
 }
 
 /** Sprint 燃尽图 — 理想线 vs 实际线 */
@@ -545,8 +553,7 @@ function renderProgressChart() {
   if (!progressChartRef.value || !burndownData.value) return
   const points = burndownData.value.points || []
   if (points.length === 0) return
-  const c = echarts.init(progressChartRef.value)
-  charts.push(c)
+  const c = createChart(progressChartRef.value)
   const dates = points.map((p: any) => p.date.slice(5))
   const ideal = points.map((p: any) => p.idealRemaining)
   const actual = points.map((p: any) => p.actualRemaining)
@@ -587,6 +594,10 @@ function renderProgressChart() {
 }
 
 async function fetchData() {
+  const seq = ++loadSequence
+  disposeCharts()
+  overviewFailed.value = false
+  today.value = localDay()
   loading.value = true
   try {
     const [boardRes, projRes, dashRes] = await Promise.all([
@@ -594,26 +605,34 @@ async function fetchData() {
       getProjectById(projectId),
       request.get("/dashboard"),
     ])
+    if (seq !== loadSequence) return
     columns.value = boardRes.data?.columns || []
     projectName.value = projRes.data?.name || ""
     teamId.value = projRes.data?.teamId || 0
-  ownerId.value = projRes.data?.ownerId ?? null
+    ownerId.value = projRes.data?.ownerId ?? null
     recentActivities.value = (dashRes.data?.recentActivities || []).slice(0, 6)
+  } catch {
+    if (seq === loadSequence) overviewFailed.value = true
+    return
   } finally {
-    loading.value = false
+    if (seq === loadSequence) loading.value = false
   }
-  fetchProjectStats()
-  fetchActiveSprintBurndown()
+  void fetchActiveSprintBurndown()
 }
 
 function renderCharts() {
+  if (activeTab.value !== "overview") return
   disposeCharts()
+  renderProgressChart()
   if (!statusChartRef.value) return
-  const c1 = echarts.init(statusChartRef.value)
-  charts.push(c1)
+  const c1 = createChart(statusChartRef.value)
   c1.setOption({
+    title: { text: completionRate.value + '%', subtext: '完成率', left:'center', top:'32%', itemGap:3,
+      textStyle:{ color:getComputedStyle(statusChartRef.value).getPropertyValue('--text-primary').trim(),fontSize:23 },
+      subtextStyle:{fontSize:12,color:'#81918d'} },
     tooltip: { trigger: "item", formatter: '{b}: {c} ({d}%)' },
-    legend: { bottom: 0, itemWidth: 8, itemHeight: 8, textStyle: { fontSize: 11 } },
+    legend: { bottom: 0, itemWidth: 9, itemHeight: 9, textStyle: { fontSize: 12, color: '#728680' },
+      formatter: (name:string) => name + ' ' + ({'待办':statusCount.value.TODO,'进行中':statusCount.value.IN_PROGRESS,'已完成':statusCount.value.DONE} as Record<string,number>)[name] },
     series: [{
       type: "pie",
       radius: ["48%", "72%"],
@@ -621,18 +640,17 @@ function renderCharts() {
       padAngle: 3,
       itemStyle: { borderRadius: 6 },
       data: [
-        { name: "待办", value: statusCount.value.TODO, itemStyle: { color: "#6366f1" } },
+        { name: "待办", value: statusCount.value.TODO, itemStyle: { color: "#8798a6" } },
         { name: "进行中", value: statusCount.value.IN_PROGRESS, itemStyle: { color: "#f59e0b" } },
         { name: "已完成", value: statusCount.value.DONE, itemStyle: { color: "#10b981" } },
       ],
-      label: { fontSize: 11, formatter: '{b}\n{c}' },
+      label: { show:false },
       emphasis: { scaleSize: 8 },
     }],
   })
 
   if (memberData.value.length > 0 && memberChartRef.value) {
-    const c2 = echarts.init(memberChartRef.value)
-    charts.push(c2)
+    const c2 = createChart(memberChartRef.value)
     c2.setOption({
       tooltip: { trigger: "axis" },
       grid: { left: 70, right: 16, top: 8, bottom: 20 },
@@ -640,7 +658,7 @@ function renderCharts() {
       yAxis: {
         type: "category",
         data: memberData.value.map((m: any) => m.name).reverse(),
-        axisLabel: { fontSize: 11, color: '#64748b' },
+        axisLabel: { fontSize: 11, color: '#64748b', width:60, overflow:"truncate" },
         axisLine: { show: false },
         axisTick: { show: false },
       },
@@ -648,21 +666,13 @@ function renderCharts() {
         type: "bar",
         data: memberData.value.map((m: any) => m.count).reverse(),
         itemStyle: {
-          color: new echarts.graphic.LinearGradient(0, 0, 1, 0, [
-            { offset: 0, color: '#6366f1' },
-            { offset: 1, color: '#818cf8' },
-          ]),
+          color: "#168a80",
           borderRadius: [0, 6, 6, 0],
         },
         barWidth: 16,
       }],
     })
   }
-}
-
-function disposeCharts() {
-  charts.forEach((c) => c.dispose())
-  charts = []
 }
 
 // ═══════════════════════════════════════════════════════════════════
@@ -1239,5 +1249,25 @@ onMounted(() => {
 @media (max-width: 1024px) {
   .overview__stats { grid-template-columns: repeat(2, 1fr); }
   .overview__grid { grid-template-columns: 1fr; }
+}
+
+.ov-card { min-width:0 }
+.due-filter { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:8px }
+.due-filter button { background:var(--bg-subtle); color:var(--text-regular); border:0; font-size:12px; padding:7px 9px; border-radius:8px; cursor:pointer }
+.due-filter button[aria-pressed=true] { color:white; background:var(--el-color-primary) }
+.ov-task { color:var(--text-primary); text-decoration:none }
+.ov-task__type { font-size:12px; color:var(--el-color-primary); font-weight:600 }
+@media(max-width:740px) {
+  .overview__hero,.overview__hero-actions { flex-wrap:wrap; gap:8px }
+  .overview__hero-actions .el-button { margin:0 }
+  .overview__hero-left { gap:8px; min-width:0 }
+  .overview__title { font-size:18px; overflow-wrap:anywhere }
+  .overview__project-avatar { width:36px; height:36px }
+  .stat-pill { padding:12px 9px; gap:8px; min-width:0 }
+  .stat-pill__icon { width:30px; height:30px }
+  .stat-pill__value { font-size:22px; overflow-wrap:anywhere }
+  .overview__stats { gap:8px; grid-template-columns:repeat(2,minmax(0,1fr)) }
+  .ov-task { display:grid; grid-template-columns:auto 1fr auto }
+  .ov-task__title { grid-row:2; grid-column:1/-1; white-space:normal; overflow-wrap:anywhere }
 }
 </style>

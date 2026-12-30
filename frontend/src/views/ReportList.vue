@@ -5,7 +5,7 @@
         <PageHeader title="日报 / 周报" subtitle="日报按当天统计，周报包含所选日期及前六天。提交后正文锁定。">
           <template #action>
             <div class="report-page__actions">
-              <el-select v-model="filterType" style="width: 120px" @change="fetchReports">
+              <el-select v-model="filterType" placeholder="全部类型" aria-label="报告类型" style="width: 120px" @change="fetchReports">
                 <el-option label="全部" value="" />
                 <el-option label="日报" value="DAILY" />
                 <el-option label="周报" value="WEEKLY" />
@@ -17,41 +17,32 @@
           </template>
         </PageHeader>
 
-        <div class="settings-card">
-          <div class="settings-card__body settings-card__body--flush">
-            <el-table v-loading="listing" :data="reports" stripe>
-      <el-table-column prop="type" label="类型" width="80">
-        <template #default="{ row }">
-          <el-tag :type="row.type === 'DAILY' ? 'primary' : 'warning'" size="small">
-            {{ row.type === 'DAILY' ? '日报' : '周报' }}
-          </el-tag>
-        </template>
-    </el-table-column>
-      <el-table-column prop="reportDate" label="日期" width="130" />
-      <el-table-column prop="projectName" label="项目" width="130" show-overflow-tooltip />
-      <el-table-column label="正文摘要" min-width="180" show-overflow-tooltip>
-        <template #default="{ row }">
-          <span class="report-summary">{{ summary(row.content) }}</span>
-        </template>
-      </el-table-column>
-      <el-table-column prop="status" label="状态" width="100">
-        <template #default="{ row }">
-          <el-tag :type="row.status === 'SUBMITTED' ? 'success' : 'info'" size="small">
-            {{ row.status === 'SUBMITTED' ? '已提交' : '草稿' }}
-          </el-tag>
-        </template>
-      </el-table-column>
-      <el-table-column label="操作" width="210" fixed="right">
-        <template #default="{ row }">
-          <el-button size="small" @click="viewReport(row)">{{ row.status === 'DRAFT' ? '编辑' : '查看' }}</el-button>
-          <el-button v-if="row.status !== 'SUBMITTED'" size="small" type="success" :disabled="busy" @click="handleSubmit(row.id)">
-            提交
-          </el-button>
-          <el-button size="small" @click="exportToPdf(row)">导出</el-button>
-        </template>
-      </el-table-column>
-    </el-table>
-          </div>
+        <div v-if="listing" class="report-page__loading"><el-skeleton :rows="4" animated /></div>
+        <div v-else-if="!failed && reports.length" class="settings-card">
+          <el-table :data="reports" :show-header="false" aria-label="项目报告">
+            <el-table-column label="报告">
+              <template #default="{ row }">
+                <div class="report-entry">
+                  <div class="report-date">
+                    <strong>{{ row.reportDate }}</strong>
+                    <span>{{ row.type === 'DAILY' ? '日报' : '周报' }}</span>
+                    <el-tag size="small" :type="row.status === 'SUBMITTED' ? 'success' : 'info'">
+                      {{ row.status === 'SUBMITTED' ? '已提交' : '草稿' }}
+                    </el-tag>
+                  </div>
+                  <div class="report-excerpt">
+                    <b>{{ row.projectName }}</b>
+                    <p>{{ summary(row.content) }}</p>
+                  </div>
+                  <div class="report-entry__actions">
+                    <el-button size="small" @click="viewReport(row)">{{ row.status === 'DRAFT' ? '编辑' : '查看' }}</el-button>
+                    <el-button v-if="row.status !== 'SUBMITTED'" size="small" type="primary" :disabled="busy" @click="handleSubmit(row.id)">提交</el-button>
+                    <el-button size="small" @click="exportToPdf(row)">导出</el-button>
+                  </div>
+                </div>
+              </template>
+            </el-table-column>
+          </el-table>
         </div>
 
     <el-empty v-if="!listing && !failed && reports.length === 0" description="暂无报告">
@@ -59,7 +50,7 @@
         <el-icon :size="60" color="#c0c4cc"><Document /></el-icon>
       </template>
       <template #description>
-        <p style="color: var(--text-secondary); margin-bottom: 12px">还没有生成过报告</p>
+        <p style="color: var(--text-secondary); margin-bottom: 12px">{{ filterType ? "没有符合当前类型的报告" : "还没有生成过报告" }}</p>
         <p style="color: var(--text-secondary); font-size: 12px">点击上方「生成报告」按钮创建日报或周报</p>
       </template>
       <el-button type="primary" @click="showGenerate = true">
@@ -115,23 +106,27 @@
 
       <!-- 数据看板 Tab -->
       <el-tab-pane label="数据看板" name="stats">
-        <PageHeader title="数据看板" subtitle="项目报告数据可视化分析" />
-        <div v-if="statsLoading" class="report-page__loading">加载中...</div>
+        <PageHeader title="数据看板" subtitle="查看当前任务构成、近七天活动和已完成迭代的交付情况">
+          <template #action><el-button :loading="statsLoading" @click="loadStats">刷新数据</el-button></template>
+        </PageHeader>
+        <el-skeleton v-if="statsLoading" animated :rows="6" />
+        <el-alert v-else-if="statsFailed" type="error" :closable="false">
+          统计加载失败 <el-button link type="primary" @click="loadStats">重试</el-button>
+        </el-alert>
         <div v-else class="stats-grid">
-          <!-- 任务类型分布（始终有数据） -->
-          <div class="stats-card">
-            <h3>任务类型分布</h3>
-            <div ref="typeChartRef" class="stats-chart"></div>
-          </div>
-          <!-- 状态概览（始终有数据） -->
-          <div class="stats-card">
-            <h3>任务状态概览</h3>
-            <div ref="statusChartRef" class="stats-chart"></div>
-          </div>
+          <section class="stats-card" v-for="group in breakdowns" :key="group.title">
+            <h3>{{ group.title }} <span>{{ group.caption }}</span></h3>
+            <div v-for="item in group.rows" :key="item.label" class="distribution">
+              <span>{{ item.label }}</span>
+              <div class="track"><i :style="{ width: (total ? Math.min(100, 100 * item.count / total) : 0) + '%', background:item.color }" /></div>
+              <b>{{ item.count }}</b>
+            </div>
+          </section>
           <!-- 每日活动（始终有数据） -->
           <div class="stats-card stats-card--wide">
             <h3>近 7 天任务活动</h3>
-            <div ref="activityChartRef" class="stats-chart"></div>
+            <div v-if="hasActivity" ref="activityChartRef" class="stats-chart"></div>
+            <p v-else class="no-activity">近七天没有新建或更新的任务。</p>
           </div>
 
           <!-- 原有图表：仅在数据可用时显示 -->
@@ -144,7 +139,7 @@
             <div ref="memberChartRef" class="stats-chart"></div>
           </div>
           <div v-if="hasSprintData" class="stats-card">
-            <h3>Sprint 故事点完成率</h3>
+            <h3>迭代故事点 · 总量与已完成</h3>
             <div ref="sprintChartRef" class="stats-chart"></div>
           </div>
         </div>
@@ -156,8 +151,8 @@
 <script setup lang="ts">
 import { wasReported } from '@/api/request'
 
-import { ref, computed, onMounted, nextTick } from "vue";
-import * as echarts from "@/utils/echarts"
+import { ref, computed, onMounted, nextTick, onBeforeUnmount } from "vue";
+import { usePanelCharts } from "@/composables/usePanelCharts"
 import { useRoute } from "vue-router";
 import { generateReport, getReports, submitReport, updateReport, getProjectStats } from "@/api/report";
 import { renderMarkdown } from "@/utils/markdown";
@@ -308,59 +303,77 @@ onMounted(fetchReports);
 // Stats Tab
 const activeTab = ref("list");
 const statsLoading = ref(false);
-// 新增通用图表 refs
-const typeChartRef = ref<HTMLElement>();
-const statusChartRef = ref<HTMLElement>();
+const statsFailed = ref(false)
+const total = ref(0)
+type Measure = { label: string; count: number; color: string }
+const breakdowns = ref<{title:string; caption:string; rows:Measure[]}[]>([])
 const activityChartRef = ref<HTMLElement>();
 // 原有图表 refs
 const weeklyChartRef = ref<HTMLElement>();
 const memberChartRef = ref<HTMLElement>();
 const sprintChartRef = ref<HTMLElement>();
 // 数据看板空状态判断
+const hasActivity = ref(false)
 const hasWeeklyData = ref(false);
 const hasMemberData = ref(false);
 const hasSprintData = ref(false);
-let charts: echarts.ECharts[] = [];
-
-function disposeCharts() {
-  charts.forEach(c => c.dispose());
-  charts = [];
-}
-
+const { createChart, disposeCharts } = usePanelCharts()
+let statsRequest = 0
+onBeforeUnmount(() => { statsRequest++ })
 async function loadStats() {
-  statsLoading.value = true;
+  const seq = ++statsRequest
+  disposeCharts()
+  statsFailed.value = false
+  statsLoading.value = true
   try {
-    const res = await getProjectStats(projectId);
-    const data = res.data;
-    // 原有数据（条件显示）
-    const weekly = data.weeklyCompleted || [];
-    const members = data.memberDistribution || [];
-    const sprints = data.sprintVelocity || [];
-    hasWeeklyData.value = weekly.some((i: any) => i.count > 0);
-    hasMemberData.value = members.length > 0;
-    hasSprintData.value = sprints.length > 0;
-    await nextTick();
-    disposeCharts();
-    // 始终渲染的通用图表
-    renderTypeChart(data.typeDistribution || []);
-    renderStatusChart(data.statusOverview || {});
-    renderActivityChart(data.weeklyActivity || []);
-    // 条件渲染的原有图表
-    if (hasWeeklyData.value) renderWeeklyChart(weekly);
-    if (hasMemberData.value) renderMemberChart(members);
-    if (hasSprintData.value) renderSprintChart(sprints);
-  } catch { /* handled */ }
-  finally { statsLoading.value = false; }
+    const { data } = await getProjectStats(projectId)
+    if (seq !== statsRequest) return
+    const summary = data.statusOverview || {}
+    total.value = summary.totalCount ?? 0
+    const done = summary.doneCount ?? 0
+    const colors = ['#5272b7','#008478','#ce633e']
+    breakdowns.value = [
+      { title:'任务类型', caption:`共 ${total.value} 项`, rows:(data.typeDistribution || []).map((item:any,index:number) => ({
+        label:item.label, count:item.count, color:colors[index % colors.length],
+      })) },
+      { title:'任务状态', caption:total.value ? `完成率 ${Math.round(done * 100 / total.value)}%` : '暂无任务', rows:[
+        {label:'待办', count:summary.todoCount ?? 0, color:'#8798a6'},
+        {label:'进行中', count:summary.inProgressCount ?? 0, color:'#de8b34'},
+        {label:'已完成', count:done, color:'#008478'},
+      ] },
+    ]
+    const weekly = data.weeklyCompleted || []
+    const members = data.memberDistribution || []
+    const sprints = data.sprintVelocity || []
+    hasActivity.value = (data.weeklyActivity || []).some((day:any) => day.created || day.updated)
+    hasWeeklyData.value = weekly.some((i: any) => i.count > 0)
+    hasMemberData.value = members.length > 0
+    hasSprintData.value = sprints.length > 0
+    // 先挂载画布，再初始化图表。快速切换页签时只使用最后一次响应。
+    statsLoading.value = false
+    await nextTick()
+    if (seq !== statsRequest || activeTab.value !== 'stats') return
+    renderActivityChart(data.weeklyActivity || [])
+    if (hasWeeklyData.value) renderWeeklyChart(weekly)
+    if (hasMemberData.value) renderMemberChart(members)
+    if (hasSprintData.value) renderSprintChart(sprints)
+  } catch (error) {
+    if (seq !== statsRequest) return
+    disposeCharts()
+    statsFailed.value = true
+    if (!wasReported(error)) ElMessage.error('无法展示统计数据')
+  } finally {
+    if (seq === statsRequest) statsLoading.value = false
+  }
 }
 
 function renderWeeklyChart(d: any[]) {
   if (!weeklyChartRef.value) return;
-  const c = echarts.init(weeklyChartRef.value);
-  charts.push(c);
+  const c = createChart(weeklyChartRef.value);
   c.setOption({
     tooltip: { trigger: 'axis' },
-    grid: { top: 10, right: 10, bottom: 20, left: 36 },
-    xAxis: { type: 'category', data: d.map((i: any) => i.date), axisLabel: { fontSize: 11 } },
+    grid: { top: 12, right: 16, bottom: 54, left: 36 },
+    xAxis: { type: 'category', data: d.map((i: any) => i.date?.slice(-5)), axisLabel: { fontSize: 11 } },
     yAxis: { type: 'value', minInterval: 1, axisLabel: { fontSize: 11 } },
     series: [{
       type: 'line', data: d.map((i: any) => i.count),
@@ -373,103 +386,47 @@ function renderWeeklyChart(d: any[]) {
 
 function renderMemberChart(d: any[]) {
   if (!memberChartRef.value || !d.length) return;
-  const c = echarts.init(memberChartRef.value);
-  charts.push(c);
+  const c = createChart(memberChartRef.value);
   c.setOption({
     tooltip: { trigger: 'item' },
     series: [{
-      type: 'pie', radius: ['45%', '72%'],
+      type: 'pie', radius: ['38%', '60%'],
       data: d.map((i: any) => ({ name: i.username, value: i.count })),
-      label: { fontSize: 11 },
+      label: { fontSize: 11, width:60, overflow:'truncate' },
       emphasis: { label: { fontWeight: 'bold' } },
     }],
-    color: ['#4f6ef6', '#10b981', '#f59e0b', '#ef4444', '#6366f1', '#ec4899', '#84cc16', '#06b6d4'],
+    color: ['#4f6ef6', '#10b981', '#f59e0b', '#ef4444', '#008478', '#ec4899', '#84cc16', '#06b6d4'],
   });
 }
 
 function renderSprintChart(d: any[]) {
   if (!sprintChartRef.value || !d.length) return;
-  const c = echarts.init(sprintChartRef.value);
-  charts.push(c);
+  const c = createChart(sprintChartRef.value);
   c.setOption({
     tooltip: { trigger: 'axis' },
-    grid: { top: 10, right: 10, bottom: 20, left: 36 },
-    xAxis: { type: 'category', data: d.map((i: any) => i.sprintName), axisLabel: { fontSize: 11 } },
-    yAxis: { type: 'value', axisLabel: { fontSize: 11 } },
+    grid: { top: 12, right: 16, bottom: 54, left: 36 },
+    xAxis: { type: 'category', data: d.map((i: any) => i.sprintName), axisLabel: { fontSize: 11, width:80, overflow:'truncate' } },
+    yAxis: { type: 'value', minInterval: 1, axisLabel: { fontSize: 11 } },
     series: [
       { name: '总故事点', type: 'bar', data: d.map((i: any) => i.totalPoints), itemStyle: { color: '#cbd5e1', borderRadius: [4,4,0,0] }, barGap: '10%' },
-      { name: '已完成', type: 'bar', data: d.map((i: any) => i.completedPoints), itemStyle: { color: '#6366f1', borderRadius: [4,4,0,0] } },
+      { name: '已完成', type: 'bar', data: d.map((i: any) => i.completedPoints), itemStyle: { color: '#008478', borderRadius: [4,4,0,0] } },
     ],
     legend: { bottom: 0, itemWidth: 10, itemHeight: 10, textStyle: { fontSize: 11 } },
-  });
-}
-
-// === 新增：通用图表（始终有数据）===
-
-/** 任务类型分布 — 饼图 */
-function renderTypeChart(d: any[]) {
-  if (!typeChartRef.value) return;
-  const c = echarts.init(typeChartRef.value);
-  charts.push(c);
-  const colors = ['#6366f1', '#ef4444', '#10b981'];
-  c.setOption({
-    tooltip: { trigger: 'item', formatter: '{b}: {c} ({d}%)' },
-    legend: { orient: 'vertical', right: 5, top: 'center', itemWidth: 10, itemHeight: 10, textStyle: { fontSize: 12 } },
-    series: [{
-      type: 'pie',
-      radius: ['45%', '70%'],
-      center: ['35%', '50%'],
-      avoidLabelOverlap: false,
-      label: { show: true, formatter: '{b}\n{c}', fontSize: 11 },
-      data: d.map((item: any) => ({ name: item.label, value: item.count })),
-      itemStyle: { borderRadius: 6, borderColor: '#fff', borderWidth: 2 },
-      color: colors,
-    }],
-  });
-}
-
-/** 状态概览 — 环形进度 */
-function renderStatusChart(overview: any) {
-  if (!statusChartRef.value) return;
-  const c = echarts.init(statusChartRef.value);
-  charts.push(c);
-  const total = overview.totalCount || 1;
-  c.setOption({
-    tooltip: { trigger: 'item', formatter: '{b}: {c}' },
-    legend: { orient: 'vertical', right: 5, top: 'center', itemWidth: 10, itemHeight: 10, textStyle: { fontSize: 12 } },
-    series: [{
-      type: 'pie',
-      radius: ['40%', '68%'],
-      center: ['35%', '50%'],
-      label: {
-        show: true,
-        position: 'center',
-        formatter: () => `{total|${total}}\n{label|任务总数}`,
-        rich: { total: { fontSize: 24, fontWeight: 'bold', color: '#0f172a' }, label: { fontSize: 11, color: '#94a3b8', padding: [4, 0, 0, 0] } },
-      },
-      data: [
-        { name: '待办', value: overview.todoCount || 0, itemStyle: { color: '#94a3b8' } },
-        { name: '进行中', value: overview.inProgressCount || 0, itemStyle: { color: '#f59e0b' } },
-        { name: '已完成', value: overview.doneCount || 0, itemStyle: { color: '#10b981' } },
-      ],
-      itemStyle: { borderRadius: 6, borderColor: '#fff', borderWidth: 2 },
-    }],
   });
 }
 
 /** 每日活动 — 柱状堆叠图 */
 function renderActivityChart(d: any[]) {
   if (!activityChartRef.value) return;
-  const c = echarts.init(activityChartRef.value);
-  charts.push(c);
+  const c = createChart(activityChartRef.value);
   c.setOption({
     tooltip: { trigger: 'axis' },
-    grid: { top: 15, right: 16, bottom: 25, left: 38 },
-    xAxis: { type: 'category', data: d.map((i: any) => i.date), axisLabel: { fontSize: 11 } },
-    yAxis: { type: 'value', axisLabel: { fontSize: 11 } },
+    grid: { top: 15, right: 18, bottom: 55, left: 38 },
+    xAxis: { type: 'category', data: d.map((i: any) => i.date?.slice(-5)), axisLabel: { fontSize: 11 } },
+    yAxis: { type: 'value', minInterval: 1, axisLabel: { fontSize: 11 } },
     series: [
-      { name: '新建', type: 'bar', stack: 'activity', data: d.map((i: any) => i.created), itemStyle: { color: '#6366f1', borderRadius: [3,3,0,0] }, barMaxWidth: 28 },
-      { name: '更新', type: 'bar', stack: 'activity', data: d.map((i: any) => i.updated), itemStyle: { color: '#a78bfa', borderRadius: [0,0,3,3] }, barMaxWidth: 28 },
+      { name: '新建', type: 'bar', stack: 'activity', data: d.map((i: any) => i.created), itemStyle: { color: '#008478', borderRadius: [3,3,0,0] }, barMaxWidth: 28 },
+      { name: '更新', type: 'bar', stack: 'activity', data: d.map((i: any) => i.updated), itemStyle: { color: '#edac61', borderRadius: [0,0,3,3] }, barMaxWidth: 28 },
     ],
     legend: { bottom: 0, itemWidth: 10, itemHeight: 10, textStyle: { fontSize: 11 } },
   });
@@ -478,12 +435,14 @@ function renderActivityChart(d: any[]) {
 // Watch tab switch to load stats
 import { watch } from "vue";
 watch(activeTab, (v) => {
-  if (v === 'stats') loadStats();
+  if (v === 'stats') void loadStats()
+  else { statsRequest++; disposeCharts() }
 });
 </script>
 
 <style scoped>
 .report-page {
+  container-type:inline-size;
   max-width: 1100px;
   margin: 0 auto;
 }
@@ -560,7 +519,24 @@ watch(activeTab, (v) => {
 </style>
 
 <style scoped>
-.report-summary { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.report-entry { display:grid; grid-template-columns:128px minmax(0,1fr) auto; align-items:center; gap:16px; padding:10px 6px; overflow-wrap:anywhere }
+.report-date { display:flex; flex-wrap:wrap; gap:6px; align-items:center; font-size:12px }
+.report-date strong { width:100%; font-size:15px; font-variant-numeric:tabular-nums; color:var(--text-primary) }
+.report-excerpt p { margin:3px 0 0; color:var(--text-regular); line-height:1.6; font-size:13px; white-space:normal }
+.report-entry__actions { display:flex; gap:6px; flex-wrap:wrap }
+.report-entry__actions .el-button { margin:0 }
+.no-activity { color:var(--text-regular); font-size:14px; padding:10px 0 }
+.stats-card { min-width:0 }
+.stats-card h3 span { float:right; color:var(--el-color-primary); font-size:13px }
+.distribution { display:grid; align-items:center; gap:12px; grid-template-columns:46px 1fr 40px; padding:8px 0; font-size:13px }
+.distribution b { text-align:right; font-variant-numeric:tabular-nums }
+.track,.track i { height:10px; border-radius:4px; background:var(--bg-subtle); display:block }
+@container(max-width:640px) {
+  .stats-grid,.report-entry { grid-template-columns:minmax(0,1fr) }
+  .report-entry { gap:10px }
+  .report-date strong { width:auto; margin-right:auto }
+  .report-page__actions { flex-wrap:wrap }
+}
 .report-tools { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px; margin-bottom:16px; color:var(--text-secondary); }
 .report-dirty { color:var(--text-secondary); margin-right:12px; font-size:13px; }
 .markdown-body { overflow-wrap:anywhere; line-height:1.75; }

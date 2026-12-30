@@ -1,5 +1,11 @@
 # Mimo 端到端用例（核心链路）
 
+## 团队、概览、报表与知识库回归
+
+运行 `node e2e/overview-reading.mjs` 前设置 `MIMO_TEST_BASE` 为本地前端地址，`MIMO_STORY_PATH` 为演示工作项路径（如 `/projects/24/board?issue=111`）。使用有报表的演示项目和管理员为群主、含 zhangsan 的团队，`MIMO_TEAM_ID` 默认 1。管理员账号可通过 `MIMO_SEED_ADMIN_USERNAME` 和 `MIMO_SEED_ADMIN_PASSWORD` 设置。可指定 `PLAYWRIGHT_MODULE`、`PLAYWRIGHT_BROWSERS_PATH` 和截图目录 `SHOTS`。
+
+脚本拦截团队写请求，检查转让取消与确认次数，并覆盖截止筛选、统计失败重试、空数据及图表缩放。另运行 `node e2e/workspace-writing.mjs` 检查知识库章节跳转和阅读位置。
+
 使用演示管理员运行 `node e2e/team-shortcuts.mjs` 和 `node e2e/review-navigation.mjs`。配置 MIMO_TEST_BASE、MIMO_STORY_PATH（例如 /projects/24/board?issue=111），选择可提交验收的未完成工作项及有多轮迭代且包含规划中迭代的项目。前者模拟项目创建冲突、权限变化与迭代创建，后者模拟同名审批和验收读取异常，验证重试、取消操作及改变窗口宽度后选中迭代仍可见。支持 PLAYWRIGHT_MODULE、PLAYWRIGHT_BROWSERS_PATH 与 SHOTS。
 
 运行 `node e2e/directory-navigation.mjs` 前指定 MIMO_TEST_BASE 和 MIMO_BOARD_PATH（如 /projects/24/board）。使用有工作台推荐、至少三列看板和账号管理权限的演示管理员。支持 PLAYWRIGHT_MODULE、PLAYWRIGHT_BROWSERS_PATH 和 SHOTS。账号访问异常、空数据和交接候选使用模拟响应，交接停在取消确认，团队及列只打开创建弹窗。
