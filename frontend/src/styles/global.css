@@ -50,6 +50,16 @@ a:hover { color: var(--color-primary-dark); }
   font-weight: 700;
 }
 .el-dialog__body { padding: 18px 24px !important; }
+.el-dialog.issue-submission {
+  display: flex;
+  flex-direction: column;
+  max-height: 92dvh;
+  margin-bottom: 4vh;
+}
+.issue-submission > .el-dialog__body { overflow-y: auto; min-height: 0; }
+.issue-submission > .el-dialog__header,
+.issue-submission > .el-dialog__footer { flex-shrink: 0; }
+
 .el-dialog__footer { padding: 14px 24px 22px !important; }
 
 /* ═══ Scrollbar — minimal ═══ */

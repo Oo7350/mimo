@@ -1,5 +1,11 @@
 # Mimo 端到端用例（核心链路）
 
+## 创建、审批与验收快捷操作
+
+用 `MIMO_TEST_BASE` 指定本地前端地址，`MIMO_STORY_PATH` 指向有版本记录且管理员可提交验收的未完成故事（如 `/projects/24/board?issue=111`）。项目需有规划中或进行中的迭代。运行 `node e2e/delivery-shortcuts.mjs`，浏览器环境和管理员变量同下方回归脚本。
+
+脚本读取本地演示项目，模拟建卡、验收、变更写请求，核对两个入口的迭代编号、说明去重、未保存标题、移动端按钮位置和变更提交字段。
+
 ## 团队、概览、报表与知识库回归
 
 运行 `node e2e/overview-reading.mjs` 前设置 `MIMO_TEST_BASE` 为本地前端地址，`MIMO_STORY_PATH` 为演示工作项路径（如 `/projects/24/board?issue=111`）。使用有报表的演示项目和管理员为群主、含 zhangsan 的团队，`MIMO_TEAM_ID` 默认 1。管理员账号可通过 `MIMO_SEED_ADMIN_USERNAME` 和 `MIMO_SEED_ADMIN_PASSWORD` 设置。可指定 `PLAYWRIGHT_MODULE`、`PLAYWRIGHT_BROWSERS_PATH` 和截图目录 `SHOTS`。

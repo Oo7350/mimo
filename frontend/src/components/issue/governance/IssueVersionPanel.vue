@@ -150,7 +150,7 @@
       </el-timeline>
     </section>
 
-    <el-dialog v-model="changeDialogVisible" title="提交需求变更" width="620px" append-to-body>
+    <el-dialog class="issue-submission" top="4vh" :close-on-click-modal="false" v-model="changeDialogVisible" title="提交需求变更" width="min(620px, 94vw)" append-to-body>
       <!-- v2.22.44：基于某条被驳回/撤回/作废的申请重提时，先说清"上次为什么没过"和"这几项现在是什么值" -->
       <el-alert
         v-if="resubmitDraft"
@@ -193,6 +193,14 @@
         </el-table-column>
       </el-table>
       <el-form label-position="top">
+        <details class="change-preview" v-if="latestVersion">
+          <summary>{{ Object.keys(proposedChanges).length ? '核对本次变更 · ' + Object.keys(proposedChanges).map(fieldLabel).join('、') : '尚未修改需求字段' }}</summary>
+          <div v-for="(value, field) in proposedChanges" :key="field">
+            <strong>{{ fieldLabel(String(field)) }}</strong>
+            <del>{{ displayValue(latestVersion.snapshot[field]) }}</del>
+            <span>{{ displayValue(value) }}</span>
+          </div>
+        </details>
         <el-form-item label="变更理由" required>
           <el-input
             v-model="changeForm.changeReason"
@@ -205,7 +213,7 @@
           <el-input v-model="changeForm.title" />
         </el-form-item>
         <el-row :gutter="12">
-          <el-col :span="8">
+          <el-col :xs="24" :sm="8">
             <el-form-item label="优先级">
               <el-select v-model="changeForm.priority" style="width: 100%">
                 <el-option label="最高" value="HIGHEST" />
@@ -216,7 +224,7 @@
               </el-select>
             </el-form-item>
           </el-col>
-          <el-col :span="8">
+          <el-col :xs="24" :sm="8">
             <el-form-item label="截止日期">
               <el-date-picker
                 v-model="changeForm.dueDate"
@@ -226,7 +234,7 @@
               />
             </el-form-item>
           </el-col>
-          <el-col :span="8">
+          <el-col :xs="24" :sm="8">
             <el-form-item label="故事点">
               <el-input-number v-model="changeForm.storyPoints" :min="0" style="width: 100%" />
             </el-form-item>
@@ -246,7 +254,7 @@
       </el-form>
       <template #footer>
         <el-button @click="changeDialogVisible = false">取消</el-button>
-        <el-button type="primary" :loading="submitting" @click="submitChange">提交审批</el-button>
+        <el-button type="primary" :loading="submitting" :disabled="!Object.keys(proposedChanges).length" @click="submitChange">提交审批</el-button>
       </template>
     </el-dialog>
 
@@ -554,12 +562,8 @@ function normalized(value: unknown) {
   return value
 }
 
-async function submitChange() {
-  if (!latestVersion.value) return
-  if (!changeForm.changeReason.trim()) {
-    ElMessage.warning('请填写变更理由')
-    return
-  }
+const proposedChanges = computed<Record<string, unknown>>(() => {
+  if (!latestVersion.value) return {}
   const snapshot = latestVersion.value.snapshot
   const proposed: Record<string, unknown> = {}
   const fields: Array<keyof typeof changeForm> = [
@@ -589,6 +593,16 @@ async function submitChange() {
     }))
   if (JSON.stringify(acceptanceCriteria) !== JSON.stringify(existing)) {
     proposed.acceptanceCriteria = acceptanceCriteria
+  }
+  return proposed
+})
+
+async function submitChange() {
+  if (submitting.value || !latestVersion.value) return
+  const proposed = proposedChanges.value
+  if (!changeForm.changeReason.trim()) {
+    ElMessage.warning('请填写变更理由')
+    return
   }
   if (!Object.keys(proposed).length) {
     ElMessage.info('没有检测到字段变化')
@@ -752,6 +766,11 @@ watch(() => props.issueId, async (id) => {
 </script>
 
 <style scoped>
+.change-preview { padding:12px; margin-bottom:16px; border-radius:12px; background:var(--el-fill-color-light); overflow-wrap:anywhere; }
+.change-preview summary { cursor:pointer; color:var(--el-color-primary); font-weight:600; }
+.change-preview > div { display:grid; gap:4px; margin-top:12px; white-space:pre-wrap; }
+.change-preview del { color:var(--el-text-color-secondary); }
+
 .governance-panel__header {
   display: flex;
   align-items: center;

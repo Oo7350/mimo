@@ -80,6 +80,10 @@
           </div>
           <progress v-if="s.totalIssues" class="phase-progress" :value="s.completedIssues || 0" :max="s.totalIssues" aria-label="已完成任务"></progress>
           <div class="sprint-card__actions" @click.stop>
+            <el-button v-if="s.status === 'PLANNING' || s.status === 'ACTIVE'" size="small"
+              :loading="openingId === s.id" :disabled="!!openingId" @click="createInSprint(s)">
+              <el-icon><Plus /></el-icon>新建工作项
+            </el-button>
             <el-button
               v-if="s.status === 'PLANNING'"
               size="small"
@@ -435,8 +439,8 @@
               <div class="planner__empty-hint" data-plan-empty-reason>
                 下一步：{{ planData.risks[0] || '检查一下项目里的工作项' }}
               </div>
-              <el-button type="primary" plain size="small" @click="goMakeIssues">
-                去项目看板建工作项
+              <el-button type="primary" plain size="small" :loading="!!openingId" @click="planSprint && createInSprint(planSprint)">
+                在本迭代新建工作项
               </el-button>
             </el-empty>
           </div>
@@ -549,6 +553,8 @@
         </el-button>
       </template>
     </el-dialog>
+    <IssueDetailDialog v-model:visible="issueVisible" :project-id="projectId" :team-id="issueTeamId"
+      :columns="issueColumns" :target-sprint="creatingFor" @created="refreshCreatedSprint" />
   </div>
 </template>
 
@@ -557,7 +563,7 @@ import { wasReported } from '@/api/request'
 
 import { abortTourOnNavigate } from '@/composables/useTour'
 import { ref, computed, onMounted, onUnmounted, nextTick, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox, FormInstance, FormRules } from 'element-plus'
 import {
   ArrowLeft, Plus, Tickets, CircleCheck, Aim, DataLine, MagicStick,
@@ -579,8 +585,40 @@ import BurndownChart from '@/components/common/BurndownChart.vue'
 import { avatarGradient } from '@/utils/color'
 import { useWebSocket } from '@/composables/useWebSocket'
 
+import IssueDetailDialog from '@/components/issue/IssueDetailDialog.vue'
+import { getBoard } from '@/api/board'
+import { getProjectById } from '@/api/project'
+
 const route = useRoute()
-const router = useRouter()
+const creatingFor = ref<SprintVO>()
+const issueVisible = ref(false)
+const openingId = ref<number>()
+const issueColumns = ref<any[]>([])
+const issueTeamId = ref<number>()
+
+async function createInSprint(sprint: SprintVO) {
+  if (openingId.value || issueVisible.value) return
+  abortTourOnNavigate()
+  openingId.value = sprint.id
+  try {
+    const [board, project] = await Promise.all([getBoard(projectId), getProjectById(projectId)])
+    issueColumns.value = board.data.columns
+    issueTeamId.value = project.data.teamId
+    creatingFor.value = sprint
+    planDrawerVisible.value = false
+    issueVisible.value = true
+  } catch (error) {
+    if (!wasReported(error)) ElMessage.error('无法读取项目看板，请重试')
+  } finally {
+    openingId.value = undefined
+  }
+}
+
+async function refreshCreatedSprint() {
+  const id = creatingFor.value?.id
+  await loadSprints()
+  if (id && sprints.value.some(s => s.id === id)) selectSprint(id)
+}
 const projectId = Number(route.params.id)
 
 const loading = ref(true)
@@ -1078,11 +1116,7 @@ async function openSprintPlanner(sprint: SprintVO) {
   await generatePlan()
 }
 
-/** 空态里的出路：候选为空时最该做的是去项目看板建/看工作项（BUG-122） */
-function goMakeIssues() {
-  planDrawerVisible.value = false
-  router.push(`/projects/${projectId}/board`)
-}
+
 
 async function generatePlan() {
   if (!planSprint.value) return

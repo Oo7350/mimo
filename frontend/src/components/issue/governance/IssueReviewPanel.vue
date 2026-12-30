@@ -52,9 +52,16 @@
       </div>
     </div>
 
-    <el-dialog v-model="dialogVisible" title="提交任务验收" width="min(560px, 94vw)" append-to-body>
+    <el-dialog class="issue-submission" top="4vh" :close-on-click-modal="false" v-model="dialogVisible" title="提交任务验收" width="min(560px, 94vw)" append-to-body>
       <el-button v-if="previousSubmission && !form.completionNote && !form.evidenceText"
         type="primary" text bg @click="reuseSubmission">复用上次说明和证据</el-button>
+      <div v-if="criteria?.length" class="review-checklist">
+        <strong>逐条核对验收标准</strong>
+        <ul><li v-for="(criterion, i) in criteria" :key="i">{{ criterion.text }}</li></ul>
+        <el-button size="small" :disabled="!missingCriteria.length" @click="appendCriteria">
+          {{ missingCriteria.length ? '将标准追加到完成说明' : '已写入完成说明' }}
+        </el-button>
+      </div>
       <el-form label-position="top">
         <el-form-item label="完成说明">
           <el-input
@@ -98,8 +105,8 @@ import { useUserStore } from '@/store/user'
 import { usePermissionStore } from '@/store/permission'
 import type { IssueReview } from '@/types/governance'
 
-const props = defineProps<{ issueId: number; completed: boolean }>()
-const emit = defineEmits(['updated', 'loaded', 'state'])
+const props = defineProps<{ issueId: number; completed: boolean; criteria?: { text: string }[] }>()
+const emit = defineEmits(['submitted', 'updated', 'loaded', 'state'])
 const reviewLoading = ref(false)
 const reviewFailed = ref(false)
 const contextFailed = ref(false)
@@ -209,6 +216,16 @@ async function load() {
   }
 }
 
+const missingCriteria = computed(() => {
+  const lines = new Set(form.completionNote.split('\n').map(line => line.trim()))
+  return [...new Set((props.criteria || []).map(c => c.text?.trim()).filter(Boolean))]
+    .map(text => '• ' + text).filter(line => !lines.has(line))
+})
+
+function appendCriteria() {
+  form.completionNote = [form.completionNote, ...missingCriteria.value].filter(Boolean).join('\n')
+}
+
 const previousSubmission = computed(() => {
   const latest = orderedReviews.value[0]
   return myId.value != null && latest?.status === 'REJECTED' && latest.submitterId === myId.value ? latest : null
@@ -246,7 +263,7 @@ async function submit() {
     form.completionNote = ''
     form.evidenceText = ''
     await load()
-    emit('updated')
+    emit('submitted')
   } catch (error: any) {
     if (!wasReported(error)) ElMessage.error(error?.response?.data?.message || error?.message || '提交失败')
   } finally {
@@ -345,6 +362,9 @@ defineExpose({
 </script>
 
 <style scoped>
+.review-checklist { padding:12px; border-radius:12px; margin:8px 0 16px; background:var(--el-fill-color-light); }
+.review-checklist ul { padding-left:20px; max-height:130px; overflow:auto; overflow-wrap:anywhere; line-height:1.6; }
+
 .review-panel__header {
   display: flex;
   align-items: center;

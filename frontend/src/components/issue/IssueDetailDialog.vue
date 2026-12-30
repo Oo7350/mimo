@@ -104,6 +104,18 @@
             <el-input ref="titleInput" v-model="form.title" :placeholder="titlePlaceholder" />
           </el-form-item>
 
+          <div v-if="!isEdit" class="issue-placement">
+            <strong>所属迭代</strong>
+            <span v-if="targetSprint">{{ targetSprint.name }}</span>
+            <el-button v-else-if="sprintError" link type="primary" @click="fetchSprints">迭代加载失败，重试</el-button>
+            <el-select v-else v-model="form.sprintId" filterable clearable :value-on-clear="null"
+              :loading="sprintBusy" aria-label="所属迭代" placeholder="暂不安排 · Backlog">
+              <el-option v-for="s in sprintOptions" :key="s.id" :value="s.id"
+                :label="s.name + (s.status === 'ACTIVE' ? ' · 进行中' : ' · 规划中')" />
+            </el-select>
+            <small v-if="form.sprintId">加入后，修改需求字段需提交变更审批。</small>
+          </div>
+
           <div v-show="!compactTask" class="issue-fields">
             <div>
               <el-form-item label="优先级">
@@ -316,8 +328,10 @@
       <el-tab-pane v-if="isEdit && issueId" label="验收" name="reviews">
         <IssueReviewPanel
           ref="reviewPanelRef"
+          :criteria="form.acceptanceCriteria"
           :completed="loadedStatus === 'DONE'"
           :issue-id="issueId"
+          @submitted="emit('updated')"
           @updated="handleGovernanceUpdated"
           @loaded="onReviewsLoaded"
           @state="reviewState = $event"
@@ -378,6 +392,7 @@ import { getIssueAttachments, uploadAttachment, downloadAttachment, deleteAttach
 import { getCommentsByIssue } from "@/api/comment"
 import { getMembers } from "@/api/team"
 import { getProjectById, getProjectMembers } from "@/api/project"
+import { getSprints, type SprintVO } from "@/api/sprint"
 import { queryIssues } from "@/api/issue"
 import { ElMessage, ElMessageBox } from "element-plus"
 import { renderMarkdown } from "@/utils/markdown"
@@ -400,6 +415,7 @@ const props = defineProps<{
   projectId: number
   teamId?: number
   columns: any[]
+  targetSprint?: SprintVO
   initialType?: "TASK" | "STORY" | "BUG"
   initialTab?: "basic" | "reviews" | "governance" | "comments"
   issueId?: number
@@ -407,6 +423,25 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits(["update:visible", "created", "updated"])
+
+const sprintOptions = ref<SprintVO[]>([])
+const sprintBusy = ref(false)
+const sprintError = ref(false)
+async function fetchSprints() {
+  const session = detailSession
+  sprintBusy.value = true
+  sprintError.value = false
+  sprintOptions.value = []
+  try {
+    const { data } = await getSprints(props.projectId)
+    if (session === detailSession) sprintOptions.value = (data || []).filter((s: SprintVO) =>
+      s.status === 'PLANNING' || s.status === 'ACTIVE')
+  } catch {
+    if (session === detailSession) sprintError.value = true
+  } finally {
+    if (session === detailSession) sprintBusy.value = false
+  }
+}
 
 const activeTab = ref("basic")
 const tabsRef = ref<{ $el: HTMLElement }>()
@@ -1002,6 +1037,8 @@ watch(() => props.visible, (v) => {
       foundVersion: "", fixedVersion: "",
     })
     if (isEdit.value) void openDetail()
+    else if (props.targetSprint) form.sprintId = props.targetSprint.id
+    else void fetchSprints()
   }
 })
 
@@ -1225,6 +1262,13 @@ async function handleGovernanceUpdated() {
 </script>
 
 <style scoped lang="scss">
+.issue-placement {
+  display:flex; flex-wrap:wrap; align-items:center; gap:6px 12px; margin:10px 0 14px;
+  background:var(--bg-page); padding:10px 12px; border-radius:12px; font-size:13px;
+  .el-select { flex:1 1 165px; min-width:0; }
+  span { overflow-wrap:anywhere; }
+  small { color:var(--text-secondary); font-size:12px; }
+}
 .schedule-summary { flex: 1; color: var(--text-secondary); font-size: 12px; font-weight: 400; }
 .issue-dialog__tabs :deep(.el-form-item) { margin-bottom: 12px; }
 .issue-dialog__tabs :deep(.el-form-item__label) { margin-bottom: 5px; }
