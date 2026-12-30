@@ -62,7 +62,7 @@ public class NotificationController {
         if (!notification.getUserId().equals(userId)) {
             throw new BusinessException(ResultCode.FORBIDDEN, "无权操作此通知");
         }
-        notificationService.markRead(id);
+        notificationService.markRead(id, userId);
         return Result.successMessage("已标记已读");
     }
 

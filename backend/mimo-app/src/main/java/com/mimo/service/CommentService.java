@@ -12,19 +12,15 @@ import com.mimo.mapper.CommentMapper;
 import com.mimo.mapper.IssueMapper;
 import com.mimo.mapper.UserMapper;
 import com.mimo.service.NotificationService;
-import com.mimo.service.WebSocketService;
 import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
-import java.util.Map;
 import java.util.stream.Collectors;
 
 @Service
-@Slf4j
 @RequiredArgsConstructor
 public class CommentService {
 
@@ -32,7 +28,6 @@ public class CommentService {
     private final UserMapper userMapper;
     private final IssueMapper issueMapper;
     private final NotificationService notificationService;
-    private final WebSocketService webSocketService;
 
     private static final DateTimeFormatter FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
 
@@ -60,16 +55,6 @@ public class CommentService {
             n.setIsRead(0);
             notificationService.create(n);
             notifiedAssignee = issue.getAssigneeId();
-
-            try {
-                webSocketService.sendNotification(issue.getAssigneeId(), Map.of(
-                    "type", "STATUS_CHANGED",
-                    "title", n.getTitle(),
-                    "content", n.getContent(),
-                    "relatedId", issue.getId(),
-                    "relatedType", "ISSUE"
-                ));
-            } catch (Exception e) { log.error("WebSocket发送评论通知失败, userId={}", issue.getAssigneeId(), e); }
         }
 
         // 通知评论里被 @ 到的人（v2.18.2：以前只通知指派人，@谁都不会有反应）
@@ -129,18 +114,6 @@ public class CommentService {
             n.setRelatedType("ISSUE");
             n.setIsRead(0);
             notificationService.create(n);
-
-            try {
-                webSocketService.sendNotification(target.getId(), Map.of(
-                    "type", "MENTION",
-                    "title", n.getTitle(),
-                    "content", n.getContent(),
-                    "relatedId", issue.getId(),
-                    "relatedType", "ISSUE"
-                ));
-            } catch (Exception e) {
-                log.error("WebSocket发送@提及通知失败, userId={}", target.getId(), e);
-            }
         }
     }
 

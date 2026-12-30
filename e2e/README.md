@@ -1,5 +1,11 @@
 # Mimo 端到端用例（核心链路）
 
+## 消息中心与跨会话同步
+
+沿用下方三账号测试的隔离前后端地址和 Playwright 配置，运行 `node e2e/notification-center.mjs`。脚本注册两个普通账号并保留测试项目，在桌面和手机尺寸分别登录同一开发人员，另开负责人的会话。使用真实接口验证建卡指派、评论、聚合搜索、已读与全部已读同步、逾期跳转、待验收变化。测试另创建一条仅发给当前测试账号的审批通知，对照两个浏览器的免打扰设置。
+
+`node e2e/inbox-notifications.mjs` 继续覆盖模拟请求失败、批量重试、邮箱切换及通知路由。
+
 ## 三账号交付回归
 
 在独立空库启动后端，确保 http://localhost:5197 的前端将 /api 代理到 http://127.0.0.1:8097。仅使用本地测试实例，脚本会保留三个新账号、团队、项目、迭代和两份报告。需安装 Playwright 和 Chromium，支持 PLAYWRIGHT_MODULE、PLAYWRIGHT_BROWSERS_PATH 和截图目录 SHOTS。

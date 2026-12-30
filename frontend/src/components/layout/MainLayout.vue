@@ -46,10 +46,23 @@
         </el-badge>
         <div v-if="showNotifications" class="notification-dropdown" @click.stop @keydown.esc="showNotifications = false">
           <div class="notification-dropdown__header">
-            <span>通知 <small>{{ unreadCount }} 未读</small></span>
-            <el-button v-if="unreadCount > 0" text size="small" :disabled="marking" @click="markEveryNotification">
+            <span>消息中心 <small>{{ unreadCount }} 未读</small></span>
+            <button type="button" class="quiet-mode" :aria-pressed="quiet" @click="toggleQuiet">{{ quiet ? '免打扰中' : '免打扰' }}</button>
+            <el-button v-if="unreadCount > 0 && section === '动态'" text size="small" :disabled="marking" @click="markEveryNotification">
               全部已读
             </el-button>
+          </div>
+          <div v-if="quiet" class="quiet-copy">本机已暂停审批弹窗，消息和未读数照常更新。</div>
+          <nav class="notif-tabs" aria-label="消息视图">
+            <button type="button" v-for="tab in ['动态','待处理','逾期']" :key="tab"
+              :aria-pressed="section === tab" @click="section = tab">{{ tab }}</button>
+          </nav>
+          <NotificationQueue v-if="section !== '动态'" :key="userStore.userInfo?.id"
+            :overdue="section === '逾期'" :revision="revision" @open="openIssueNotice" />
+          <template v-else>
+          <div class="notif-search">
+            <el-input v-model="keyword" clearable placeholder="搜索已加载的消息" aria-label="搜索已加载的消息" />
+            <el-button :aria-pressed="grouped" :type="grouped ? 'primary' : 'default'" @click="grouped = !grouped">按工作项合并</el-button>
           </div>
           <div class="notif-filters">
             <button v-for="group in groups" :key="group" type="button" :aria-pressed="group === category"
@@ -68,14 +81,20 @@
             加载中...
           </div>
           <div v-else-if="notifFailed" class="notification-dropdown__empty">
-            通知加载失败 <el-button link type="primary" @click="fetchNotifications">重试</el-button>
+            通知加载失败 <el-button link type="primary" @click="fetchNotifications()">重试</el-button>
           </div>
           <div v-else-if="!notifications.length" class="notification-dropdown__empty">
             <el-empty description="暂无通知" :image-size="60" />
           </div>
           <div v-else class="notification-dropdown__list">
+            <template v-for="thread in threads" :key="thread.key">
+              <button v-if="thread.items.length > 1" type="button" class="thread-toggle"
+                :aria-expanded="expanded.has(thread.key)" @click="toggleThread(thread.key)">
+                <strong>工作项 #{{ thread.items[0].relatedId }} · {{ thread.items.length }} 条</strong>
+                <span>{{ thread.items.filter(n=>!n.isRead).length }} 未读 · {{ expanded.has(thread.key) ? '收起' : '展开' }}</span>
+              </button>
             <div
-              v-for="n in visibleNotifications"
+              v-for="n in (expanded.has(thread.key) ? thread.items : thread.items.slice(0,1))"
               :key="n.id"
               :class="['notif-item', { 'notif-item--unread': !n.isRead }]"
               @click="handleNotifClick(n)"
@@ -87,14 +106,17 @@
                 @keydown.enter.prevent="handleNotifClick(n)" @keydown.space.prevent="handleNotifClick(n)">
                 <div class="notif-item__title">{{ n.title }}</div>
                 <div class="notif-item__text">{{ n.content }}</div>
-                <div class="notif-item__time">{{ notificationGroup(n) }} · {{ formatRelativeTime(n.createdAt) }}</div>
+                <div class="notif-item__time">{{ notificationGroup(n) }} · {{ formatRelativeTime(n.createdAt) }}
+                  <b>{{ noticeAction(n) }} →</b></div>
               </div>
               <el-button v-if="!n.isRead" link size="small" :disabled="marking" @click.stop="handleMarkRead(n.id)">标已读</el-button>
             </div>
+            </template>
             <div v-if="!visibleNotifications.length" class="notification-dropdown__empty">已加载的通知中没有匹配项</div>
             <el-button v-if="notifications.length >= notificationLimit && notificationLimit < 200" class="notif-more"
               text type="primary" :disabled="marking" @click="loadMore">加载更多通知</el-button>
           </div>
+          </template>
         </div>
         <el-dropdown trigger="click" @command="handleCommand">
           <span class="mimo-header__user">
@@ -185,6 +207,7 @@ import { usePermissionStore } from '@/store/permission'
 import { ElMessage, ElMessageBox, ElNotification } from 'element-plus'
 import { getMyProjects } from '@/api/project'
 import type { ProjectVO } from '@/types'
+import NotificationQueue from './NotificationQueue.vue'
 import BreadcrumbNav from './BreadcrumbNav.vue'
 import AdminBadge from '@/components/common/AdminBadge.vue'
 import CommandPalette from '@/components/common/CommandPalette.vue'
@@ -205,7 +228,7 @@ const router = useRouter()
 const userStore = useUserStore()
 const appStore = useAppStore()
 const { startTour, maybeAutoTour } = useTour()
-const { unreadCount, notifications, loading: notifLoading, failed: notifFailed, fetchNotifications, handleMarkRead,
+const { unreadCount, notifications, revision, loading: notifLoading, failed: notifFailed, fetchNotifications, handleMarkRead,
   handleMarkAllRead, marking, handleMarkSelected, limit: notificationLimit, loadMore } = useNotifications()
 const { connect: wsConnect, disconnect: wsDisconnect } = useWebSocket()
 const { open: openCommandPalette } = useCommandPalette()
@@ -350,18 +373,54 @@ const activeMenu = computed(() => {
 
 const showNotifications = ref(false)
 
-const groups = ['全部', '任务', '审批', '验收', '提及', '其他']
+const section = ref('动态')
+const keyword = ref('')
+const grouped = ref(false)
+const expanded = ref(new Set<string>())
+const quiet = ref(false)
+const quietKey = computed(() => 'mimo.notifications.quiet.' + userStore.userInfo?.id)
+function readQuiet() {
+  quiet.value = localStorage.getItem(quietKey.value) === '1'
+  if (quiet.value) closeReminder?.()
+}
+function toggleQuiet() {
+  localStorage.setItem(quietKey.value, quiet.value ? '0' : '1')
+  readQuiet()
+}
+function toggleThread(key: string) {
+  if (expanded.value.has(key)) expanded.value.delete(key)
+  else expanded.value.add(key)
+}
+const groups = ['全部', '任务', '指派', '审批', '验收', '评论', '提及', '其他']
 const category = ref('全部')
 const unreadOnly = ref(false)
 const selected = ref<number[]>([])
 function notificationGroup(n: any) {
+  if (n.relatedType === 'ISSUE' && (n.type === 'COMMENT' || (n.type === 'STATUS_CHANGED' && n.title === '新评论'))) return '评论'
   if (n.type === 'MENTION') return '提及'
   if (n.type?.startsWith('TASK_REVIEW_')) return '验收'
-  if (n.relatedType === 'APPROVAL_REQUEST' || n.type?.startsWith('ISSUE_CHANGE_')) return '审批'
+  if (n.relatedType === 'APPROVAL_REQUEST' || n.type?.startsWith('APPROVAL_') || n.type?.startsWith('ISSUE_CHANGE_')) return '审批'
   return n.relatedType === 'ISSUE' ? '任务' : '其他'
 }
+function noticeAction(n: any) {
+  const group = notificationGroup(n)
+  if (group === '评论' || group === '提及') return '看评论'
+  if (group === '审批') return '看审批'
+  if (group === '验收') return '看验收'
+  return n.relatedType === 'ISSUE' ? '打开任务' : '查看'
+}
 const visibleNotifications = computed(() => notifications.value.filter(n =>
-  (!unreadOnly.value || !n.isRead) && (category.value === '全部' || category.value === notificationGroup(n))))
+  [n.title,n.content,n.relatedId].some(v => String(v ?? '').toLowerCase().includes(keyword.value.trim().toLowerCase())) &&
+  (!unreadOnly.value || !n.isRead) && (category.value === '全部' || (category.value === '指派' && n.type === 'ASSIGNED') || category.value === notificationGroup(n))))
+const threads = computed(() => {
+  const index = new Map<string, any[]>()
+  for (const item of visibleNotifications.value) {
+    const key = grouped.value && item.relatedType === 'ISSUE' && item.relatedId ? 'issue-'+item.relatedId : 'n-'+item.id
+    if (!index.has(key)) index.set(key, [])
+    index.get(key)!.push(item)
+  }
+  return Array.from(index, ([key,items]) => ({key,items}))
+})
 const shownUnread = computed<number[]>(() => visibleNotifications.value.filter(n => !n.isRead).map(n => n.id))
 const allSelected = computed(() => shownUnread.value.length > 0 && shownUnread.value.every(id => selected.value.includes(id)))
 function toggleSelection() {
@@ -373,6 +432,11 @@ watch(showNotifications, open => {
 })
 watch(() => userStore.userInfo?.id, () => {
   showNotifications.value = false
+  section.value = '动态'
+  keyword.value = ''
+  grouped.value = false
+  expanded.value.clear()
+  readQuiet()
   category.value = '全部'
   unreadOnly.value = false
 })
@@ -388,7 +452,15 @@ async function markEveryNotification() {
 
 async function toggleNotifications() {
   showNotifications.value = !showNotifications.value
-  if (showNotifications.value) await fetchNotifications()
+  if (showNotifications.value) {
+    closeReminder?.()
+    await fetchNotifications()
+  }
+}
+
+function openIssueNotice(id: number, tab?: string) {
+  showNotifications.value = false
+  return router.push({ path: `/issues/${id}`, query: { tab } })
 }
 
 async function handleNotifClick(n: any) {
@@ -405,8 +477,8 @@ async function handleNotifClick(n: any) {
   }
   if (id && n.relatedType === 'ISSUE') {
     const group = notificationGroup(n)
-    const tab = group === '审批' ? 'governance' : group === '验收' ? 'reviews' : group === '提及' ? 'comments' : undefined
-    return router.push({ path: `/issues/${id}`, query: { tab } })
+    const tab = group === '审批' ? 'governance' : group === '验收' ? 'reviews' : (group === '提及' || group === '评论') ? 'comments' : undefined
+    return openIssueNotice(id, tab)
   }
   if (id && n.relatedType === 'APPROVAL_REQUEST') return router.push(`/admin/approvals?id=${id}`)
   if (id && n.relatedType === 'PROJECT') return router.push(`/projects/${id}`)
@@ -473,6 +545,8 @@ onMounted(() => {
   // Connect WebSocket
   wsConnect()
   // 检查审批结果通知
+  readQuiet()
+  window.addEventListener('storage', readQuiet)
   checkApprovalNotifications()
   // 拉一次当前用户的权限码：左侧「设置」分组按能力显示，不再依赖 users.role
   if (!permissionStore.loaded) permissionStore.fetch()
@@ -481,6 +555,7 @@ onMounted(() => {
 let activeLayout = true
 let closeReminder: (() => void) | undefined
 onBeforeUnmount(() => {
+  window.removeEventListener('storage', readQuiet)
   activeLayout = false
   closeReminder?.()
   document.removeEventListener('click', handleClickOutside)
@@ -489,8 +564,8 @@ onBeforeUnmount(() => {
 // 只汇总提醒一次。消息正文仍在通知列表，不改变已读状态。
 async function checkApprovalNotifications() {
   await fetchNotifications()
-  if (!activeLayout || notifFailed.value) return
-  const approvals = notifications.value.filter(n => !n.isRead && n.type?.startsWith('APPROVAL_'))
+  if (!activeLayout || quiet.value || notifFailed.value || showNotifications.value) return
+  const approvals = notifications.value.filter(n => !n.isRead && notificationGroup(n) === '审批')
   if (!approvals.length) return
   const key = 'mimo.approvals.' + (approvals[0].userId ?? userStore.userInfo?.id ?? 'session')
   const signature = approvals.map(n => n.id).join(',')
@@ -504,6 +579,8 @@ async function checkApprovalNotifications() {
     position: 'bottom-left',
     onClick: () => {
       reminder.close()
+      section.value = '动态'
+      keyword.value = ''
       category.value = '审批'
       unreadOnly.value = true
       showNotifications.value = true
@@ -836,7 +913,7 @@ watch(() => route.path, () => {
   position: absolute;
   top: 52px;
   right: 60px;
-  width: min(430px, calc(100vw - 16px));
+  width: min(468px, calc(100vw - 16px));
   display: flex;
   flex-direction: column;
   max-height: calc(100dvh - 78px);
@@ -865,7 +942,7 @@ watch(() => route.path, () => {
   }
 
   &__list {
-    max-height: 360px;
+    max-height: 430px;
     overflow-y: auto;
   }
 
@@ -877,12 +954,25 @@ watch(() => route.path, () => {
   }
 }
 
+.notification-dropdown__header small { margin-left:6px; color:var(--text-secondary); font-weight:400; }
+.quiet-mode,.notif-tabs button,.thread-toggle { cursor:pointer; border:0; background:none; color:var(--text-secondary); font:inherit; font-size:13px; }
+.quiet-mode { margin-left:auto; padding:6px; white-space:nowrap; }
+.quiet-mode[aria-pressed=true],.notif-item__time b { color:var(--color-primary); }
+.quiet-copy { background:var(--bg-subtle); padding:8px 16px; color:var(--text-secondary); font-size:12px; }
+.notif-tabs,.notif-search,.thread-toggle { display:flex; align-items:center; gap:8px; padding:0 14px; }
+.notif-tabs { border-bottom:1px solid var(--border-color); }
+.notif-tabs button { flex:1; padding:12px; border-bottom:2px solid transparent; font-weight:600; }
+.notif-tabs button[aria-pressed=true] { color:var(--color-primary); border-color:currentColor; }
+.notif-search { padding-top:12px; }
+.thread-toggle { width:100%; justify-content:space-between; padding:11px 16px; background:var(--bg-page); }
+.notif-item__time b { margin-left:8px; }
 .notif-filters, .notif-tools {
   display:flex; align-items:center; flex-wrap:wrap; gap:6px; padding:8px 14px;
 }
 .notif-filters button {
   border:0; background:transparent; color:var(--text-secondary); font:inherit;
-  font-size:13px; padding:6px 8px; border-radius:8px; cursor:pointer;
+  font-size:13px; padding:6px 7px; border-radius:8px; cursor:pointer;
+  @media (max-width:420px) { padding:6px 4px; }
   &[aria-pressed="true"] { background:var(--color-primary); color:var(--bg-card); }
 }
 .notif-tools { padding-top:0; border-bottom:1px solid var(--border-color); }

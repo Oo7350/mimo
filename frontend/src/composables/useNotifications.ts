@@ -5,7 +5,7 @@ import { useWebSocket } from "@/composables/useWebSocket";
 import { useUserStore } from "@/store/user";
 
 export function useNotifications() {
-  const { subscribe, unsubscribe } = useWebSocket();
+  const { subscribe, unsubscribe, connected } = useWebSocket();
   const userStore = useUserStore();
   const unreadCount = ref(0);
   const notifications = ref<any[]>([]);
@@ -13,6 +13,7 @@ export function useNotifications() {
   const failed = ref(false);
   const marking = ref(false);
   const limit = ref(20);
+  const revision = ref(0);
   let listVersion = 0;
   let countVersion = 0;
   let refreshAfterMark = false;
@@ -27,9 +28,9 @@ export function useNotifications() {
     }
   }
 
-  async function fetchNotifications() {
+  async function fetchNotifications(background = false) {
     const version = ++listVersion;
-    loading.value = true;
+    loading.value = !background || !notifications.value.length;
     failed.value = false;
     try {
       const res = await getNotifications(limit.value);
@@ -53,20 +54,33 @@ export function useNotifications() {
     if (!id) return;
     const topic = '/topic/notifications/' + id;
     let timer: ReturnType<typeof setTimeout>;
-    subscribe(topic, () => {
+    let queueChanged = false;
+    const refresh = () => {
       // 广播不一定带数据库主键。一次突发更新只回源一次，避免假 ID 和重复计数。
       clearTimeout(timer);
       timer = setTimeout(() => {
+        if (queueChanged) {
+          revision.value++;
+          queueChanged = false;
+        }
         if (marking.value) {
           refreshAfterMark = true;
           return;
         }
         void fetchUnreadCount();
-        void fetchNotifications();
+        void fetchNotifications(true);
       }, 180);
+    };
+    subscribe(topic, event => {
+      if (event?.type !== "NOTIFICATION_READ") queueChanged = true;
+      refresh();
+    });
+    const stop = watch(connected, online => {
+      if (online) { queueChanged = true; refresh(); }
     });
     void fetchUnreadCount();
     cleanup(() => {
+      stop();
       clearTimeout(timer);
       unsubscribe(topic);
       countVersion++;
@@ -113,7 +127,7 @@ export function useNotifications() {
   }
 
   return {
-    unreadCount, notifications, loading, failed, marking, limit, loadMore,
+    unreadCount, notifications, revision, loading, failed, marking, limit, loadMore,
     fetchUnreadCount, fetchNotifications,
     handleMarkRead: (id: number) => mark([id]),
     handleMarkSelected: (ids: number[]) => mark(ids),

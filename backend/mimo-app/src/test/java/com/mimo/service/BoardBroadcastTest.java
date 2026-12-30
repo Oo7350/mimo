@@ -40,4 +40,19 @@ class BoardBroadcastTest {
         TransactionSynchronizationUtils.triggerAfterCompletion(TransactionSynchronization.STATUS_ROLLED_BACK);
         verifyNoInteractions(bridge);
     }
+
+    @Test
+    void mentionInvalidatesOnlyRecipientsInboxAfterCommit() {
+        var mapper = mock(com.mimo.mapper.NotificationMapper.class);
+        var inbox = new NotificationService(mapper, service, mock(EmailNotificationService.class));
+        var notification = new com.mimo.entity.Notification();
+        notification.setUserId(7L);
+        notification.setType("MENTION");
+        inbox.create(notification);
+        verifyNoInteractions(bridge);
+        TransactionSynchronizationUtils.triggerAfterCommit();
+        verify(bridge).broadcast(eq("/topic/notifications/7"), argThat(payload ->
+                payload instanceof com.mimo.dto.NotificationDTO.NotificationVO
+                        && "MENTION".equals(((com.mimo.dto.NotificationDTO.NotificationVO) payload).getType())));
+    }
 }

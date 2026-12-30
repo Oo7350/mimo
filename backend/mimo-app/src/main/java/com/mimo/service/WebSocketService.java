@@ -23,19 +23,28 @@ public class WebSocketService {
     private final RealtimeBridge realtimeBridge;
 
     public void sendNotification(Long userId, Object payload) {
-        realtimeBridge.broadcast("/topic/notifications/" + userId, payload);
-        log.debug("WebSocket notification sent to user {}", userId);
+        afterCommit(() -> {
+            try {
+                realtimeBridge.broadcast("/topic/notifications/" + userId, payload);
+            } catch (RuntimeException ex) {
+                log.warn("Notification broadcast failed for user {}", userId, ex);
+            }
+        });
     }
 
     public void sendBoardUpdate(Long projectId, BoardSyncEvent event) {
+        afterCommit(() -> publishBoard(projectId, event));
+    }
+
+    private void afterCommit(Runnable action) {
         // Subscribers read the committed snapshot. A rolled-back edit must never reach them.
         if (TransactionSynchronizationManager.isSynchronizationActive()
                 && TransactionSynchronizationManager.isActualTransactionActive()) {
             TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-                @Override public void afterCommit() { publishBoard(projectId, event); }
+                @Override public void afterCommit() { action.run(); }
             });
         } else {
-            publishBoard(projectId, event);
+            action.run();
         }
     }
 

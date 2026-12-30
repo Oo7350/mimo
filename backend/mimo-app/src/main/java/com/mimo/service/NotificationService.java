@@ -18,11 +18,23 @@ import java.util.stream.Collectors;
 public class NotificationService {
 
     private final NotificationMapper notificationMapper;
+    private final WebSocketService webSocketService;
+
+    private void invalidate(Long userId, String type) {
+        webSocketService.sendNotification(userId, java.util.Map.of("type", type));
+    }
     private final EmailNotificationService emailNotificationService;
     private static final DateTimeFormatter FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
 
     public Notification create(Notification notification) {
         notificationMapper.insert(notification);
+        // Retain the original issue-event contract. Other categories only trigger an authenticated refresh.
+        if ("ASSIGNED".equals(notification.getType()) || "STATUS_CHANGED".equals(notification.getType())
+                || "MENTION".equals(notification.getType())) {
+            webSocketService.sendNotification(notification.getUserId(), toVO(notification));
+        } else {
+            invalidate(notification.getUserId(), "NOTIFICATION_CREATED");
+        }
         // v2.13.3：异步派发邮件通知（按用户偏好过滤，失败降级）
         try {
             String emailType = mapEmailType(notification);
@@ -67,7 +79,7 @@ public class NotificationService {
             new Page<>(1, bounded),
             new LambdaQueryWrapper<Notification>()
                 .eq(Notification::getUserId, userId)
-                .orderByDesc(Notification::getCreatedAt)
+                .orderByDesc(Notification::getCreatedAt, Notification::getId)
         );
         return page.getRecords().stream().map(this::toVO).collect(Collectors.toList());
     }
@@ -83,21 +95,22 @@ public class NotificationService {
         return vo;
     }
 
-    public void markRead(Long id) {
-        Notification n = new Notification();
-        n.setId(id);
-        n.setIsRead(1);
-        notificationMapper.updateById(n);
+    public void markRead(Long id, Long userId) {
+        mark(userId, id);
     }
 
     public void markAllRead(Long userId) {
-        // 批量更新，避免逐条循环
-        Notification batchUpdate = new Notification();
-        batchUpdate.setIsRead(1);
-        notificationMapper.update(batchUpdate,
-            new LambdaQueryWrapper<Notification>()
+        mark(userId, null);
+    }
+
+    private void mark(Long userId, Long id) {
+        Notification update = new Notification();
+        update.setIsRead(1);
+        int changed = notificationMapper.update(update, new LambdaQueryWrapper<Notification>()
                 .eq(Notification::getUserId, userId)
-                .eq(Notification::getIsRead, 0));
+                .eq(Notification::getIsRead, 0)
+                .eq(id != null, Notification::getId, id));
+        if (changed > 0) invalidate(userId, "NOTIFICATION_READ");
     }
 
     private NotificationVO toVO(Notification n) {

@@ -114,6 +114,7 @@ public class IssueService {
 
         String key = issueKeyAllocator.insertWithAllocatedKey(issue, project.getKey());
         issueVersionService.recordCurrent(issue, reporterId, "CREATE", "创建初始版本");
+        if (issue.getAssigneeId() != null && !issue.getAssigneeId().equals(reporterId)) notifyAssignment(issue);
 
         // Activity log
         User reporter = userMapper.selectById(reporterId);
@@ -153,6 +154,18 @@ public class IssueService {
         // 批量预加载关联数据
         BatchContext ctx = buildBatchContext(List.of(issue));
         return toVO(issue, ctx);
+    }
+
+    private void notifyAssignment(Issue issue) {
+        Notification n = new Notification();
+        n.setUserId(issue.getAssigneeId());
+        n.setType("ASSIGNED");
+        n.setTitle("新任务分配");
+        n.setContent("你被分配了" + typeLabel(issue.getType()) + " " + issue.getIssueKey() + ": " + issue.getTitle());
+        n.setRelatedId(issue.getId());
+        n.setRelatedType("ISSUE");
+        n.setIsRead(0);
+        notificationService.create(n);
     }
 
     @Transactional
@@ -337,27 +350,7 @@ public class IssueService {
 
             // Assignee changed
             if (newAssigneeId != null && !newAssigneeId.equals(oldAssigneeId)) {
-                User assignee = userMapper.selectById(newAssigneeId);
-                if (assignee != null) {
-                    Notification n = new Notification();
-                    n.setUserId(newAssigneeId);
-                    n.setType("ASSIGNED");
-                    n.setTitle("新任务分配");
-                    n.setContent("你被分配了" + typeLabel(issue.getType()) + " " + issue.getIssueKey() + ": " + issue.getTitle());
-                    n.setRelatedId(issue.getId());
-                    n.setRelatedType("ISSUE");
-                    n.setIsRead(0);
-                    notificationService.create(n);
-                    try {
-                        webSocketService.sendNotification(newAssigneeId, Map.of(
-                            "type", "ASSIGNED",
-                            "title", n.getTitle(),
-                            "content", n.getContent(),
-                            "relatedId", issue.getId(),
-                            "relatedType", "ISSUE"
-                        ));
-                    } catch (Exception e) { log.error("WebSocket发送分配通知失败, userId={}", newAssigneeId, e); }
-                }
+                notifyAssignment(issue);
             }
 
             // Status changed by non-assignee
@@ -374,15 +367,7 @@ public class IssueService {
                 n.setRelatedType("ISSUE");
                 n.setIsRead(0);
                 notificationService.create(n);
-                try {
-                    webSocketService.sendNotification(issue.getAssigneeId(), Map.of(
-                        "type", "STATUS_CHANGED",
-                        "title", n.getTitle(),
-                        "content", n.getContent(),
-                        "relatedId", issue.getId(),
-                        "relatedType", "ISSUE"
-                    ));
-                } catch (Exception e) { log.error("WebSocket发送状态变更通知失败, userId={}", issue.getAssigneeId(), e); }
+
             }
 
             // BUG status changed

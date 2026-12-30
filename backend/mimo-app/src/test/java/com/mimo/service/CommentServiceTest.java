@@ -31,11 +31,10 @@ class CommentServiceTest {
     @Mock private UserMapper userMapper;
     @Mock private IssueMapper issueMapper;
     @Mock private NotificationService notificationService;
-    @Mock private WebSocketService webSocketService;
 
     private CommentService service() {
         return new CommentService(commentMapper, userMapper, issueMapper,
-                notificationService, webSocketService);
+                notificationService);
     }
 
     private Comment commentOf(long userId) {
@@ -126,9 +125,6 @@ class CommentServiceTest {
         assertThat(n.getRelatedType()).isEqualTo("ISSUE");
         assertThat(n.getRelatedId()).isEqualTo(1L);
         assertThat(n.getContent()).contains("MIMO-1").contains("zhangsan");
-        // 实时推送也要打给被 @ 的人
-        verify(webSocketService).sendNotification(
-                org.mockito.ArgumentMatchers.eq(7L), org.mockito.ArgumentMatchers.any());
     }
 
     @Test
@@ -141,8 +137,6 @@ class CommentServiceTest {
         service().create(newComment("@zhangsan 自问自答 @nobody"), 3L);
 
         verify(notificationService, never()).create(org.mockito.ArgumentMatchers.any(Notification.class));
-        verify(webSocketService, never()).sendNotification(
-                org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.any());
     }
 
     @Test

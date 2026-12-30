@@ -94,6 +94,7 @@ declare module 'vue' {
     MagnetLines: typeof import('./components/common/MagnetLines.vue')['default']
     MainLayout: typeof import('./components/layout/MainLayout.vue')['default']
     MimoIcon: typeof import('./components/common/MimoIcon.vue')['default']
+    NotificationQueue: typeof import('./components/layout/NotificationQueue.vue')['default']
     PageHeader: typeof import('./components/common/PageHeader.vue')['default']
     PageHint: typeof import('./components/common/PageHint.vue')['default']
     PendingDecisionDialog: typeof import('./components/issue/governance/PendingDecisionDialog.vue')['default']
