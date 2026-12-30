@@ -10,6 +10,7 @@ import com.mimo.dto.RecycleBinDTO.PurgePolicyVO;
 import com.mimo.dto.RecycleBinDTO.PurgeResult;
 import com.mimo.dto.RecycleBinDTO.PurgeRunResult;
 import com.mimo.dto.RecycleBinDTO.RestoreResult;
+import com.mimo.dto.RecycleBinDTO.RestoreOptions;
 import com.mimo.service.RecycleBinPurgeService;
 import com.mimo.service.RecycleBinService;
 import lombok.RequiredArgsConstructor;
@@ -65,18 +66,18 @@ public class RecycleBinController {
         return Result.success(recycleBinService.counts(userId(auth)));
     }
 
-    /** 还原。返回体里带"一起还原了多少工作项/迭代"，别只说一句"操作成功" */
     @GetMapping("/ISSUE/{id}/restore-options")
-    public Result<RecycleBinService.RestoreOptions> options(@PathVariable Long id, Authentication auth) {
+    public Result<RestoreOptions> restoreOptions(@PathVariable Long id, Authentication auth) {
         return Result.success(recycleBinService.restoreOptions(id, userId(auth)));
     }
 
+    /** 还原。返回体里带"一起还原了多少工作项/迭代"，别只说一句"操作成功" */
     @PostMapping("/{type}/{id}/restore")
     public Result<RestoreResult> restore(@PathVariable String type, @PathVariable Long id,
-                                         @RequestParam(required = false) Long targetColumnId,
-                                         @RequestParam(defaultValue = "false") boolean moveToBacklog,
+                                         @RequestParam(required = false) Long columnId,
+                                         @RequestParam(required = false) String sprintAction,
                                          Authentication auth) {
-        return Result.success(recycleBinService.restore(type, id, userId(auth), targetColumnId, moveToBacklog));
+        return Result.success(recycleBinService.restore(type, id, userId(auth), columnId, sprintAction));
     }
 
     /** 彻底删除（不可恢复）—— 只给系统管理员 / 团队管理员 */

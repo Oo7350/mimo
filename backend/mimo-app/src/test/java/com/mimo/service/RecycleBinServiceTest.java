@@ -95,9 +95,16 @@ class RecycleBinServiceTest {
         return s;
     }
 
+    private BoardColumn column(Long id, boolean terminal) {
+        BoardColumn column = new BoardColumn();
+        column.setId(id);
+        column.setName(terminal ? "交付" : "待办");
+        column.setIsTerminal(terminal ? 1 : 0);
+        return column;
+    }
+
     private Issue issue(Long id, Long projectId, String key, String title) {
         Issue i = new Issue();
-        i.setColumnId(42L);
         i.setId(id);
         i.setProjectId(projectId);
         i.setIssueKey(key);
@@ -111,7 +118,6 @@ class RecycleBinServiceTest {
 
     private Issue deletedIssue(Long id, String title) {
         Issue i = new Issue();
-        i.setColumnId(42L);
         i.setId(id);
         i.setTitle(title);
         i.setIssueKey("DD-" + id);
@@ -188,10 +194,8 @@ class RecycleBinServiceTest {
         when(recycleBinMapper.selectDeletedIssue(13362L)).thenReturn(deletedIssue(13362L, "有历史的卡"));
         when(projectMapper.selectById(806L)).thenReturn(project(806L, "老项目", "OLD806", 101L, 7L));
         when(recycleBinMapper.relatedRecordsOfIssue(13362L)).thenReturn(17);
-        BoardColumn col = new BoardColumn();
-        col.setId(42L);
-        when(recycleBinMapper.restoreColumns(anyLong())).thenReturn(java.util.List.of(col));
-        when(recycleBinMapper.restoreIssueRow(13362L, 42L, null)).thenReturn(1);
+        when(recycleBinMapper.restoreColumns(806L, true)).thenReturn(List.of(column(1L, false)));
+        when(recycleBinMapper.restoreIssueRow(any(Issue.class))).thenReturn(1);
 
         RecycleBinDTO.RestoreResult r = service.restore("ISSUE", 13362L, 7L);
 
@@ -348,26 +352,45 @@ class RecycleBinServiceTest {
                 .isInstanceOf(BusinessException.class)
                 .hasMessageContaining("负责人");
 
-        verify(recycleBinMapper, never()).restoreIssueRow(anyLong(), any(), any());
+        verify(recycleBinMapper, never()).restoreIssueRow(any(Issue.class));
     }
 
     @Test
-    void 恢复时拒绝无效列和未确认的退回() {
-        Issue i = issueDeleted(13362L, 638L);
-        i.setSprintId(90L);
-        when(recycleBinMapper.restoreSprintTarget(90L, 638L)).thenReturn(null);
-        when(recycleBinMapper.selectDeletedIssue(13362L)).thenReturn(i);
-        when(projectMapper.selectById(638L)).thenReturn(project(638L, "我的项目", "MINE", 101L, 7L));
-        BoardColumn col = new BoardColumn();
-        col.setId(43L);
-        col.setIsTerminal(0);
-        BoardColumn done = new BoardColumn();
-        done.setId(44L);
-        done.setIsTerminal(1);
-        when(recycleBinMapper.restoreColumns(638L)).thenReturn(java.util.List.of(col, done));
-        assertThatThrownBy(() -> service.restore("ISSUE", 13362L, 7L, 44L, true)).hasMessageContaining("看板位置");
-        assertThatThrownBy(() -> service.restore("ISSUE", 13362L, 7L, 43L, false)).hasMessageContaining("Backlog");
-        verify(recycleBinMapper, never()).restoreIssueRow(anyLong(), any(), any());
+    void 已完成卡只给终态列且已彻底删除的迭代不可恢复() {
+        Issue issue = deletedIssue(10L, "已交付");
+        issue.setColumnId(9L);
+        issue.setSprintId(7L);
+        issue.setStatus("DONE");
+        when(recycleBinMapper.selectDeletedIssue(10L)).thenReturn(issue);
+        when(projectMapper.selectById(806L)).thenReturn(project(806L, "项目", "P", 101L, 7L));
+        when(recycleBinMapper.restoreColumns(806L, false)).thenReturn(List.of(column(1L, false), column(2L, true)));
+        var options = service.restoreOptions(10L, 7L);
+        assertThat(options.columns()).containsExactly(new RecycleBinDTO.ColumnOption(2L, "交付"));
+        assertThat(options.sprintMissing()).isTrue();
+        assertThat(options.canRestoreSprint()).isFalse();
+    }
+
+    @Test
+    void 原迭代已恢复时拒绝旧预览的退回请求() {
+        Issue issue = deletedIssue(10L, "保留迭代");
+        issue.setColumnId(1L);
+        issue.setSprintId(7L);
+        when(recycleBinMapper.selectDeletedIssue(10L)).thenReturn(issue);
+        when(projectMapper.selectById(806L)).thenReturn(project(806L, "项目", "P", 101L, 7L));
+        when(recycleBinMapper.restoreColumns(806L, true)).thenReturn(List.of(column(1L, false)));
+        when(recycleBinMapper.restoreSprintTarget(806L, 7L, true)).thenReturn(sprint(7L, 806L, "原迭代"));
+        assertThatThrownBy(() -> service.restore("ISSUE", 10L, 7L, null, "BACKLOG"))
+                .isInstanceOf(BusinessException.class).hasMessageContaining("原位置");
+        verify(recycleBinMapper, never()).restoreIssueRow(any());
+    }
+
+    @Test
+    void 恢复预览与写操作要求同一权限() {
+        when(recycleBinMapper.selectDeletedIssue(10L)).thenReturn(deletedIssue(10L, "私有项目"));
+        when(projectMapper.selectById(806L)).thenReturn(project(806L, "项目", "P", 101L, 7L));
+        assertThatThrownBy(() -> service.restoreOptions(10L, 5L))
+                .isInstanceOf(BusinessException.class).hasMessageContaining("负责人");
+        verify(recycleBinMapper, never()).restoreColumns(anyLong(), anyBoolean());
     }
 
     @Test
@@ -375,16 +398,14 @@ class RecycleBinServiceTest {
         when(recycleBinMapper.selectDeletedIssue(13362L)).thenReturn(issueDeleted(13362L, 638L));
         when(projectMapper.selectById(638L)).thenReturn(project(638L, "我的项目", "MINE", 101L, 7L));
         when(accessControlService.isSystemAdmin(7L)).thenReturn(false);
-        BoardColumn col = new BoardColumn();
-        col.setId(42L);
-        when(recycleBinMapper.restoreColumns(anyLong())).thenReturn(java.util.List.of(col));
-        when(recycleBinMapper.restoreIssueRow(13362L, 42L, null)).thenReturn(1);
+        when(recycleBinMapper.restoreColumns(638L, true)).thenReturn(List.of(column(1L, false)));
+        when(recycleBinMapper.restoreIssueRow(any(Issue.class))).thenReturn(1);
         when(userMapper.selectById(7L)).thenReturn(admin());
 
         RecycleBinDTO.RestoreResult r = service.restore("ISSUE", 13362L, 7L);
 
         assertThat(r.getName()).isEqualTo("卡标题");
-        verify(recycleBinMapper).restoreIssueRow(13362L, 42L, null);
+        verify(recycleBinMapper).restoreIssueRow(any(Issue.class));
     }
 
     // ═════════════════ 彻底删除 ═════════════════

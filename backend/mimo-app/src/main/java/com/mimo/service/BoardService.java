@@ -154,11 +154,12 @@ public class BoardService {
      */
     @Transactional
     public void deleteColumn(Long columnId) {
-        // 检查列下是否有任务
+        // 与恢复工作项串行，拿到列锁后再数卡。
+        BoardColumn col = boardColumnMapper.selectOne(new LambdaQueryWrapper<BoardColumn>()
+                .eq(BoardColumn::getId, columnId).last("FOR UPDATE"));
         if (issueMapper.exists(new LambdaQueryWrapper<Issue>().eq(Issue::getColumnId, columnId))) {
             throw new BusinessException(ResultCode.CONFLICT, "该列下还有任务，无法删除");
         }
-        BoardColumn col = boardColumnMapper.selectById(columnId);
         boardColumnMapper.deleteById(columnId);
         if (col != null) {
             workflowService.detachColumnFromWorkflows(col.getProjectId(), columnId);
@@ -434,7 +435,7 @@ public class BoardService {
      * 于是一个叫「已上线」的终态列拖进去反而变回 TODO——多终态根本没法存在。
      * 现在只要列被标成终态，卡片进去就是完成；不是终态列才去推「进行中/待办」。</p>
      */
-    private String columnToStatus(BoardColumn column) {
+    static String columnToStatus(BoardColumn column) {
         if (column == null) return "TODO";
         if (BoardColumnRules.isTerminal(column)) return "DONE";
         String lower = column.getName() == null ? "" : column.getName().toLowerCase();

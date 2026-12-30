@@ -6,6 +6,9 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.mimo.common.BusinessException;
 import com.mimo.common.ResultCode;
 import com.mimo.dto.RecycleBinDTO;
+import com.mimo.dto.RecycleBinDTO.ColumnOption;
+import com.mimo.dto.RecycleBinDTO.RestoreOptions;
+import com.mimo.util.IssueTimerUtil;
 import com.mimo.entity.ActivityLog;
 import com.mimo.entity.Issue;
 import com.mimo.entity.BoardColumn;
@@ -149,15 +152,15 @@ public class RecycleBinService {
      */
     @Transactional
     public RecycleBinDTO.RestoreResult restore(String type, Long id, Long me) {
-        return restore(type, id, me, null, false);
+        return restore(type, id, me, null, null);
     }
 
     @Transactional
-    public RecycleBinDTO.RestoreResult restore(String type, Long id, Long me, Long targetColumnId, boolean moveToBacklog) {
+    public RecycleBinDTO.RestoreResult restore(String type, Long id, Long me, Long columnId, String sprintAction) {
         String t = normalizeType(type);
         if (TYPE_PROJECT.equals(t)) return restoreProject(id, me);
         if (TYPE_SPRINT.equals(t)) return restoreSprint(id, me);
-        return restoreIssue(id, me, targetColumnId, moveToBacklog);
+        return restoreIssue(id, me, columnId, sprintAction);
     }
 
     private RecycleBinDTO.RestoreResult restoreProject(Long id, Long me) {
@@ -230,27 +233,6 @@ public class RecycleBinService {
         return RecycleBinDTO.RestoreResults.sprint(id, s.getName());
     }
 
-    public record Destination(Long id, String name) {}
-    public record RestoreOptions(boolean missingColumn, boolean missingSprint, List<Destination> columns) {}
-
-    @Transactional
-    public RestoreOptions restoreOptions(Long id, Long me) {
-        return destinations(requireDeletedIssue(id, me));
-    }
-
-    private RestoreOptions destinations(Issue issue) {
-        Long project = issue.getProjectId();
-        List<BoardColumn> columns = recycleBinMapper.restoreColumns(project);
-        boolean missing = columns.stream().noneMatch(c -> c.getId().equals(issue.getColumnId()));
-        boolean detached = issue.getSprintId() != null
-                && recycleBinMapper.restoreSprintTarget(issue.getSprintId(), project) == null;
-        boolean done = "BUG".equals(issue.getType()) ? "CLOSED".equals(issue.getBugStatus())
-                : "DONE".equals(issue.getStatus());
-        return new RestoreOptions(missing, detached, columns.stream()
-                .filter(c -> missing && BoardColumnRules.isTerminal(c) == done)
-                .map(c -> new Destination(c.getId(), c.getName())).toList());
-    }
-
     private Issue requireDeletedIssue(Long id, Long me) {
         Issue i = recycleBinMapper.selectDeletedIssue(id);
         if (i == null) {
@@ -266,30 +248,71 @@ public class RecycleBinService {
         return i;
     }
 
-    private RecycleBinDTO.RestoreResult restoreIssue(Long id, Long me, Long targetColumnId, boolean moveToBacklog) {
+    public RestoreOptions restoreOptions(Long id, Long me) {
+        return targets(requireDeletedIssue(id, me), false).options();
+    }
+
+    private record Targets(RestoreOptions options, List<BoardColumn> columns) {}
+
+    private Targets targets(Issue issue, boolean lock) {
+        Long projectId = issue.getProjectId();
+        List<BoardColumn> columns = recycleBinMapper.restoreColumns(projectId, lock);
+        boolean completed = "DONE".equals(issue.getStatus());
+        // 历史数据的空列按看板首列展示。首列也没有时必须先建列。
+        boolean columnMissing = issue.getColumnId() == null ? columns.isEmpty()
+                : columns.stream().noneMatch(c -> c.getId().equals(issue.getColumnId()));
+        List<BoardColumn> eligible = columnMissing ? columns.stream()
+                .filter(c -> BoardColumnRules.isTerminal(c) == completed).toList() : List.of();
+        Sprint sprint = issue.getSprintId() == null ? null
+                : recycleBinMapper.restoreSprintTarget(projectId, issue.getSprintId(), lock);
+        boolean canRestore = sprint != null && Integer.valueOf(1).equals(sprint.getDeleted());
+        boolean sprintMissing = issue.getSprintId() != null && (sprint == null || canRestore);
+        return new Targets(new RestoreOptions(columnMissing, sprintMissing, canRestore, completed,
+                eligible.stream().map(c -> new ColumnOption(c.getId(), c.getName())).toList()), eligible);
+    }
+
+    private RecycleBinDTO.RestoreResult restoreIssue(Long id, Long me, Long columnId, String sprintAction) {
         Issue i = requireDeletedIssue(id, me);
-        RestoreOptions options = destinations(i);
-        if (options.missingColumn() ? options.columns().stream().noneMatch(c -> c.id().equals(targetColumnId))
-                : targetColumnId != null && !targetColumnId.equals(i.getColumnId())) {
-            throw new BusinessException(ResultCode.CONFLICT, "看板位置已变化，请重新选择同项目、完成状态匹配的列");
+        Targets targets = targets(i, true);
+        RestoreOptions options = targets.options();
+        if ((!options.columnMissing() && columnId != null) || (!options.sprintMissing() && sprintAction != null)) {
+            throw new BusinessException(ResultCode.CONFLICT, "原位置仍可用，请刷新回收站后按原位置恢复");
         }
-        if (options.missingSprint() != moveToBacklog) {
-            throw new BusinessException(ResultCode.CONFLICT, options.missingSprint()
-                    ? "原迭代不可用，请先恢复迭代或确认退回 Backlog" : "迭代已变化，请重新确认恢复位置");
+        String detail = "";
+        if (options.columnMissing()) {
+            BoardColumn target = targets.columns().stream().filter(c -> c.getId().equals(columnId))
+                    .findFirst().orElseThrow(() -> new BusinessException(ResultCode.CONFLICT,
+                            "原列已失效，请选择本项目的" + (options.completed() ? "终态列" : "非终态列")));
+            String oldStatus = i.getStatus();
+            i.setColumnId(columnId);
+            i.setStatus(BoardService.columnToStatus(target));
+            IssueTimerUtil.apply(i, oldStatus);
+            detail += "，改放到「" + target.getName() + "」";
         }
-        Long column = options.missingColumn() ? targetColumnId : i.getColumnId();
+        if (options.sprintMissing()) {
+            if ("BACKLOG".equals(sprintAction)) {
+                i.setSprintId(null);
+                detail += "，退回 Backlog";
+            } else if ("RESTORE".equals(sprintAction) && options.canRestoreSprint()) {
+                restoreSprint(i.getSprintId(), me);
+                detail += "，一并恢复原迭代 #" + i.getSprintId();
+            } else {
+                throw new BusinessException(ResultCode.CONFLICT, "原迭代已失效，请重新选择恢复方式");
+            }
+        }
         // v2.22.45：先把"跟着一起回来"的条数数出来（删卡不再硬删子表，所以这里数到的就是真数）
         int related = recycleBinMapper.relatedRecordsOfIssue(id);
-        int rows = recycleBinMapper.restoreIssueRow(id, column, moveToBacklog ? null : i.getSprintId());
+        int rows = recycleBinMapper.restoreIssueRow(i);
         if (rows == 0) {
             throw new BusinessException(ResultCode.CONFLICT, "这张卡不在回收站里（可能刚被恢复过）");
         }
         RowCaches.invalidateAll();
         audit(me, "ISSUE", id, "RESTORE",
                 "从回收站恢复工作项：" + issueKeyOf(i) + "「" + i.getTitle() + "」（连同从属记录 "
-                        + related + " 条），列 #" + column + (moveToBacklog ? "，退回 Backlog" : ""));
+                        + related + " 条）" + detail);
         RecycleBinDTO.RestoreResult result = RecycleBinDTO.RestoreResults.issue(id, i.getTitle());
         result.setRestoredRelated(related);
+        if ("RESTORE".equals(sprintAction)) result.setRestoredSprints(1);
         return result;
     }
 

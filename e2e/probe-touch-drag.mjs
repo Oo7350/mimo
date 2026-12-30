@@ -373,6 +373,8 @@ try {
         target != null && target.height >= 100,
         `列表 ${target ? Math.round(target.height) : "?"}px / 整列 ${Math.round(targetLane.height)}px`
       );
+      // 高度恰好 120px 时，y + 120 已在列表外。短列表取中点，长列表保留原来的可见落点。
+      const dropY = target.y + Math.min(120, target.height / 2);
       const hx = Math.round(box2.x + box2.width / 2);
       const hy = Math.round(box2.y + box2.height / 2);
       await mobileClient.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: hx, y: hy }] });
@@ -383,7 +385,7 @@ try {
           touchPoints: [
             {
               x: Math.round(hx + ((target.x + target.width / 2 - hx) * i) / 12),
-              y: Math.round(hy + ((target.y + target.height / 2 - hy) * i) / 12),
+              y: Math.round(hy + ((dropY - hy) * i) / 12),
             },
           ],
         });
@@ -508,6 +510,7 @@ try {
         targetCol != null && targetCol.height >= 100,
         `列表 ${targetCol ? Math.round(targetCol.height) : "?"}px / 整列 ${Math.round(targetLaneBox.height)}px`
       );
+      const bugDropY = targetCol.y + Math.min(100, targetCol.height / 2);
       const hx2 = Math.round(box3.x + box3.width / 2);
       const hy2 = Math.round(box3.y + box3.height / 2);
       await mobileClient.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: hx2, y: hy2 }] });
@@ -518,7 +521,7 @@ try {
           touchPoints: [
             {
               x: Math.round(hx2 + ((targetCol.x + targetCol.width / 2 - hx2) * i) / 12),
-              y: Math.round(hy2 + ((targetCol.y + 100 - hy2) * i) / 12),
+              y: Math.round(hy2 + ((bugDropY - hy2) * i) / 12),
             },
           ],
         });

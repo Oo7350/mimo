@@ -61,6 +61,11 @@ public final class RecycleBinDTO {
         }
     }
 
+    public record ColumnOption(Long id, String name) {}
+
+    public record RestoreOptions(boolean columnMissing, boolean sprintMissing, boolean canRestoreSprint,
+                                 boolean completed, List<ColumnOption> columns) {}
+
     /** 恢复的结果：说清还原了多少行，别只说一句"操作成功" */
     @Data
     public static class RestoreResult {

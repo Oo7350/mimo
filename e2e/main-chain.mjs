@@ -218,7 +218,7 @@ async function main() {
         await page.locator("#create-task-btn").click();
         const dialog = page.locator(".el-dialog", { hasText: "新建" }).first();
         await dialog.waitFor({ state: "visible" });
-        await dialog.locator("input").first().fill(ISSUE.title);
+        await dialog.getByRole("textbox", { name: "标题" }).fill(ISSUE.title);
         await clickAndSettle(page, dialog.getByRole("button", { name: /确定|保存|创建/ }).first());
         const queried = await api(
           "POST",

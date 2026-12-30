@@ -785,7 +785,10 @@ async function main() {
                 .first()
                 .waitFor({ state: "visible", timeout: 8000 })
                 .catch(() => {});
-              return (await panel.innerText()).replace(/\s+/g, " ").trim();
+              const text = (await panel.innerText()).replace(/\s+/g, " ").trim();
+              await btn.click();
+              await panel.waitFor({ state: "hidden", timeout: 5000 });
+              return text;
             };
 
             // 6d-1 推不过去的那一面：新卡没有附件，规则要求「至少一个附件」
@@ -795,8 +798,6 @@ async function main() {
               /推不到「进行中」/.test(blockedText) && /附件/.test(blockedText),
               `面板=「${blockedText.slice(0, 160)}」`
             );
-            await page.keyboard.press("Escape");
-            await page.waitForTimeout(300);
 
             // 6d-2 能过去的那一面：同一块面板里也要有「可以推到…」
             const allowedText = await openRoute(`${TITLE}附件门`);

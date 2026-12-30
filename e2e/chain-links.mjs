@@ -285,7 +285,9 @@ async function main() {
         await mention.waitFor({ state: "visible", timeout: 15000 });
         await mention.click();
         await page.waitForURL(
-          new RegExp(`/projects/${project.id}/board\\?issue=${issue.id}`),
+          url => url.pathname === `/projects/${project.id}/board`
+            && url.searchParams.get("issue") === String(issue.id)
+            && url.searchParams.get("tab") === "comments",
           { timeout: 20000 }
         );
         record("@提及通知点击后直达工作项详情", true, page.url().replace(BASE, ""));
