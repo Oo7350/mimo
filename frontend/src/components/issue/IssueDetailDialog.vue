@@ -329,6 +329,7 @@
         <IssueReviewPanel
           ref="reviewPanelRef"
           :criteria="form.acceptanceCriteria"
+          :show-next-action="nextStep.primary?.action === submitReviewFromNext"
           :completed="loadedStatus === 'DONE'"
           :issue-id="issueId"
           @submitted="emit('updated')"
@@ -479,7 +480,7 @@ async function requestChange() {
   versionPanelRef.value?.openChangeDialog()
 }
 
-const reviewPanelRef = ref<any>(null)
+const reviewPanelRef = ref<InstanceType<typeof IssueReviewPanel> | null>(null)
 const reviewState = ref<'loading' | 'ready' | 'error'>('loading')
 const reviews = ref<any[]>([])
 const router = useRouter()
@@ -595,7 +596,10 @@ const nextStep = computed<{
       tone: "wait",
       title: "等待验收",
       desc: `第 ${review.roundNo} 轮验收已提交，等报告人或项目管理员处理；通过后就可以标记完成。`,
-      primary: { label: "去验收处理", action: () => { activeTab.value = "reviews" } },
+      primary: activeTab.value === "reviews" ? undefined : {
+        label: reviewPanelRef.value?.mayDecide ? "去验收处理" : "查看验收记录",
+        action: () => { activeTab.value = "reviews" },
+      },
     }
   }
   if (review?.status === "REJECTED") {
@@ -603,7 +607,7 @@ const nextStep = computed<{
       tone: "warn",
       title: "被打回，需要返工",
       desc: review.reviewNote ? `打回原因：${review.reviewNote}` : "验收未通过，按意见修改后重新提交。",
-      primary: { label: "重新提交验收", action: submitReviewFromNext },
+      primary: reviewPanelRef.value?.canSubmit ? { label: "重新提交验收", action: submitReviewFromNext } : undefined,
     }
   }
   if (review?.status === "APPROVED") {
@@ -619,7 +623,7 @@ const nextStep = computed<{
       tone: "doing",
       title: "进行中",
       desc: "做完并自测后提交验收，由报告人或项目管理员确认。不想走验收也可以直接标记完成。",
-      primary: { label: "提交验收", action: submitReviewFromNext },
+      primary: reviewPanelRef.value?.canSubmit ? { label: "提交验收", action: submitReviewFromNext } : undefined,
       secondary: { label: "直接标记完成", action: () => advanceTo("DONE") },
     }
   }

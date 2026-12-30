@@ -1,5 +1,17 @@
 # Mimo 端到端用例（核心链路）
 
+## 三账号交付回归
+
+在独立空库启动后端，确保 http://localhost:5197 的前端将 /api 代理到 http://127.0.0.1:8097。仅使用本地测试实例，脚本会保留三个新账号、团队、项目、迭代和两份报告。需安装 Playwright 和 Chromium，支持 PLAYWRIGHT_MODULE、PLAYWRIGHT_BROWSERS_PATH 和截图目录 SHOTS。
+
+```powershell
+$env:MIMO_TEST_BASE='http://localhost:5197'
+$env:MIMO_API='http://127.0.0.1:8097/api'
+node e2e/three-role-delivery.mjs
+```
+
+报告人建卡并指派，开发人员发起变更，项目负责人审批。三个独立浏览器会话执行变更审批、两轮验收和标记完成，使用面板内的刷新按钮同步结论。账号、建卡、变更申请、越权拒绝、迭代结项与日报周报定稿由真实接口验证。校验每份报告只包含一条该任务证据，且通过轮次为 2，标题、负责人、迭代匹配，定稿前后证据一致。此脚本不调用模型。
+
 ## 创建、审批与验收快捷操作
 
 用 `MIMO_TEST_BASE` 指定本地前端地址，`MIMO_STORY_PATH` 指向有版本记录且管理员可提交验收的未完成故事（如 `/projects/24/board?issue=111`）。项目需有规划中或进行中的迭代。运行 `node e2e/delivery-shortcuts.mjs`，浏览器环境和管理员变量同下方回归脚本。

@@ -3,13 +3,18 @@
     <el-skeleton v-if="reviewLoading" :rows="3" animated />
     <div v-else-if="!reviewFailed" class="review-panel__header">
       <div>
-        <div class="review-panel__title">任务验收</div>
+        <div class="review-panel__title">
+          任务验收
+          <el-button link type="primary" size="small" :disabled="deciding || submitting" @click="load">
+            刷新验收记录
+          </el-button>
+        </div>
         <div class="review-panel__sub">
-          {{ approved && !completed ? '本轮已通过，可在上方标记完成。只有需要再次验收时才发起新一轮。' : '提交完成说明和证据，由项目管理员或报告人验收' }}
+          {{ reviewHint }}
         </div>
       </div>
-      <el-button v-if="canSubmit" :type="approved ? 'default' : 'primary'" @click="dialogVisible = true">{{ approved ? '发起新一轮验收' : '提交验收' }}</el-button>
-      <span v-else class="review-panel__why">{{ submitBlocker }}</span>
+      <el-button v-if="canSubmit && (!showNextAction || approved)" :type="approved ? 'default' : 'primary'" @click="dialogVisible = true">{{ approved ? '发起新一轮验收' : '提交验收' }}</el-button>
+      <span v-else-if="!canSubmit && !pending" class="review-panel__why">{{ submitBlocker }}</span>
     </div>
 
     <el-empty v-if="!reviewLoading && !reviewFailed && !reviews.length" description="暂无验收记录" :image-size="60" />
@@ -105,7 +110,7 @@ import { useUserStore } from '@/store/user'
 import { usePermissionStore } from '@/store/permission'
 import type { IssueReview } from '@/types/governance'
 
-const props = defineProps<{ issueId: number; completed: boolean; criteria?: { text: string }[] }>()
+const props = defineProps<{ issueId: number; completed: boolean; showNextAction?: boolean; criteria?: { text: string }[] }>()
 const emit = defineEmits(['submitted', 'updated', 'loaded', 'state'])
 const reviewLoading = ref(false)
 const reviewFailed = ref(false)
@@ -170,6 +175,16 @@ function canReview(item: IssueReview) {
   if (!issue.value) return false
   return isAdmin.value || issue.value.reporterId === myId.value
 }
+
+const pending = computed(() => reviews.value.find(item => item.status === 'PENDING'))
+const mayDecide = computed(() => !!pending.value && canReview(pending.value))
+const reviewHint = computed(() => {
+  if (props.completed) return '下方保留各轮提交说明与验收结论。'
+  if (pending.value) return mayDecide.value ? '核对本轮说明和证据后，选择通过或打回。' : '本轮已提交，可刷新查看最新结论。'
+  if (approved.value) return '本轮已通过，可在上方标记完成。只有需要再次验收时才发起新一轮。'
+  if (orderedReviews.value[0]?.status === 'REJECTED') return '请负责人按打回意见补充说明和证据后重新提交。'
+  return '提交完成说明和证据，由项目管理员或报告人验收'
+})
 
 function waitHint(item: IssueReview) {
   if (item.submitterId === myId.value) return '这是你自己提交的，等报告人或项目管理员验收'
@@ -358,6 +373,8 @@ defineExpose({
     else ElMessage.info(submitBlocker.value || '正在核对验收权限，请查看验收页签')
   },
   reload: load,
+  mayDecide,
+  canSubmit,
 })
 </script>
 
@@ -373,6 +390,7 @@ defineExpose({
   margin-bottom: 16px;
 }
 .review-panel__title {
+  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
   font-weight: 700;
   color: var(--text-primary);
 }

@@ -77,7 +77,7 @@ try {
   await title.fill('保留编辑中的标题')
   const tab = name=>dialog.getByRole('tab',{name,exact:true}).click()
   await tab('验收')
-  await click(dialog.locator('.review-panel'),'提交验收')
+  await click(dialog,'提交验收')
   const panel=page.getByRole('dialog',{name:'提交任务验收'})
   const note=panel.locator('textarea').first()
   await note.fill('手工验证')
