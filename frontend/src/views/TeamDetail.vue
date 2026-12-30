@@ -338,40 +338,37 @@
     </el-dialog>
 
     <!-- 创建项目 Dialog -->
-    <el-dialog v-model="showCreateProject" title="创建项目" width="min(450px, 94vw)" :close-on-click-modal="false">
-      <p style="margin: 0 0 16px">{{ team?.name }} · {{ needsApproval ? '提交后由管理员审批' : '创建后团队成员即可参与' }}</p>
-      <el-form :model="projectForm" label-position="top">
-        <el-form-item label="项目名称" required>
-          <el-input v-model="projectForm.name" @input="suggestKey" placeholder="如: Mimo敏捷管理" />
-        </el-form-item>
-        <el-form-item label="项目Key" required>
-          <el-input v-model="projectForm.key" @input="keyEdited = true" placeholder="如: MIMO" style="text-transform: uppercase" />
-        </el-form-item>
-        <el-form-item label="模板">
-          <el-select v-model="projectForm.template" style="width: 100%">
-            <el-option label="Scrum (敏捷迭代)" value="SCRUM">
-              <div style="display: flex; justify-content: space-between; align-items: center">
-                <span>Scrum (敏捷迭代)</span>
-                <el-tag size="small" type="primary">Sprint + 故事点</el-tag>
-              </div>
-            </el-option>
-            <el-option label="Kanban (看板)" value="KANBAN">
-              <div style="display: flex; justify-content: space-between; align-items: center">
-                <span>Kanban (看板)</span>
-                <el-tag size="small" type="success">持续流动</el-tag>
-              </div>
-            </el-option>
-          </el-select>
-          <div v-if="projectForm.template === 'SCRUM'" style="margin-top: 8px; font-size: 12px; color: var(--text-secondary)">
-            <el-icon><InfoFilled /></el-icon> 支持Sprint迭代管理、故事点估算、燃尽图等敏捷特性
-          </div>
-          <div v-else style="margin-top: 8px; font-size: 12px; color: var(--text-secondary)">
-            <el-icon><InfoFilled /></el-icon> 简洁的看板模式，适合持续交付和运维团队
-          </div>
-        </el-form-item>
+    <el-dialog v-model="showCreateProject" class="project-creator" title="创建项目" width="min(560px, 94vw)"
+      :close-on-click-modal="false" :show-close="!savingProject" :close-on-press-escape="!savingProject">
+      <div class="project-owner">
+        <strong>{{ team?.name }}</strong>
+        <span>{{ needsApproval ? '提交后由管理员审批' : '创建后团队成员即可参与' }}</span>
+      </div>
+      <el-form :model="projectForm" label-position="top" :disabled="savingProject" @submit.prevent>
+        <div class="project-fields">
+          <el-form-item label="项目名称" required>
+            <el-input v-model="projectForm.name" @input="suggestKey" placeholder="如: Mimo敏捷管理" />
+          </el-form-item>
+          <el-form-item label="项目 Key" required>
+            <el-input v-model="projectForm.key" @input="keyEdited = true" placeholder="如: MIMO" />
+          </el-form-item>
+        </div>
+        <div class="project-preview">
+          <span>工作项编号示例 <b>{{ projectForm.key.trim().toUpperCase() || 'MIMO' }}-1</b></span>
+          <el-button v-if="keyEdited && /[a-z0-9]/i.test(projectForm.name)" link type="primary"
+            @click="keyEdited = false; suggestKey(projectForm.name)">恢复自动生成</el-button>
+        </div>
+        <fieldset class="templates">
+          <legend>项目模板</legend>
+          <label v-for="option in templates" :key="option.key">
+            <input type="radio" v-model="projectForm.template" :value="option.key" :disabled="savingProject" />
+            <b>{{ option.name }}</b>
+            <span>{{ option.hint }}</span>
+          </label>
+        </fieldset>
       </el-form>
       <template #footer>
-        <el-button @click="showCreateProject = false">取消</el-button>
+        <el-button :disabled="savingProject" @click="showCreateProject = false">取消</el-button>
         <el-button type="primary" :loading="savingProject" :disabled="!team" @click="handleCreateProject">{{ needsApproval ? '提交申请' : '创建' }}</el-button>
       </template>
     </el-dialog>
@@ -417,7 +414,7 @@ import { useUserStore } from "@/store/user"
 import { ElMessage, ElMessageBox } from "element-plus"
 import {
   Plus, ArrowLeft, UserFilled, Folder, ArrowRight,
-  ChatDotRound, Promotion, Loading, Delete, Bell, InfoFilled,
+  ChatDotRound, Promotion, Loading, Delete, Bell,
   QuestionFilled,
 } from "@element-plus/icons-vue"
 import { avatarGradient } from "@/utils/color"
@@ -445,6 +442,10 @@ const showInviteDialog = ref(false)
 const inviteUserId = ref<number | null>(null)
 const inviteRole = ref("ROLE_MEMBER")
 const showCreateProject = ref(false)
+const templates = [
+  { key: 'SCRUM', name: 'Scrum · 迭代', hint: '按周期规划任务，用故事点和燃尽图跟踪进度。' },
+  { key: 'KANBAN', name: 'Kanban · 看板', hint: '按状态推进任务，适合持续交付和日常运维。' },
+]
 const projectForm = reactive({ name: "", key: "", template: "SCRUM" })
 const userSearchResults = ref<any[]>([])
 const searchingUsers = ref(false)
@@ -1774,4 +1775,17 @@ onUnmounted(() => {
     gap: 8px;
   }
 }
+
+.project-owner,.project-preview { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; font-size:13px; color:var(--text-regular) }
+.project-owner { background:var(--bg-subtle); border-radius:10px; padding:12px; margin-bottom:18px }
+.project-owner strong,.project-preview b { color:var(--el-color-primary); overflow-wrap:anywhere }
+.project-fields,.templates { display:grid; grid-template-columns:1.6fr 1fr; gap:12px }
+.project-fields .el-form-item { min-width:0; margin-bottom:8px }
+.templates { border:0; padding:0; margin:20px 0 6px; grid-template-columns:1fr 1fr; min-width:0 }
+.templates legend { margin-bottom:9px }
+.templates label { display:grid; grid-template-columns:auto 1fr; align-items:center; gap:8px; border:1px solid var(--border-color); border-radius:12px; padding:14px; cursor:pointer }
+.templates input { accent-color:var(--el-color-primary); margin:0 }
+.templates label:has(:checked) { border-color:var(--el-color-primary); background:var(--el-color-primary-light-9) }
+.templates span { grid-column:1/-1; font-size:13px; line-height:1.6; color:var(--text-regular) }
+@media(max-width:520px) { .templates,.project-fields { grid-template-columns:100%; gap:8px } }
 </style>

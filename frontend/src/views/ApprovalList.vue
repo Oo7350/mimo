@@ -9,7 +9,7 @@
       type="info"
       show-icon
       closable
-      :title="`来自通知：正在高亮审批 #${highlightId}`"
+      :title="highlightFound ? `来自通知 · 审批 #${highlightId}` : `审批 #${highlightId} 不在当前列表，请核对筛选条件或切换页签`"
       @close="highlightId = null"
     />
 
@@ -39,7 +39,10 @@
         </div>
 
         <div v-if="!pendingError && pendingList.length" class="approval-search">
-          <el-input v-model="keyword" clearable placeholder="搜索请求、申请人、团队或类型" />
+          <el-input v-model="keyword" clearable placeholder="搜索编号、请求、申请人、团队或类型" aria-label="搜索待审批" />
+          <el-select v-model="kind" clearable placeholder="全部类型" aria-label="按申请类型筛选">
+            <el-option v-for="key in kinds" :key="key" :label="typeLabel(key)" :value="key" />
+          </el-select>
           <span>{{ filteredPending.length }} / {{ pendingList.length }} 项</span>
         </div>
         <el-table
@@ -50,7 +53,7 @@
         >
           <!-- 表格空态也要说清"这条流程长什么样"，不能只写"暂无" -->
           <template #empty>
-            <el-button v-if="keyword.trim() && pendingList.length" link type="primary" @click="keyword = ''">无匹配结果，清空搜索</el-button>
+            <el-button v-if="(keyword.trim() || kind) && pendingList.length" link type="primary" @click="keyword = kind = ''">无匹配结果，清空搜索</el-button>
             <EmptyGuide v-else
               :icon="Stamp"
               title="现在没有需要你审批的请求"
@@ -59,21 +62,26 @@
                 : '别人删项目、改项目这类敏感操作会先落到这里，由你通过或拒绝；处理完会通知申请人。你所在的团队/项目里有人提请求时，这里会自动出现。'"
             />
           </template>
-          <el-table-column prop="title" label="请求" min-width="180" />
-          <el-table-column prop="requesterUsername" label="申请人" width="100" />
-          <el-table-column label="类型" width="100">
+          <el-table-column label="待处理请求">
             <template #default="{ row }">
-              <el-tag size="small">{{ typeLabel(row.targetType) }}</el-tag>
-            </template>
-          </el-table-column>
-          <el-table-column prop="teamName" label="团队" width="120" />
-          <el-table-column label="时间" width="160">
-            <template #default="{ row }">{{ formatTime(row.createdAt) }}</template>
-          </el-table-column>
-          <el-table-column label="操作" width="154" fixed="right">
-            <template #default="{ row }">
-              <el-button size="small" type="success" :disabled="actingId !== null" @click="handleDecision(row,true)">通过</el-button>
-              <el-button size="small" type="danger" :disabled="actingId !== null" @click="handleDecision(row,false)">拒绝</el-button>
+              <article class="request-line">
+                <div>
+                  <div class="request-meta">
+                    <el-tag size="small" :type="row.targetType === 'PROJECT_DELETE' ? 'danger' : 'info'">{{ typeLabel(row.targetType) }}</el-tag>
+                    <span>#{{ row.id }}</span>
+                    <time :title="row.createdAt">{{ formatTime(row.createdAt) }}</time>
+                  </div>
+                  <strong>{{ row.title }}</strong>
+                  <div class="request-meta">{{ requester(row) }} · {{ teamLabel(row) }}<template v-if="row.projectName"> · {{ row.projectName }}</template></div>
+                  <details v-if="row.description && row.description !== row.title">
+                    <summary>申请说明</summary>{{ row.description }}
+                  </details>
+                </div>
+                <div class="decision">
+                  <el-button type="primary" :disabled="actingId !== null" @click="handleDecision(row,true)">通过</el-button>
+                  <el-button type="danger" plain :disabled="actingId !== null" @click="handleDecision(row,false)">拒绝</el-button>
+                </div>
+              </article>
             </template>
           </el-table-column>
         </el-table>
@@ -92,7 +100,7 @@
           <el-button size="small" type="primary" plain @click="fetchMine">重试</el-button>
         </div>
 
-        <el-table v-else :data="myList" v-loading="myLoading">
+        <el-table v-else :data="myList" v-loading="myLoading" :row-class-name="highlightRowClass">
           <template #empty>
             <EmptyGuide
               :icon="DocumentChecked"
@@ -100,23 +108,21 @@
               reason="删项目、改项目这类动到别人东西的操作，不会直接生效，而是先在这里生成一条请求，等管理员通过；工作项的删除由它的负责人、创建人或管理员直接操作（不需要走这里）。列表里能看到自己提交过的每一条和它们的处理结果。"
             />
           </template>
-          <el-table-column prop="title" label="请求" min-width="180" />
-          <el-table-column label="类型" width="100">
+          <el-table-column label="申请与处理结果">
             <template #default="{ row }">
-              <el-tag size="small">{{ typeLabel(row.targetType) }}</el-tag>
+              <article class="request-line">
+                <div>
+                  <div class="request-meta">#{{ row.id }} · {{ typeLabel(row.targetType) }} · {{ formatTime(row.createdAt) }}</div>
+                  <strong>{{ row.title }}</strong>
+                  <div class="request-meta">{{ teamLabel(row) }}<template v-if="row.approverUsername"> · 处理人 {{ row.approverUsername }}</template></div>
+                  <div v-if="row.rejectReason">拒绝原因：{{ row.rejectReason }}</div>
+                  <div v-if="row.execStatus === 'FAILED'" class="execution-error">执行失败 {{ row.execError }}</div>
+                </div>
+                <el-tag :type="row.status === 'APPROVED' ? 'success' : row.status === 'REJECTED' ? 'danger' : 'warning'">
+                  {{ row.status === 'APPROVED' ? '通过' : row.status === 'REJECTED' ? '拒绝' : row.status === 'WITHDRAWN' ? '已撤回' : '待处理' }}
+                </el-tag>
+              </article>
             </template>
-          </el-table-column>
-          <el-table-column label="状态" width="80">
-            <template #default="{ row }">
-              <el-tag
-                :type="row.status === 'APPROVED' ? 'success' : row.status === 'REJECTED' ? 'danger' : 'warning'"
-                size="small"
-              >{{ row.status === 'APPROVED' ? '通过' : row.status === 'REJECTED' ? '拒绝' : '待处理' }}</el-tag>
-            </template>
-          </el-table-column>
-          <el-table-column prop="approverUsername" label="处理人" width="100" />
-          <el-table-column label="时间" width="160">
-            <template #default="{ row }">{{ formatTime(row.createdAt) }}</template>
           </el-table-column>
         </el-table>
 
@@ -165,12 +171,17 @@ const myLoading = ref(false)
 const pendingList = ref<any[]>([])
 const actingId = ref<number | null>(null)
 const keyword = ref('')
+const kind = ref('')
+const kinds = computed(() => [...new Set<string>(pendingList.value.map(row => row.targetType).filter(Boolean))])
+const requester = (row: any) => row.requesterUsername || (row.requesterId ? `申请人 #${row.requesterId}` : '申请人信息缺失')
+const teamLabel = (row: any) => row.teamName || (row.teamId ? `团队 #${row.teamId}` : '未关联团队')
 const filteredPending = computed(() => {
   const term = keyword.value.trim().toLowerCase()
-  if (!term) return pendingList.value
-  return pendingList.value.filter(row => [row.title, row.requesterUsername, row.teamName, typeLabel(row.targetType)]
-    .some(value => value?.toLowerCase().includes(term)))
+  return pendingList.value.filter(row => (!kind.value || row.targetType === kind.value)
+    && (!term || [`#${row.id}`, row.title, requester(row), teamLabel(row), row.projectName, typeLabel(row.targetType)]
+      .some(value => value?.toLowerCase().includes(term))))
 })
+watch(kinds, keys => { if (!keys.includes(kind.value)) kind.value = '' })
 const myList = ref<any[]>([])
 // v2.22.46：我的申请分页（total 由后端算，别拿列表长度当"我提过几条"）
 const myPage = ref(1)
@@ -189,11 +200,20 @@ const highlightId = ref<number | null>(
 
 watch(() => route.query.id, value => {
   highlightId.value = Number(value) || null
-  keyword.value = ''
+  keyword.value = kind.value = ''
   if (!highlightId.value) return
   if (activeTab.value === 'pending' && isManager.value) void fetchPending()
   else void fetchMine()
 })
+
+const highlightFound = computed(() => (activeTab.value === 'pending' ? filteredPending.value : myList.value)
+  .some(row => Number(row.id) === highlightId.value))
+watch([highlightId, highlightFound, activeTab], () => {
+  if (highlightId.value && highlightFound.value) {
+    document.querySelector('.approval-page .el-tab-pane:not([aria-hidden="true"]) .approval-row--highlight')
+      ?.scrollIntoView({ block: 'nearest' })
+  }
+}, { flush: 'post' })
 
 function highlightRowClass({ row }: { row: any }) {
   return highlightId.value && Number(row.id) === highlightId.value ? 'approval-row--highlight' : ''
@@ -268,11 +288,14 @@ async function fetchPending() {
 }
 
 /** 我的申请：独立请求、独立报错。它的成败不该被"待审批"连坐 */
-async function fetchMine() {
+let mineRequest = 0
+async function fetchMine(): Promise<void> {
+  const seq = ++mineRequest
   myLoading.value = true
   myError.value = ''
   try {
     const r = await getMyApprovals({ page: myPage.value, size: mySize.value })
+    if (seq !== mineRequest) return
     myList.value = r.data?.records || []
     myTotal.value = r.data?.total || 0
     // 最后一页被移空（撤回一条之后）：退回最后一页，别留个空表格
@@ -281,11 +304,12 @@ async function fetchMine() {
       return fetchMine()
     }
   } catch (e: any) {
+    if (seq !== mineRequest) return
     myError.value = describeError(e)
     myList.value = []
     myTotal.value = 0
   } finally {
-    myLoading.value = false
+    if (seq === mineRequest) myLoading.value = false
   }
 }
 
@@ -304,14 +328,14 @@ async function handleDecision(row: any, approve: boolean) {
   actingId.value = row.id
   try {
     if (approve) {
-      await ElMessageBox.confirm(`${row.requesterUsername} · ${row.teamName || '团队申请'}
+      await ElMessageBox.confirm(`申请 #${row.id} · ${requester(row)} · ${teamLabel(row)}
 ${row.title}`, '确认通过申请', {
         confirmButtonText: '通过', cancelButtonText: '取消',
         type: row.targetType === 'PROJECT_DELETE' ? 'warning' : 'info',
       })
       await approveRequest(row.id)
     } else {
-      const result = await ElMessageBox.prompt(`${row.title} · 拒绝原因（可选）`, '拒绝审批', {
+      const result = await ElMessageBox.prompt(`#${row.id} · ${requester(row)} · ${row.title} · 拒绝原因（可选）`, '拒绝审批', {
         confirmButtonText: '确定', cancelButtonText: '取消',
       })
       await rejectRequest(row.id, result.value?.trim() || '管理员拒绝')
@@ -380,5 +404,21 @@ watch(isManager, (yes) => {
 
 :deep(.approval-row--highlight) > td:first-child {
   box-shadow: inset 3px 0 0 var(--color-primary);
+}
+
+.approval-page { container-type:inline-size; padding-bottom:68px }
+.approval-search { flex-wrap:wrap }
+.approval-search .el-input { flex:1 1 205px }
+.approval-search .el-select { width:148px }
+.request-line { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:7px 4px; line-height:1.6; overflow-wrap:anywhere; word-break:normal }
+.request-line strong { color:var(--text-primary); display:block; margin:4px 0; font-size:15px }
+.request-meta { display:flex; align-items:center; gap:8px; flex-wrap:wrap; color:var(--text-regular); font-size:12px }
+.request-line summary { cursor:pointer; color:var(--el-color-primary); width:fit-content }
+.decision { display:flex; flex:none }
+.execution-error { color:var(--el-color-danger) }
+.approval-page__pager { flex-wrap:wrap; gap:6px }
+@container(max-width:520px) {
+  .request-line { align-items:flex-start; flex-direction:column }
+  .approval-search .el-input { max-width:none; flex-basis:100% }
 }
 </style>

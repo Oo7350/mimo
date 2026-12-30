@@ -54,6 +54,12 @@ try {
   await key.fill('APP')
   await name.fill('Mobile Redesign')
   assert.equal(await key.inputValue(),'APP')
+  await project.getByText('恢复自动生成').click()
+  assert.equal(await key.inputValue(),'MR')
+  await key.fill('APP')
+  await project.getByText('Kanban · 看板').click()
+  assert.ok(await project.locator('input[value=KANBAN]').isChecked())
+  await project.getByText('APP-1').waitFor()
   await shot('project')
   let writes = 0
   let applications = 0
@@ -104,6 +110,7 @@ try {
     assert.equal(await duration(),14)
   }
   assert.equal(await sprintName.inputValue(),'保留自定名称')
+  await sprint.locator('.schedule-note').getByText(/14 天/).waitFor()
   await shot('sprint')
   const listUrl = '**/api/sprints/project/'+path.split('/')[2]
   const prior = (await (await page.request.get(base+'/api/sprints/project/'+path.split('/')[2],{headers:{Authorization:'Bearer '+session.token}})).json()).data

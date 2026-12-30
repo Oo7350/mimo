@@ -17,19 +17,19 @@
       做完一件事之后界面上没有任何地方告诉你"然后呢"。这里把四段串起来并给出唯一的主动作。
     -->
     <div
-      v-if="isEdit && form.id"
+      v-if="isEdit && form.id && !detailFailed && reviewState === 'ready'"
       class="next-step"
       :class="'next-step--' + nextStep.tone"
     >
       <div class="next-step__rail">
         <span
-          v-for="(node, index) in chain"
+          v-for="node in chain"
           :key="node.key"
           class="next-step__node"
           :class="{ 'is-done': node.done, 'is-active': node.active }"
         >
           {{ node.label }}
-          <span v-if="index < chain.length - 1" class="next-step__arrow">→</span>
+
         </span>
       </div>
       <div class="next-step__body">
@@ -53,6 +53,10 @@
       </div>
     </div>
 
+    <el-alert v-else-if="isEdit && form.id && !detailFailed && reviewState === 'error'" type="error" :closable="false">
+      验收记录加载失败，暂时无法判断下一步。
+      <el-button link type="primary" @click="reviewPanelRef?.reload()">重试</el-button>
+    </el-alert>
     <!--
       死锁提示：验收人必须是团队成员、且不能是提交人。单人团队里，提交人自己就是
       owner/报告人，唯一"能验收"的只剩自己 —— 任务会永远停在待验收。
@@ -316,6 +320,7 @@
           :issue-id="issueId"
           @updated="handleGovernanceUpdated"
           @loaded="onReviewsLoaded"
+          @state="reviewState = $event"
         />
       </el-tab-pane>
     </el-tabs>
@@ -440,6 +445,7 @@ async function requestChange() {
 }
 
 const reviewPanelRef = ref<any>(null)
+const reviewState = ref<'loading' | 'ready' | 'error'>('loading')
 const reviews = ref<any[]>([])
 const router = useRouter()
 
@@ -544,7 +550,7 @@ const nextStep = computed<{
     return {
       tone: "done",
       title: "已完成",
-      desc: "这条链路走完了。想确认它对交付节奏的影响，去项目报告看这一轮的速率与累积流。",
+      desc: "可在项目报告中查看本轮交付情况。",
       primary: { label: "查看项目报告", action: goReports },
       secondary: { label: "回到看板", action: () => emit("update:visible", false) },
     }
@@ -569,7 +575,7 @@ const nextStep = computed<{
     return {
       tone: "ok",
       title: "验收已通过",
-      desc: "验收过了，最后一步：把状态改成已完成，这条链路就闭合了。",
+      desc: "确认交付后，点击「标记完成」更新看板。",
       primary: { label: "标记完成", action: () => advanceTo("DONE") },
     }
   }
@@ -592,7 +598,7 @@ const nextStep = computed<{
 
 /** 推进状态：走和"保存"同一条接口，这样计时（IssueTimerUtil）和看板列同步都不会漏 */
 async function advanceTo(status: string) {
-  if (!form.id) return
+  if (!form.id || loading.value) return
   const previous = { status: form.status, columnId: form.columnId, bugStatus: form.bugStatus }
   form.status = status
   onStatusChange(status)
@@ -978,6 +984,7 @@ watch(() => props.visible, (v) => {
     activeTab.value = props.initialTab || "basic"
     polishedText.value = ""
     aiPriority.value = null
+    reviewState.value = "loading"
     reviews.value = [] // 换工作项时先清空，别让上一条的验收状态影响「下一步」
     fetchMembers()
     stories.value = []
@@ -1262,21 +1269,30 @@ async function handleGovernanceUpdated() {
   &--done { border-left-color: var(--el-color-success); }
 
   &__rail {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    flex-wrap: wrap;
-    font-size: 12px;
+    display: grid;
+    grid-template-columns:repeat(4,1fr);
+    flex-basis:100%;
+    gap:6px;
+    font-size:12px;
     color: var(--text-secondary);
   }
 
   &__node {
     display: inline-flex;
+    justify-content:center;
+    position:relative;
+    &::before {
+      content:"";
+      position:absolute;
+      inset:0 0 auto;
+      height:3px;
+      border-radius:3px;
+      background:var(--border-color);
+    }
+    &.is-done::before, &.is-active::before { background:currentColor }
     align-items: center;
     gap: 6px;
-    padding: 2px 4px;
-    border-radius: 999px;
-    border: 1px solid transparent;
+    padding: 8px 0 3px;
 
     &.is-done {
       color: var(--el-color-success);
@@ -1285,14 +1301,11 @@ async function handleGovernanceUpdated() {
     &.is-active {
       color: var(--el-color-primary);
       font-weight: 600;
-      border-color: currentColor;
-      background: rgba(255, 255, 255, 0.6);
+
     }
   }
 
-  &__arrow {
-    color: var(--border-color);
-  }
+
 
   &__body {
     flex: 1 1 195px;
@@ -1455,7 +1468,7 @@ body .el-dialog.issue-dialog {
     .issue-dialog__tabs .el-col-8 { flex: 0 0 100%; max-width: 100%; }
     .next-step__actions { flex-wrap: wrap; }
     .next-step__rail { gap: 1px; }
-    .next-step__node { padding-inline: 2px; gap: 3px; }
+    .next-step__node { padding-inline: 0; gap: 3px; }
   }
 }
 </style>

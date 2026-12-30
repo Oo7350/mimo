@@ -34,6 +34,14 @@
     </div>
 
     <template v-else>
+      <nav class="phase-filter" aria-label="按迭代状态筛选">
+        <button v-for="phase in phases" :key="phase.key" type="button" :aria-pressed="phaseFilter === phase.key"
+          @click="filterPhase(phase.key)">{{ phase.label }} <b>{{ phase.count }}</b></button>
+        <el-select v-if="displayedSprints.length > 1" class="phase-jump" :model-value="selectedId"
+          filterable aria-label="定位迭代" placeholder="按名称定位迭代" @change="selectSprint">
+          <el-option v-for="s in displayedSprints" :key="s.id" :label="s.name" :value="s.id" />
+        </el-select>
+      </nav>
       <section v-if="running.length" class="running" aria-label="当前迭代">
         <div class="running__note">
           <strong>{{ running.length > 1 ? '有多个迭代仍标记为进行中' : '当前迭代' }}</strong>
@@ -47,11 +55,12 @@
       </section>
     <div class="sprint-page__grid">
       <!-- 左侧：Sprint 列表 -->
-      <div class="sprint-list">
+      <div class="sprint-list" ref="sprintList">
         <div
-          v-for="s in sprints"
+          v-for="s in displayedSprints"
           :key="s.id"
           :class="['sprint-card', { 'sprint-card--active': selectedId === s.id }]"
+          tabindex="0" @keydown.enter.self="selectSprint(s.id)" @keydown.space.self.prevent="selectSprint(s.id)"
           @click="selectSprint(s.id)"
         >
           <div class="sprint-card__header">
@@ -69,6 +78,7 @@
               <el-icon><Aim /></el-icon>{{ Math.round(((s.completedIssues ?? 0) / s.totalIssues) * 100) }}%
             </span>
           </div>
+          <progress v-if="s.totalIssues" class="phase-progress" :value="s.completedIssues || 0" :max="s.totalIssues" aria-label="已完成任务"></progress>
           <div class="sprint-card__actions" @click.stop>
             <el-button
               v-if="s.status === 'PLANNING'"
@@ -122,7 +132,7 @@
       <div class="sprint-detail">
         <div v-if="!selectedSprint" class="sprint-detail__empty">
           <el-icon size="48" color="#c0c4cc"><DataLine /></el-icon>
-          <p>从左侧选择一个 Sprint 查看燃尽图</p>
+          <p>选择一个迭代查看燃尽图</p>
         </div>
         <template v-else>
           <div class="sprint-detail__header">
@@ -339,6 +349,10 @@
             value-format="YYYY-MM-DD"
             style="width: 100%"
           />
+          <div v-if="schedule" class="schedule-note" role="status">
+            <b>{{ schedule.days }} 天</b> · {{ schedule.start }} 至 {{ schedule.end }}
+            <div v-if="schedule.overlap">与「{{ schedule.overlap.name }}」日期重叠，请核对排期。可先创建，启动时仍需满足迭代规则。</div>
+          </div>
         </el-form-item>
       </el-form>
       <template #footer>
@@ -542,7 +556,7 @@
 import { wasReported } from '@/api/request'
 
 import { abortTourOnNavigate } from '@/composables/useTour'
-import { ref, computed, onMounted, onUnmounted, nextTick } from 'vue'
+import { ref, computed, onMounted, onUnmounted, nextTick, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox, FormInstance, FormRules } from 'element-plus'
 import {
@@ -695,14 +709,15 @@ async function loadSprints() {
   try {
     const res = await getSprints(projectId)
     sprints.value = (res.data || []) as SprintVO[]
-    // 自动选中：ACTIVE > 最新 COMPLETED
+    if (!displayedSprints.value.length || (selectedSprint.value && phaseFilter.value && selectedSprint.value.status !== phaseFilter.value)) phaseFilter.value = ''
+    // 自动选中时优先当前迭代，其次选规划中的迭代。
     if (!selectedSprint.value) {
       selectedId.value = null
-      const active = sprints.value.find(s => s.status === 'ACTIVE')
+      const active = displayedSprints.value.find(s => s.status === 'ACTIVE') ?? displayedSprints.value.find(s => s.status === 'PLANNING')
       if (active) {
         selectedId.value = active.id
       } else if (sprints.value.length > 0) {
-        selectedId.value = sprints.value[0].id
+        selectedId.value = displayedSprints.value[0].id
       }
     }
   } catch (e: any) {
@@ -759,17 +774,21 @@ async function refreshHealth() {
   await loadHealth(selectedId.value)
 }
 
+let summaryRequest = 0
 async function loadAiSummary() {
-  if (!selectedId.value) return
+  const id = selectedId.value
+  if (!id || aiLoading.value) return
+  const seq = ++summaryRequest
   aiLoading.value = true
   try {
-    const res = await getSprintHealthAiSummary(selectedId.value)
-    aiSummary.value = res.data
+    const res = await getSprintHealthAiSummary(id)
+    if (seq === summaryRequest && selectedId.value === id) aiSummary.value = res.data
   } catch (e: any) {
+    if (seq !== summaryRequest || selectedId.value !== id) return
     aiSummary.value = null
     if (!wasReported(e)) ElMessage.warning(e?.response?.data?.message || e?.message || 'AI 解读暂不可用')
   } finally {
-    aiLoading.value = false
+    if (seq === summaryRequest) aiLoading.value = false
   }
 }
 
@@ -780,7 +799,11 @@ function workloadBarWidth(hours: number) {
 }
 
 function selectSprint(id: number) {
+  summaryRequest++
+  aiLoading.value = false
+  if (!displayedSprints.value.some(s => s.id === id)) phaseFilter.value = ''
   selectedId.value = id
+  void nextTick(revealSelection)
   burndownData.value = null
   workloadData.value = null
   healthData.value = null
@@ -789,6 +812,43 @@ function selectSprint(id: number) {
   loadHealth(id)
 }
 
+const sprintList = ref<HTMLElement>()
+function revealSelection() {
+  const list = sprintList.value
+  const card = list?.querySelector<HTMLElement>('.sprint-card--active')
+  if (!list || !card) return
+  const bounds = list.getBoundingClientRect()
+  const rect = card.getBoundingClientRect()
+  if (rect.left < bounds.left || rect.right > bounds.right) list.scrollLeft += rect.left - bounds.left
+  if (rect.top < bounds.top || rect.bottom > bounds.bottom) list.scrollTop += rect.top - bounds.top
+}
+watch(sprintList, (list, _, cleanup) => {
+  if (!list) return
+  const observer = new ResizeObserver(revealSelection)
+  observer.observe(list)
+  cleanup(() => observer.disconnect())
+}, { flush: 'post' })
+
+const phaseFilter = ref('')
+const phases = computed(() => ['', 'ACTIVE', 'PLANNING', 'COMPLETED'].map(key => ({
+  key, label: key ? statusLabel(key) : '全部',
+  count: sprints.value.filter(s => !key || s.status === key).length,
+})).filter(item => item.count))
+const displayedSprints = computed(() => sprints.value.filter(s => !phaseFilter.value || s.status === phaseFilter.value))
+function filterPhase(key: string) {
+  phaseFilter.value = key
+  if (!displayedSprints.value.some(s => s.id === selectedId.value) && displayedSprints.value.length) {
+    selectSprint(displayedSprints.value[0].id)
+  }
+}
+
+const schedule = computed(() => {
+  const [start, end] = createForm.value.dateRange || []
+  if (!start || !end || end < start) return null
+  const days = (Date.parse(end) - Date.parse(start)) / 86400000 + 1
+  const overlap = sprints.value.find(s => s.startDate && s.endDate && s.startDate <= end && s.endDate >= start)
+  return { days, start, end, overlap }
+})
 const lastEnd = computed(() => sprints.value.map(s => s.endDate).filter(Boolean).sort().pop())
 
 function presetDates(days: number, after?: string) {
@@ -812,7 +872,7 @@ async function handleCreate() {
   // validate() 校验不过时是 reject：不接住它就是一个未处理的 Promise 异常
   // （控制台报 pageerror，错误被悄悄吞掉）。表单红字照常会显示，但没人知道异常发生过。
   const valid = await createFormRef.value.validate().catch(() => false)
-  if (!valid) return
+  if (!valid || creating.value) return
   // 理论上 validate 通过就不会走到这里；留着兜底，别再出现"点了没反应"。
   if (createForm.value.dateRange?.length !== 2) {
     ElMessage.warning('请选择 Sprint 的起止时间')
@@ -829,6 +889,7 @@ async function handleCreate() {
       endDate,
     })
     ElMessage.success('Sprint 已创建')
+    phaseFilter.value = ''
     showCreateDialog.value = false
     createForm.value = { name: '', goal: '', dateRange: [] }
     await loadSprints()
@@ -991,7 +1052,7 @@ async function afterDelete(id: number) {
     selectedId.value = null
     burndownData.value = null
   }
-  await loadSprints()
+  await retryList()
 }
 
 async function handleSnapshot(id: number) {
@@ -1067,9 +1128,7 @@ async function applyPlan() {
     const sprintId = planSprint.value.id
     planDrawerVisible.value = false
     await loadSprints()
-    selectedId.value = sprintId
-    loadBurndown(sprintId)
-    loadHealth(sprintId)
+    selectSprint(sprintId)
   } catch (error: any) {
     if (!wasReported(error)) ElMessage.error(error?.response?.data?.message || error?.message || '加入 Sprint 失败')
   } finally {
@@ -1079,10 +1138,7 @@ async function applyPlan() {
 
 onMounted(async () => {
   await loadSprints()
-  if (selectedId.value) {
-    loadBurndown(selectedId.value)
-    loadHealth(selectedId.value)
-  }
+  if (selectedId.value) selectSprint(selectedId.value)
   wsSubscribe(boardTopic, () => {
     if (selectedId.value) loadHealth(selectedId.value, true)
   })
@@ -1775,9 +1831,13 @@ onUnmounted(() => {
 @container (max-width: 960px) {
   .sprint-page__grid { grid-template-columns: minmax(0, 1fr); }
   .sprint-list {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr));
-    max-height: 340px;
+    display:flex;
+    flex-direction:row;
+    align-items:stretch;
+    max-height:none;
+    overflow-x:auto;
+    padding:2px 2px 10px;
+    scroll-snap-type:x proximity;
   }
   .sprint-page__hero, .sprint-card__header, .sprint-detail__header { flex-wrap: wrap; }
 }
@@ -1818,4 +1878,29 @@ onUnmounted(() => {
 .running__note strong { color: var(--text-primary); font-size: 15px; }
 .running__item { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; min-width: 0; }
 .running__item .el-button.is-link { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+
+.phase-filter { display:flex; flex-wrap:wrap; gap:6px; margin:0 0 16px }
+.phase-filter button { display:flex; align-items:center; gap:8px; padding:8px 12px; background:var(--bg-card); color:var(--text-regular); font-size:13px; border:1px solid var(--border-color); border-radius:9px; cursor:pointer }
+.phase-filter button[aria-pressed=true] { background:var(--el-color-primary); color:white }
+.phase-progress { display:block; width:100%; height:5px; margin:10px 0 12px; border:0; accent-color:var(--el-color-primary) }
+.phase-progress::-webkit-progress-bar { background:var(--bg-subtle); border-radius:6px }
+.phase-progress::-webkit-progress-value { background:var(--el-color-primary); border-radius:6px }
+@container(max-width:960px) {
+  .sprint-card { flex:0 0 min(90%,max(260px,calc(50% - 6px))); scroll-snap-align:start; min-width:0 }
+}
+
+.phase-jump { width:min(220px,100%); margin-left:auto }
+.schedule-note { background:var(--bg-subtle); border-radius:9px; width:100%; margin-top:10px; padding:10px; font-size:13px; line-height:1.6; overflow-wrap:anywhere }
+.schedule-note div { color:var(--el-color-warning-dark-2) }
+@media(max-width:680px) {
+  .sprint-page { padding:4px 0 }
+  .phase-jump { width:100% }
+  .sprint-detail { padding:12px }
+  .sprint-page__hero { display:grid; grid-template-columns:auto minmax(0,1fr); gap:10px; margin-bottom:14px; padding-bottom:12px }
+  .sprint-page__hero > :last-child { grid-column:1/-1; width:100% }
+  .sprint-page__title { font-size:19px }
+  .sprint-detail__stats { width:100%; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px }
+  .sprint-detail__stat { text-align:left }
+  .sprint-detail__stat-value { font-size:16px }
+}
 </style>
