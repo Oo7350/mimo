@@ -182,7 +182,7 @@ async function handleDelete(team: TeamVO) {
 }
 
 onMounted(() => {
-  if (continueProject.value) {
+  if (continueProject.value || route.query.action === 'create') {
     showCreateDialog.value = true
     const query = { ...route.query }
     delete query.action

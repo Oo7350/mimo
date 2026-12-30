@@ -107,7 +107,7 @@ body .el-loading-spinner {background:url('/midi.png') no-repeat center top / 34p
 body .el-loading-spinner .circular {width:44px;height:44px;margin-top:-5px}
 @media(max-width:1150px){
   #app .dispatch-row {grid-template-columns:100%}
-  #app .dispatch-row .dash-shortcuts {grid-template-columns:repeat(auto-fit,minmax(86px,1fr))}
+  #app .dispatch-row .dash-shortcuts {grid-template-columns:repeat(auto-fit,minmax(min(108px,100%),1fr))}
 }
 @media(max-width:850px){
   #app .dashboard .dash-hero::before {opacity:.2}
@@ -224,4 +224,47 @@ html.dark .el-radio-button.is-active .el-radio-button__original-radio:not(:disab
 #app .mimo-header__right .el-badge {margin-right:5px}
 #app .mimo-sidebar__menu.el-menu--collapse .el-menu-item .el-menu-tooltip__trigger {
   padding:0!important;display:flex;justify-content:center;align-items:center;
+}
+
+/* 工作台的可用宽度随导航栏开合变化 */
+#app .dashboard { container-type:inline-size }
+#app .dashboard .dash-hero__text strong {color:#ffd5a9}
+#app .dashboard .dash-stats {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));padding:0}
+#app .dashboard .dash-stat {padding:14px; gap:2px 6px; text-align:left}
+#app .dashboard .dash-stat__arrow {align-self:start}
+#app .dashboard .dash-stat__value {font-variant-numeric:tabular-nums}
+#app .dispatch-row .dash-next__list {gap:0}
+#app .dispatch-row .dash-next__item {display:grid;grid-template-columns:auto auto minmax(0,1fr) auto;align-items:center;gap:3px 12px;padding:10px 6px;background:none;border-radius:0;text-align:left}
+#app .dispatch-row .dash-next__item + .dash-next__item {border-top:1px solid var(--border-color)}
+#app .dispatch-row .dash-next__item:hover {background:var(--bg-subtle)}
+#app .dash-next__item :is(.rank,.el-tag,.dash-next__item-go) {grid-row:1 / 3}
+#app .dash-next__item .rank {font:600 13px ui-monospace,monospace;color:var(--text-regular)}
+#app .dash-next__item-title {grid-column:3;font-weight:600}
+#app .dash-next__item-meta {grid-column:3;grid-row:2;max-width:100%;margin:0;text-align:left}
+#app .dash-next__item-go {grid-column:4}
+@container (max-width: 670px) {
+  #app .dashboard .dash-stats {grid-template-columns:repeat(2,minmax(0,1fr))}
+  #app .dashboard .dash-stat {padding:9px 6px}
+  #app .dashboard .dash-stat:nth-child(odd) {border-left:none}
+  #app .dashboard .dash-stat:nth-child(n+3) {border-top:1px solid var(--border-color)}
+  #app .dispatch-row .dash-next__item {grid-template-columns:auto minmax(0,1fr);gap:4px 8px}
+  #app .dispatch-row .dash-next__item :is(.rank,.dash-next__item-go) {display:none}
+  #app .dispatch-row .dash-next__item :is(.dash-next__item-title,.dash-next__item-meta) {grid-column:2;display:block;white-space:normal;overflow-wrap:anywhere}
+}
+@media (min-width:901px) and (max-width:1120px) {
+  #app .mimo-header__left .breadcrumb {display:flex;flex-wrap:nowrap;white-space:nowrap}
+  #app .mimo-header__left .project-switcher .el-select {width:154px!important}
+}
+
+@media (max-width:680px) {
+  #app .board :is(.board__toolbar,.board__kanban-tabs,.board__filters) {margin-bottom:10px}
+  #app .board .board__filters {padding:8px;gap:6px}
+  #app .board .board__filters .board__search {flex-basis:100%}
+  #app .board .board__toolbar-actions {gap:6px}
+  #app .board :is(.board__preset-btn,.board__toolbar-actions .el-button,.board__tab) {padding-inline:6px; font-size:12px}
+  #app .board .board__report-btn .el-icon {display:none}
+  #app .board .board__kanban-tabs {gap:6px}
+  #app .board .board__tab {gap:4px}
+  #app .board .board__tab:not(.add-stage) > .el-icon:first-child {display:none}
+  #app .board .board__type-filters {margin:0}
 }

@@ -1,83 +1,60 @@
 <template>
   <div class="user-manage-page">
-    <el-card>
-      <template #header>
-        <div class="card-header">
-          <span>账号管理</span>
-          <el-button :loading="loading" @click="load">刷新</el-button>
+    <header class="directory-head">
+      <div>
+        <h1>账号管理 <span v-if="!loadFailed && !loading">{{ total }} 人</span></h1>
+        <p>查看团队归属、交接工作，管理账号的登录权限。</p>
+      </div>
+      <el-button :icon="Refresh" :loading="loading" @click="load">刷新</el-button>
+    </header>
+    <section class="directory">
+      <form class="filter-form" @submit.prevent="onSearch">
+        <el-input v-model="keyword" clearable :prefix-icon="Search" placeholder="用户名或邮箱" aria-label="搜索账号" @clear="onSearch" />
+        <el-button type="primary" native-type="submit">查询</el-button>
+        <el-button text @click="resetFilters">重置</el-button>
+        <div class="status-filter" role="group" aria-label="账号状态">
+          <button v-for="item in states" :key="item.value" type="button"
+            :aria-pressed="status === item.value" @click="status = item.value; onSearch()">{{ item.label }}</button>
         </div>
-      </template>
-
-      <PageHint>
-        这里管的是"人还在不在这个系统里"：<b>停用</b>可恢复（请假、临时冻结），他手上那张 token
-        下一次请求就进不来；<b>删除</b>不可恢复，会把他名下的工作项改成「未指派」。
-        他是团队群主或项目负责人时删不掉 —— 那两个位置必须先转交，不然团队/项目就没人负责了。
-      </PageHint>
-
-      <el-form :inline="true" class="filter-form">
-        <el-form-item label="搜索">
-          <el-input
-            v-model="keyword"
-            clearable
-            placeholder="用户名或邮箱"
-            style="width: 200px"
-            @keyup.enter="onSearch"
-          />
-        </el-form-item>
-        <el-form-item label="状态">
-          <el-select v-model="status" clearable placeholder="全部" style="width: 130px">
-            <el-option label="正常" value="ACTIVE" />
-            <el-option label="已停用" value="DISABLED" />
-          </el-select>
-        </el-form-item>
-        <el-form-item>
-          <el-button type="primary" @click="onSearch">查询</el-button>
-          <el-button @click="resetFilters">重置</el-button>
-        </el-form-item>
-      </el-form>
-
-      <el-table :data="users" v-loading="loading" style="margin-top: 12px" stripe>
-        <el-table-column label="账号" min-width="220">
+      </form>
+      <details class="policy">
+        <summary>停用、交接和删除有什么区别？</summary>
+        停用后账号无法继续访问，可以恢复。交接可转移未完成工作，但不会更换群主或项目负责人。
+        删除不可撤销，未交接的工作项将变为未指派。请先转交团队和项目的负责人身份。
+      </details>
+      <el-alert v-if="loadFailed" type="error" :closable="false">
+        账号列表加载失败 <el-button link type="primary" @click="load">重试</el-button>
+      </el-alert>
+      <div class="member-grid directory-labels" aria-hidden="true">
+        <span>账号与状态</span><span>团队与工作</span><span>创建时间</span><span>操作</span>
+      </div>
+      <el-table :data="users" v-loading="loading" :show-header="false" aria-label="账号列表">
+        <el-table-column label="账号信息及操作">
           <template #default="{ row }">
-            <div class="row-main">
-              {{ row.username }}
-              <el-tag v-if="row.systemAdmin" size="small" type="danger" class="mini-tag">系统管理员</el-tag>
+          <div class="member-grid">
+            <div class="identity">
+              <span class="monogram" aria-hidden="true">{{ row.username.slice(0,1).toUpperCase() }}</span>
+              <div>
+                <div class="row-main">
+                  <b>{{ row.username }}</b>
+                  <span class="state" :class="{ active: row.status === 'ACTIVE' }">{{ row.status === 'ACTIVE' ? '正常' : '已停用' }}</span>
+                  <el-tag v-if="row.systemAdmin" size="small" type="warning">系统管理员</el-tag>
+                </div>
+                <div class="row-sub">{{ row.email }}</div>
+                <div v-if="row.status !== 'ACTIVE'" class="row-sub">
+                  {{ formatTime(row.disabledAt) }}<span v-if="row.disabledReason"> · {{ row.disabledReason }}</span>
+                </div>
+              </div>
             </div>
-            <div class="row-sub">{{ row.email }}</div>
-          </template>
-        </el-table-column>
-
-        <el-table-column label="状态" width="200">
-          <template #default="{ row }">
-            <el-tag :type="row.status === 'ACTIVE' ? 'success' : 'info'" size="small">
-              {{ row.status === 'ACTIVE' ? '正常' : '已停用' }}
-            </el-tag>
-            <div v-if="row.status !== 'ACTIVE'" class="row-sub">
-              {{ formatTime(row.disabledAt) }}<span v-if="row.disabledReason"> · {{ row.disabledReason }}</span>
+            <div class="relations">
+              <div>{{ row.teamCount }} 个团队 · {{ row.projectCount }} 个项目</div>
+              <span class="row-sub">未完成工作项 <b>{{ row.openIssueCount }}</b></span>
+              <div v-if="row.ownedTeamCount || row.ownedProjectCount" class="row-sub flag-danger">
+                负责 {{ row.ownedTeamCount }} 个团队、{{ row.ownedProjectCount }} 个项目，删除前需转交
+              </div>
             </div>
-          </template>
-        </el-table-column>
-
-        <el-table-column label="关系" width="200">
-          <template #default="{ row }">
-            <div class="row-sub">
-              {{ row.teamCount }} 个团队 · {{ row.projectCount }} 个项目
-            </div>
-            <div class="row-sub">
-              手上还有 <b>{{ row.openIssueCount }}</b> 个未完成工作项
-            </div>
-            <div v-if="row.ownedTeamCount || row.ownedProjectCount" class="row-sub flag-danger">
-              是 {{ row.ownedTeamCount }} 个团队的群主、{{ row.ownedProjectCount }} 个项目的负责人（删除前要先转交）
-            </div>
-          </template>
-        </el-table-column>
-
-        <el-table-column label="创建时间" width="160">
-          <template #default="{ row }">{{ formatTime(row.createdAt) }}</template>
-        </el-table-column>
-
-        <el-table-column label="操作" width="300" fixed="right">
-          <template #default="{ row }">
+            <time class="row-sub"><span>创建于 </span>{{ formatTime(row.createdAt) }}</time>
+            <div class="row-actions">
             <template v-if="row.manageable">
               <el-button
                 v-if="row.status === 'ACTIVE'"
@@ -115,7 +92,7 @@
                   <el-button
                     size="small"
                     type="danger"
-                    plain
+                    text
                     :disabled="!canDelete(row)"
                     :loading="busyId === row.id"
                     @click="onDelete(row)"
@@ -124,31 +101,29 @@
               </el-tooltip>
             </template>
             <span v-else class="row-sub">不在你管理的团队里</span>
+            </div>
+          </div>
           </template>
         </el-table-column>
+        <template #empty>
+          <EmptyGuide v-if="!loading && !loadFailed" icon="nav-team" title="没有匹配的账号" reason="试试其他关键词，或重置筛选条件。" />
+        </template>
       </el-table>
 
-      <EmptyGuide
-        v-if="!loading && users.length === 0"
-        icon="nav-team"
-        title="没有匹配的账号"
-        reason="换个关键字，或者把状态筛选清空再看一次。"
-      />
-
-      <el-pagination
+      <el-pagination v-if="total > 0"
         v-model:current-page="page"
         v-model:page-size="size"
         :total="total"
         :page-sizes="[20, 50, 100]"
         layout="total, sizes, prev, pager, next"
         style="margin-top: 16px; justify-content: flex-end"
-        @size-change="load"
-        @current-change="load"
+        :pager-count="5"
+        @change="load"
       />
-    </el-card>
+    </section>
 
     <!-- 离职交接（v2.22.39）：停用/删除只是关掉登录门，他名下的活得有人接 -->
-    <el-dialog v-model="showHandover" title="交接工作" width="520px">
+    <el-dialog v-model="showHandover" title="交接工作" width="min(520px, 94vw)">
       <div v-if="handoverTarget" class="handover">
         <p class="handover__lead">
           把「<b>{{ handoverTarget.username }}</b>」名下
@@ -156,8 +131,10 @@
         </p>
         <el-select
           v-model="handoverToId"
-          filterable
-          placeholder="选一个接手人（只列出还能登录的账号）"
+          filterable remote clearable
+          :remote-method="findCandidates" :loading="finding"
+          :disabled="handoverBusy"
+          placeholder="按用户名或邮箱查找可登录的接手人"
           style="width: 100%"
         >
           <el-option
@@ -167,7 +144,10 @@
             :value="u.id"
           />
         </el-select>
-        <el-checkbox v-model="handoverMembers" class="handover__check">
+        <div v-if="candidateFailed" role="alert">
+          接手人加载失败 <el-button link type="primary" @click="findCandidates(lastQuery)">重试</el-button>
+        </div>
+        <el-checkbox :disabled="handoverBusy" v-model="handoverMembers" class="handover__check">
           连同他的项目成员 / 团队身份一起交给接手人
         </el-checkbox>
         <p class="handover__tip">
@@ -177,7 +157,7 @@
       </div>
       <template #footer>
         <el-button @click="showHandover = false">取消</el-button>
-        <el-button type="primary" :loading="handoverBusy" @click="confirmHandover">
+        <el-button type="primary" :disabled="!handoverToId || finding || candidateFailed" :loading="handoverBusy" @click="confirmHandover">
           确认交接
         </el-button>
       </template>
@@ -188,7 +168,7 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import PageHint from '@/components/common/PageHint.vue'
+import { Refresh, Search } from '@element-plus/icons-vue'
 import EmptyGuide from '@/components/common/EmptyGuide.vue'
 import {
   listUsers,
@@ -205,6 +185,7 @@ const page = ref(1)
 const size = ref(20)
 const total = ref(0)
 const keyword = ref('')
+const states = [{ label: '全部', value: '' }, { label: '正常', value: 'ACTIVE' }, { label: '已停用', value: 'DISABLED' }]
 const status = ref('')
 const busyId = ref<number | null>(null)
 
@@ -218,19 +199,30 @@ function canDelete(row: AdminUserVO) {
   return !row.ownedTeamCount && !row.ownedProjectCount
 }
 
+let listRequest = 0
+const loadFailed = ref(false)
 async function load() {
+  const requestId = ++listRequest
+  loadFailed.value = false
   loading.value = true
   try {
     const res = await listUsers({
-      keyword: keyword.value || undefined,
+      keyword: keyword.value.trim() || undefined,
       status: status.value || undefined,
       page: page.value,
       size: size.value,
     })
+    if (requestId !== listRequest) return
     users.value = res.data.records || []
     total.value = res.data.total || 0
+  } catch {
+    // 请求层已报告原因，不能把请求失败当作空结果。
+    if (requestId !== listRequest) return
+    loadFailed.value = true
+    users.value = []
+    total.value = 0
   } finally {
-    loading.value = false
+    if (requestId === listRequest) loading.value = false
   }
 }
 
@@ -306,11 +298,16 @@ async function onDelete(row: AdminUserVO) {
       // 409「手上还有 N 个未完成的工作项」：把后端那句话原样拿来问第二次，不自己编数字
       const msg: string = e?.response?.data?.message || ''
       if (!msg.includes('未完成的工作项')) throw e
-      await ElMessageBox.confirm(`${msg}`, '确认强制删除', {
-        confirmButtonText: '强制删除',
-        cancelButtonText: '取消',
-        type: 'warning',
-      })
+      try {
+        await ElMessageBox.confirm(msg, '确认强制删除', {
+          confirmButtonText: '强制删除',
+          cancelButtonText: '取消',
+          type: 'warning',
+        })
+      } catch (reason) {
+        if (reason === 'cancel' || reason === 'close') return
+        throw reason
+      }
       res = await deleteUser(row.id, true)
     }
     const kept = res?.data?.keptHistory?.length
@@ -336,14 +333,31 @@ async function openHandover(row: AdminUserVO) {
   handoverToId.value = null
   handoverMembers.value = false
   showHandover.value = true
-  // 接手人候选：只列还能登录的账号（后端默认就排除已停用），并去掉他自己
+  handoverCandidates.value = []
+  await findCandidates('')
+}
+
+const finding = ref(false)
+const candidateFailed = ref(false)
+let candidateRequest = 0
+let lastQuery = ''
+async function findCandidates(query: string) {
+  const requestId = ++candidateRequest
+  lastQuery = query
+  finding.value = true
+  candidateFailed.value = false
   try {
-    const res = await listUsers({ status: 'ACTIVE', page: 1, size: 100 })
+    const res = await listUsers({ status: 'ACTIVE', keyword: query.trim() || undefined, page: 1, size: 100 })
+    if (requestId !== candidateRequest) return
     handoverCandidates.value = (res.data.records || []).filter(
-      (u: AdminUserVO) => u.id !== row.id
+      (u: AdminUserVO) => u.id !== handoverTarget.value?.id && u.status === 'ACTIVE'
     )
   } catch {
+    if (requestId !== candidateRequest) return
+    candidateFailed.value = true
     handoverCandidates.value = []
+  } finally {
+    if (requestId === candidateRequest) finding.value = false
   }
 }
 
@@ -355,6 +369,11 @@ async function confirmHandover() {
     return
   }
   const to = handoverCandidates.value.find((u) => u.id === handoverToId.value)
+  if (handoverBusy.value || finding.value) return
+  if (!to) {
+    ElMessage.warning('请重新选择接手人')
+    return
+  }
   try {
     await ElMessageBox.confirm(
       `确定把「${target.username}」名下 ${target.openIssueCount} 个未完成工作项交给「${to?.username || ''}」吗？交接后会通知双方，并在审计里留一条记录。`,
@@ -367,7 +386,7 @@ async function confirmHandover() {
   handoverBusy.value = true
   try {
     const res = await handoverUser(target.id, {
-      toUserId: handoverToId.value,
+      toUserId: to.id,
       moveIssues: true,
       moveMemberships: handoverMembers.value,
     })
@@ -389,12 +408,54 @@ onMounted(load)
 </script>
 
 <style scoped>
-.user-manage-page { padding: 16px; }
-.card-header { display: flex; justify-content: space-between; align-items: center; }
-.filter-form :deep(.el-form-item) { margin-bottom: 8px; }
-.row-main { display: flex; align-items: center; gap: 6px; color: var(--el-text-color-primary); }
-.row-sub { font-size: 12px; color: var(--el-text-color-secondary); line-height: 1.6; }
-.mini-tag { transform: scale(0.9); }
+.user-manage-page { container-type:inline-size; max-width:1440px; margin:auto; padding-bottom:72px }
+.directory-head, .filter-form, .row-actions, .row-main, .identity { display:flex; align-items:center; gap:8px }
+.directory-head { justify-content:space-between; margin:8px 0 20px }
+.directory-head h1 { font-size:24px; margin:0; color:var(--text-primary) }
+.directory-head h1 span { font-size:13px; padding:3px 9px; border-radius:20px; background:var(--el-color-primary-light-9); color:var(--el-color-primary); vertical-align:middle }
+.directory-head p { margin:5px 0 0; font-size:13px; color:var(--text-regular) }
+.directory { background:var(--bg-card); border:1px solid var(--border-color); border-radius:16px; overflow:hidden }
+.filter-form { padding:16px 16px 0; flex-wrap:wrap }
+.filter-form :deep(.el-input) { flex:1; min-width:130px; max-width:360px }
+.directory :deep(.el-button + .el-button) { margin-left:0 }
+.status-filter { margin-left:auto; display:flex; padding:3px; background:var(--bg-subtle); border-radius:10px }
+.status-filter button { border:0; padding:6px 14px; cursor:pointer; color:var(--text-regular); background:none; border-radius:8px; font:inherit; font-size:13px }
+.status-filter [aria-pressed=true] { background:var(--el-color-primary); color:white }
+.policy { padding:10px 18px 14px; font-size:13px; color:var(--text-regular); line-height:1.7 }
+.policy summary { cursor:pointer; width:fit-content; color:var(--el-color-primary) }
+.member-grid { display:grid; align-items:center; gap:14px; grid-template-columns:minmax(0,1.6fr) minmax(0,1fr) 144px 178px; overflow-wrap:anywhere; font-size:13px; line-height:1.6 }
+.directory-labels { padding:10px 16px; background:var(--bg-subtle); font-weight:600; color:var(--text-regular) }
+.directory-labels :last-child { text-align:right; padding-right:12px }
+.directory :deep(.el-table .cell) { white-space:normal; padding:6px 16px }
+.identity { gap:12px }
+.monogram { flex:none; display:grid; place-items:center; width:36px; height:36px; border-radius:12px; color:var(--el-color-primary); background:var(--el-color-primary-light-9); font-size:16px; font-weight:700 }
+.row-main { flex-wrap:wrap; color:var(--text-primary); font-size:14px }
+.state { font-size:12px; white-space:nowrap }
+.state::before { content:""; display:inline-block; width:6px; height:6px; background:currentColor; border-radius:50%; margin-right:4px; vertical-align:2px }
+.active { color:var(--el-color-primary) }
+.row-sub { color:var(--text-regular); font-size:12px }
+.row-actions { justify-content:flex-end; gap:6px }
+time span { display:none }
+.directory :deep(.el-pagination) { padding:0 14px 16px; flex-wrap:wrap; gap:6px }
+@container (max-width: 900px) {
+  .member-grid { grid-template-columns:minmax(0,1.5fr) minmax(0,1fr) 172px; row-gap:2px }
+  .directory-labels span:nth-child(3) { display:none }
+  .identity,.row-actions { grid-row:1/3 }
+  .row-actions { grid-column:3 }
+  time { grid-column:2 }
+  time span { display:inline }
+}
+@container (max-width: 635px) {
+  .member-grid.directory-labels { display:none }
+  .member-grid { display:flex; flex-direction:column; align-items:stretch; gap:6px }
+  .row-actions { justify-content:flex-start }
+  .relations { display:flex; gap:8px; flex-wrap:wrap }
+  .status-filter { width:100% }
+  .status-filter button { flex:1; padding-inline:2px }
+  .directory-head p { max-width:22ch }
+  .filter-form { padding:12px 10px 0; gap:4px }
+  .filter-form :deep(.el-button) { padding-inline:9px }
+}
 .handover__lead { margin: 0 0 12px; font-size: 14px; line-height: 1.7; }
 .handover__check { margin-top: 14px; }
 .handover__tip {

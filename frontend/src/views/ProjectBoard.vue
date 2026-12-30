@@ -6,7 +6,7 @@
     <!-- 顶部工具栏 -->
     <div class="board__toolbar">
       <div class="board__toolbar-left">
-        <el-button class="board__back" @click="$router.push(`/projects/${projectId}`)" text>
+        <el-button class="board__back" aria-label="返回项目概览" @click="$router.push(`/projects/${projectId}`)" text>
           <el-icon><ArrowLeft /></el-icon>
         </el-button>
         <div class="board__project-info">
@@ -116,6 +116,19 @@
           <el-icon><WarningFilled /></el-icon> 缺陷
           <span class="board__tab-count">{{ bugTotal }}</span>
         </button>
+        <el-dropdown v-if="showTasks && orderedColumns.length > 1" trigger="click" @command="jumpColumn">
+          <button type="button" class="board__tab">跳到列 <el-icon><ArrowDown /></el-icon></button>
+          <template #dropdown>
+            <el-dropdown-menu>
+              <el-dropdown-item v-for="col in orderedColumns" :key="col.id" :command="col.id">
+                {{ col.name }} · {{ filteredIssues(col).length }}
+              </el-dropdown-item>
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown>
+        <button v-if="showTasks" type="button" class="board__tab add-stage" data-test="column-add" @click="openColumnCreate">
+          <el-icon><Plus /></el-icon>新建列
+        </button>
         <div v-if="showTasks" class="board__type-filters">
           <button
             v-for="t in typeFilters"
@@ -130,11 +143,11 @@
       </div>
 
       <!-- 故事 & 任务 区域 -->
-      <div v-show="kanbanTab === 'tasks'" class="board__section">
+      <div v-show="kanbanTab === 'tasks'" ref="taskSection" class="board__section">
         <!--
           列顺序（v2.22.17）：整块列容器交给 vuedraggable，把手只认 `.board__column-header--draggable`。
           为什么把手放列头、而不是给列里每张卡留位置：卡片自己已经有一个 draggable（group=tasks），
-          两者靠 handle 区分手势，互不抢。`#footer` 专门留给「+ 新建列」，否则它会被当成一列参与排序。
+          两者靠 handle 区分手势，互不抢。
 
           触屏（v2.22.22）：列头就是把手，而 `.board__columns` 是 overflow-x: auto —— 手指按在列头上
           一横划，SortableJS 会立刻接管手势（实测：10 次 touchmove 全程带着 `.sortable-chosen`），
@@ -158,6 +171,7 @@
           <template #item="{ element: col, index: idx }">
           <div
             :key="'task-' + col.id"
+            :data-stage="col.id" tabindex="-1" :aria-label="col.name"
             :class="['board__column', { 'column-drop-target': dragOverColumnId === String(col.id) }]"
           >
             <div
@@ -282,13 +296,6 @@
           </div>
           </template>
 
-          <template #footer>
-            <!-- 新建列（v2.22.16）：以前只能去工作流设计器里"长"出一列，看板本身加不了 -->
-            <button type="button" class="board__column-add" data-test="column-add" @click="openColumnCreate">
-              <el-icon :size="16"><Plus /></el-icon>
-              <span>新建列</span>
-            </button>
-          </template>
         </draggable>
       </div>
 
@@ -630,6 +637,12 @@ const taskColumns = computed(() =>
 // 拖动改的是这一份本地副本；落库成功后 fetchBoard 会把它重新覆盖成库里的顺序。
 // 为什么不直接让 draggable 操作 columns：taskColumns 是 computed（还要过滤掉 BUG），
 // 而 computed 是只读的，vuedraggable 需要能就地挪元素。
+const taskSection = ref<HTMLElement>()
+function jumpColumn(id: number) {
+  const column = taskSection.value?.querySelector<HTMLElement>(`[data-stage="${id}"]`)
+  column?.scrollIntoView({ block: 'nearest', inline: 'center' })
+  column?.focus({ preventScroll: true })
+}
 const orderedColumns = ref<any[]>([])
 watch(taskColumns, (v: any[]) => { orderedColumns.value = v }, { immediate: true })
 
@@ -1320,7 +1333,7 @@ onMounted(async () => {
   }
 
   &__column {
-    flex: 1 0 max(276px, calc((100% - 36px) / 4));
+    flex: 1 0 max(236px, calc((100% - 36px) / 4));
     max-width: 400px;
     background: var(--bg-column);
     border: 1px solid var(--border-color);
@@ -1384,26 +1397,6 @@ onMounted(async () => {
     font-variant-numeric: tabular-nums;
     border-radius: 8px; border: 1px solid var(--border-color);
   }
-  /* 新建列：和列同宽同高，虚线框，一眼看出"这里能加一列" */
-  &__column-add {
-    flex: 0 0 132px;
-    min-height: 96px;
-    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
-    border: 1px dashed var(--border-color);
-    border-radius: 11px;
-    background: transparent;
-    color: var(--text-secondary);
-    font-size: 13px; font-weight: 600;
-    cursor: pointer; transition: all 0.15s;
-
-    &:hover {
-      border-color: var(--color-primary);
-      color: var(--color-primary);
-      background: var(--bg-hover);
-    }
-    &:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
-  }
-
   /* 列顺序按钮：28px 是控件探针的点击目标下限，别为了好看压到 22
      （v2.22.19 第一版写的 22px 就是被 `e2e/probe-ui.mjs --gate` 的"过矮"拦下来的） */
   &__column-move {
@@ -1707,5 +1700,22 @@ onMounted(async () => {
 
 .column-settings-dialog .column-settings__note {
   font-size: 12px; line-height: 1.7; color: var(--text-muted);
+}
+
+.board__kanban { container-type:inline-size }
+.board__column:focus { outline:2px solid var(--el-color-primary); outline-offset:-2px }
+.board .add-stage { border-style:dashed; color:var(--el-color-primary) }
+.board__columns { scrollbar-width:thin; scrollbar-color:var(--el-color-primary-light-5) transparent }
+@container (min-width: 732px) and (max-width: 979px) {
+  .board__columns:not(.board__columns--bugs) .board__column { flex-basis:calc((100% - 24px) / 3) }
+  .board__column-body { padding-inline:8px }
+}
+@container (min-width: 484px) and (max-width: 731px) {
+  .board__columns:not(.board__columns--bugs) .board__column { flex-basis:calc((100% - 12px) / 2) }
+}
+@container (max-width: 483px) {
+  .board__kanban-tabs { flex-wrap:wrap }
+  .board__type-filters { margin-left:0 }
+  .board__columns:not(.board__columns--bugs) .board__column { flex-basis:max(236px, 90%) }
 }
 </style>

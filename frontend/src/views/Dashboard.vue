@@ -29,7 +29,7 @@
         <RippleButton variant="primary" @click="$router.push('/projects')">
           进入项目
         </RippleButton>
-        <RippleButton variant="default" @click="$router.push('/teams')">
+        <RippleButton variant="default" @click="$router.push('/teams?action=create')">
           创建团队
         </RippleButton>
         <!--
@@ -153,11 +153,12 @@
       <!-- 有数据：三件最该做的事 -->
       <div v-else class="dash-next__list">
         <button
-          v-for="item in nextUps"
+          v-for="(item,index) in nextUps"
           :key="item.key"
           class="dash-next__item"
           @click="item.action()"
         >
+          <span class="rank" aria-hidden="true">0{{ index + 1 }}</span>
           <el-tag :type="item.tagType" size="small" effect="light">{{ item.tag }}</el-tag>
           <span class="dash-next__item-title">{{ item.title }}</span>
           <span class="dash-next__item-meta">{{ item.meta }}</span>
@@ -560,7 +561,7 @@ import { approveIssueChangeRequest, rejectIssueChangeRequest, approveIssueReview
 import { PRIORITY_LABEL } from '@/utils/constants'
 import {
   Grid,
-  Tickets, Calendar, Finished, Clock,
+  Tickets, Calendar, Finished, Clock, Reading,
   Plus,
   DataAnalysis,
   Document,
@@ -768,6 +769,7 @@ const quickActions = computed(() => {
       hint: pid ? `打开「${quickProjectName.value}」的报告列表` : noProjectHint,
     },
     { label: '团队管理', icon: UserFilled, route: '/teams', hint: '' },
+    { label: '知识库', icon: Reading, route: '/knowledge', hint: '我的文档与项目知识库' },
   ]
 })
 
@@ -825,31 +827,34 @@ const nextUps = computed(() => {
     })
   }
 
-  const overdue = (workbench.value?.overdue || [])[0]
+  // 同一张卡既可能已逾期又正在处理，优先保留能直达审批或验收的入口。
+  const reserved = new Set([rejected?.issueId, pending?.issueId])
+  const overdue = workbench.value?.overdue?.find(task => !reserved.has(task.id))
+  if (overdue) reserved.add(overdue.id)
   if (overdue) {
     items.push({
       key: `overdue-${overdue.id}`,
       tag: '已逾期',
       tagType: 'danger',
       title: `${overdue.issueKey || ''} ${overdue.title || ''}`.trim(),
-      meta: overdue.dueDate ? `截止 ${overdue.dueDate}，已经过了` : '已经过了计划截止时间',
+      meta: overdue.dueDate ? `截止 ${overdue.dueDate}` : '已经过了计划截止时间',
       action: () => openTask(overdue),
     })
   }
 
-  const doing = tasks.value.find((task) => task.status === 'IN_PROGRESS')
+  const doing = tasks.value.find((task) => task.status === 'IN_PROGRESS' && !reserved.has(task.id))
   if (doing) {
     items.push({
       key: `doing-${doing.id}`,
       tag: '进行中',
       tagType: 'primary',
       title: `${doing.issueKey || ''} ${doing.title || ''}`.trim(),
-      meta: '接着往下做（进行中的任务会自动计时）',
+      meta: '继续工作，自动计时',
       action: () => openTask(doing),
     })
   }
 
-  const todo = tasks.value.find((task) => task.status === 'TODO')
+  const todo = tasks.value.find((task) => task.status === 'TODO' && !reserved.has(task.id))
   if (todo && items.length < 3) {
     items.push({
       key: `todo-${todo.id}`,
@@ -867,7 +872,7 @@ const nextUps = computed(() => {
 const nextUpHint = computed(() => {
   if (workbenchLoading.value) return '正在整理你今天该做的事…'
   if (!hasProjects.value) return '第一次用：三步就能跑起来'
-  return nextUps.value.length ? '按"卡住别人 → 卡住自己 → 快到期"排的序' : '当前没有卡在你这儿的事'
+  return nextUps.value.length ? '优先处理被打回、待审批和逾期的工作' : '当前没有卡在你这儿的事'
 })
 const taskTabs = computed(() => [
   { label: '全部', value: 'all' as const, count: tasks.value.length },

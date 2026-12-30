@@ -1,5 +1,7 @@
 # Mimo 端到端用例（核心链路）
 
+运行 `node e2e/directory-navigation.mjs` 前指定 MIMO_TEST_BASE 和 MIMO_BOARD_PATH（如 /projects/24/board）。使用有工作台推荐、至少三列看板和账号管理权限的演示管理员。支持 PLAYWRIGHT_MODULE、PLAYWRIGHT_BROWSERS_PATH 和 SHOTS。账号访问异常、空数据和交接候选使用模拟响应，交接停在取消确认，团队及列只打开创建弹窗。
+
 ## 工作项恢复回归（v2.22.50）
 
 在一次性演示库上先加载 seed-demo.sql 并设置 MIMO_API，再运行 `node e2e/seed-fresh-db.mjs` 预置团队 1、项目 1 和看板示例卡。启动前后端，执行 `node e2e/run-all.mjs --probes --only issue-recovery`。非默认端口请设置 `MIMO_API` 为带 `/api` 的接口地址，另用 `--base` 指定网页地址。
