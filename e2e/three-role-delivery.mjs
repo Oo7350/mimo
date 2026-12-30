@@ -62,10 +62,22 @@ async function open(user,tab) {
   page.on('pageerror',err=>errors.push(err.message))
   page.on('console',m=>{ if(m.type()==='error') errors.push(m.text()) })
   await page.addInitScript(token=>{
+    // Track only the project subscription, never the STOMP authentication frame.
+    window.boardSubscriptions = 0
+    window.WebSocket = class extends WebSocket {
+      send(frame) {
+        super.send(frame)
+        if (this.url.includes('/api/ws/') && typeof frame === 'string' && frame.includes('SUBSCRIBE') && frame.includes('/topic/board/')) {
+          window.boardSubscriptions++
+          window.boardSocket = this
+        }
+      }
+    }
     localStorage.setItem('token',token)
     for(const topic of ['welcome','board','collab']) sessionStorage.setItem('mimo_tour_session_'+topic,'1')
   },user.token)
   await page.goto(url+'&tab='+tab)
+  await page.waitForFunction(()=>window.boardSubscriptions > 0)
   return page
 }
 async function shot(page,name) {
@@ -82,10 +94,28 @@ async function decide(page,selector,button,note,path) {
 }
 try {
   const manager = await open(owner,'governance')
+  const developer = await open(dev,'basic')
+  const reviewer = await open(qa,'reviews')
+  const input = page => page.locator('.issue-dialog input[type=text]').first()
+  await input(developer).fill('未提交草稿')
+  await reviewer.locator('.review-panel__header').waitFor()
+  await developer.evaluate(()=>window.boardSocket.close())
   await decide(manager,'.request-card__actions','通过','保留中文列名',approvePath)
   assert.equal((await getCard()).title,title)
+  await developer.waitForFunction(()=>window.boardSubscriptions === 2)
   console.log('PASS owner approved change')
-  const developer = await open(dev,'reviews')
+  await reviewer.getByRole('tab',{name:'基本信息',exact:true}).click()
+  await reviewer.waitForFunction(t=>Array.from(document.querySelectorAll('.issue-dialog input')).some(i=>i.value===t),title)
+  await reviewer.getByRole('tab',{name:'验收',exact:true}).click()
+  await developer.getByText(/已保留你正在编辑的字段/).waitFor()
+  assert.equal(await input(developer).inputValue(),'未提交草稿')
+  await developer.getByRole('tab',{name:'版本与变更',exact:true}).click()
+  await developer.locator('.request-card').filter({hasText:'已通过'}).first().waitFor()
+  await developer.getByRole('tab',{name:'基本信息',exact:true}).click()
+  await shot(developer,'draft')
+  await input(developer).fill(title)
+  await developer.getByRole('tab',{name:'验收',exact:true}).click()
+  console.log('PASS live approval preserved unsaved title')
   const panel = developer.locator('.review-panel')
   const submit = async retry => {
     await click(developer.locator('.issue-dialog'),retry?'重新提交验收':'提交验收')
@@ -107,24 +137,22 @@ try {
   assert.equal(first.roundNo,1)
   const reviewPath = id => '/issue-reviews/'+id
   await request(dev,'PUT',reviewPath(first.id)+'/approve',{note:'不能自验'},403)
-  const reviewer = await open(qa,'reviews')
+  await reviewer.getByText('第 1 轮验收',{exact:true}).waitFor()
   await decide(reviewer,'.review-card__actions','打回','请补充中文测试',reviewPath(first.id)+'/reject')
   assert.equal((await getCard()).status,'IN_PROGRESS')
   await request(dev,'PUT','/issues',{id:card.id,status:'DONE'},409)
   await panel.getByText('第 1 轮验收',{exact:true}).waitFor()
   assert.equal(await developer.getByText('去验收处理',{exact:true}).count(),0)
-  await click(panel,'刷新验收记录')
   await developer.getByText('验收意见：请补充中文测试',{exact:true}).waitFor()
   await shot(developer,'rejected')
   const second = await submit(true)
   assert.equal(second.roundNo,2)
-  await click(reviewer.locator('.review-panel'),'刷新验收记录')
+  await reviewer.getByText('第 2 轮验收',{exact:true}).waitFor()
   await decide(reviewer,'.review-card__actions','通过','中文导出通过',reviewPath(second.id)+'/approve')
   const history = await request(owner,'GET',issue+'/reviews')
   assert.deepEqual(history.sort((a,b)=>a.roundNo-b.roundNo).map(r=>[r.status,r.submitterId,r.reviewerId]),
     ['REJECTED','APPROVED'].map(state=>[state,dev.userInfo.id,qa.userInfo.id]))
   console.log('PASS independent reviewer rejection, retry and approval')
-  await click(panel,'刷新验收记录')
   await click(developer.locator('.next-step'),'标记完成')
   await developer.getByText('已标记完成',{exact:true}).waitFor()
   const result = await getCard()
@@ -132,6 +160,7 @@ try {
   assert.equal(result.columnId,done.id)
   await developer.locator('.next-step__title').getByText('已完成',{exact:true}).waitFor()
   await developer.getByText('第 2 轮验收',{exact:true}).waitFor()
+  await reviewer.locator('.next-step__title').getByText('已完成',{exact:true}).waitFor()
   await shot(developer,'done')
   await request(owner,'PUT','/sprints/'+sprintId+'/complete',{})
   for (const type of ['DAILY','WEEKLY']) {

@@ -423,6 +423,7 @@
     />
 
     <IssueDetailDialog
+      ref="editDialog"
       v-model:visible="showEditIssue"
       :project-id="projectId"
       :team-id="teamId"
@@ -514,7 +515,7 @@
 import { abortTourOnNavigate } from '@/composables/useTour'
 import { wasReported } from '@/api/request'
 
-import { ref, computed, onMounted, watch } from "vue"
+import { ref, computed, onMounted, onUnmounted, watch } from "vue"
 import { useRoute, useRouter } from "vue-router"
 import { useUserStore } from "@/store/user"
 
@@ -726,7 +727,17 @@ function typeLabel(type: string): string {
   return typeFilters.find((t) => t.value === type)?.label || type
 }
 
-const { subscribe: wsSubscribe } = useWebSocket()
+const { subscribe: wsSubscribe, connected } = useWebSocket()
+const editDialog = ref<InstanceType<typeof IssueDetailDialog> | null>(null)
+let refreshTimer: ReturnType<typeof setTimeout> | undefined
+watch(connected, online => {
+  if (!online) return
+  if (boardReady.value) {
+    void fetchBoard()
+    if (showEditIssue.value) editDialog.value?.syncRemote('RECONNECTED')
+  }
+})
+onUnmounted(() => clearTimeout(refreshTimer))
 
 const assigneeOptions = computed(() => {
   const names = new Set<string>()
@@ -1119,9 +1130,42 @@ async function quickComplete(issue: any, restoreOnCancel = false) {
   }
 }
 
+// A card update does not invalidate project metadata or the reports list.
+let lastSync = 0
+let syncPending = false
+async function refreshIssues() {
+  syncPending = true
+  const request = ++lastSync
+  const initial = boardRequest
+  try {
+    const response = await getBoard(projectId)
+    if (request !== lastSync || initial !== boardRequest) return
+    columns.value = response.data?.columns || []
+    if (swimlaneMode.value) sortColumnsByLane()
+  } catch (error) {
+    if (request === lastSync && initial === boardRequest) boardFailed.value = true
+    if (!wasReported(error)) throw error
+  } finally {
+    if (request === lastSync) syncPending = false
+  }
+}
+
 function handleBoardSync(event: any) {
-  if (!event || !event.type) return
+  if (!event?.type || event.projectId !== projectId) return
+  if (event.type === 'ISSUE_CREATED' || event.type === 'ISSUE_MOVED' || event.type === 'ISSUE_DELETED') {
+    // If a previous snapshot is still in flight, prevent it from undoing this event.
+    if (syncPending) {
+      lastSync++
+      clearTimeout(refreshTimer)
+      refreshTimer = setTimeout(() => void refreshIssues(), 150)
+    }
+  }
+  if (showEditIssue.value && event.issueId === editingIssueId.value) editDialog.value?.syncRemote(event.type)
   switch (event.type) {
+    case "ISSUE_UPDATED":
+      clearTimeout(refreshTimer)
+      refreshTimer = setTimeout(() => void refreshIssues(), 150)
+      break
     case "ISSUE_MOVED": {
       let movedIssue: any = null
       for (const col of columns.value) {
@@ -1151,7 +1195,7 @@ function handleBoardSync(event: any) {
     case "ISSUE_CREATED": {
       if (event.issue) {
         const col = columns.value.find((c: any) => c.id === event.issue.columnId)
-        if (col) col.issues?.push(event.issue)
+        if (col && !col.issues?.some((i: any) => i.id === event.issueId)) col.issues?.push(event.issue)
       }
       break
     }
@@ -1188,9 +1232,9 @@ function checkDeeplink() {
 }
 
 onMounted(async () => {
+  wsSubscribe(`/topic/board/${projectId}`, handleBoardSync)
   await fetchBoard()
   checkDeeplink()
-  wsSubscribe(`/topic/board/${projectId}`, handleBoardSync)
 })
 </script>
 

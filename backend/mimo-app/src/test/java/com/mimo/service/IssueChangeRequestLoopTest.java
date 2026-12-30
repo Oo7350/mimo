@@ -63,7 +63,7 @@ class IssueChangeRequestLoopTest {
         service = new IssueChangeRequestService(issueChangeRequestMapper, projectAccessService, issueMapper,
                 projectMapper, userMapper, activityLogMapper, activityLogService, notificationService,
                 issueVersionService, issueService, teamService, issueImpactService, objectMapper,
-                accessControlService, changeRequestCleanupService);
+                accessControlService, changeRequestCleanupService, org.mockito.Mockito.mock(WebSocketService.class));
     }
 
     private Issue issue() {

@@ -373,6 +373,7 @@ defineExpose({
     else ElMessage.info(submitBlocker.value || '正在核对验收权限，请查看验收页签')
   },
   reload: load,
+  syncIssue: (snapshot: any) => { if (snapshot.id === props.issueId) issue.value = snapshot },
   mayDecide,
   canSubmit,
 })

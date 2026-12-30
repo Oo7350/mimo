@@ -459,12 +459,21 @@ async function applyResubmitFromRoute() {
   await openResubmit(id)
 }
 
-async function load() {
+let requestSeq = 0
+let deferred = false
+async function load(background = false) {
+  const seq = ++requestSeq
+  const id = props.issueId
   if (!props.issueId) return
   const [versionRes, changeRes] = await Promise.all([
     listIssueVersions(props.issueId),
     listIssueChangeRequests(props.issueId),
   ])
+  if (seq !== requestSeq || id !== props.issueId) return
+  if (background && changeDialogVisible.value) {
+    deferred = true
+    return
+  }
   versions.value = versionRes.data || []
   changeRequests.value = changeRes.data || []
   if (versions.value.length > 1) {
@@ -535,7 +544,13 @@ async function openResubmit(requestId: number) {
 }
 
 const hasPending = computed(() => changeRequests.value.some(item => item.status === 'PENDING'))
-defineExpose({ hasPending, openChangeDialog })
+watch(changeDialogVisible, open => {
+  if (!open && deferred) {
+    deferred = false
+    if (!submitting.value) void load()
+  }
+})
+defineExpose({ hasPending, openChangeDialog, sync: () => load(true) })
 
 function openChangeDialog() {
   if (!latestVersion.value || hasPending.value) return

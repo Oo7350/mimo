@@ -328,6 +328,8 @@ public class IssueService {
         boolean completed = !"DONE".equals(oldStatus) && "DONE".equals(issue.getStatus());
         issueVersionService.recordCurrent(issue, operatorId, completed ? "COMPLETED" : versionSource, changeSummary);
 
+        webSocketService.issueChanged(issue.getProjectId(), issue.getId(), "ISSUE_UPDATED");
+
         // Notifications
         if (operatorId != null) {
             User operator = userMapper.selectById(operatorId);
@@ -641,6 +643,7 @@ public class IssueService {
         validateBugTransition(issue.getBugStatus(), request.getBugStatus());
         issue.setBugStatus(request.getBugStatus());
         issueMapper.updateById(issue);
+        webSocketService.issueChanged(issue.getProjectId(), issue.getId(), "ISSUE_UPDATED");
         RowCaches.invalidateAll(); // 行缓存：写完就清，别让同一请求里的读拿到旧行
     }
 
@@ -672,6 +675,7 @@ public class IssueService {
         issueMapper.updateById(issue);
         RowCaches.invalidateAll(); // 行缓存：写完就清，别让同一请求里的读拿到旧行
         issueVersionService.recordCurrent(issue, issue.getReporterId(), "ACCEPTANCE_CRITERIA", "添加验收标准");
+        webSocketService.issueChanged(issue.getProjectId(), issue.getId(), "ISSUE_UPDATED");
         return list;
     }
 
@@ -694,6 +698,7 @@ public class IssueService {
         issueMapper.updateById(issue);
         RowCaches.invalidateAll(); // 行缓存：写完就清，别让同一请求里的读拿到旧行
         issueVersionService.recordCurrent(issue, issue.getReporterId(), "ACCEPTANCE_CRITERIA", "更新验收标准");
+        webSocketService.issueChanged(issue.getProjectId(), issue.getId(), "ISSUE_UPDATED");
         return list;
     }
 
@@ -710,6 +715,7 @@ public class IssueService {
         issueMapper.updateById(issue);
         RowCaches.invalidateAll(); // 行缓存：写完就清，别让同一请求里的读拿到旧行
         issueVersionService.recordCurrent(issue, issue.getReporterId(), "ACCEPTANCE_CRITERIA", "删除验收标准");
+        webSocketService.issueChanged(issue.getProjectId(), issue.getId(), "ISSUE_UPDATED");
         return list;
     }
 

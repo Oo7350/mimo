@@ -70,6 +70,7 @@ public class IssueChangeRequestService {
     private final AccessControlService accessControlService;
     /** v2.22.43：作废与离职联动（同一份"谁该管"的判定，避免两处各写一遍） */
     private final ChangeRequestCleanupService changeRequestCleanupService;
+    private final WebSocketService webSocketService;
 
     @Transactional
     public ChangeRequestVO submit(Long issueId, CreateChangeRequest request, Long applicantId) {
@@ -118,6 +119,7 @@ public class IssueChangeRequestService {
         // v2.22.43：提交之后必须有人知道。
         // 以前这里什么都不发 —— 审批人只有主动去「审批」页才看得到，而申请人以为"提交了就有人在管"。
         notifyReviewers(issue, entity, applicantId);
+        webSocketService.issueChanged(issue.getProjectId(), issue.getId(), "CHANGE_UPDATED");
         return toVO(entity, issue, applicantId);
     }
 
@@ -324,6 +326,7 @@ public class IssueChangeRequestService {
         writeActivity(issue, reviewerId, "CHANGE_REJECTED",
                 "驳回了 " + issue.getIssueKey() + " 的变更申请: " + note);
         notifyApplicant(request, issue, false, note);
+        webSocketService.issueChanged(issue.getProjectId(), issue.getId(), "CHANGE_UPDATED");
         return toVO(request, issue, reviewerId);
     }
 
@@ -337,6 +340,8 @@ public class IssueChangeRequestService {
         request.setReviewNote("申请人主动撤回");
         request.setReviewedAt(LocalDateTime.now());
         issueChangeRequestMapper.updateById(request);
+        Issue issue = issueMapper.selectById(request.getIssueId());
+        if (issue != null) webSocketService.issueChanged(issue.getProjectId(), issue.getId(), "CHANGE_UPDATED");
     }
 
     /**
@@ -367,6 +372,7 @@ public class IssueChangeRequestService {
                     "只有系统管理员、项目负责人或团队管理员能作废别人的变更申请");
         }
         changeRequestCleanupService.markVoided(request, issue, reason.trim(), operatorId, "MANUAL");
+        webSocketService.issueChanged(issue.getProjectId(), issue.getId(), "CHANGE_UPDATED");
         return toVO(request, issue, operatorId);
     }
 

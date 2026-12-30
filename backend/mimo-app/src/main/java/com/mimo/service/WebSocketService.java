@@ -5,6 +5,8 @@ import com.mimo.dto.ChatMessageDTO.ChatEvent;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 /**
  * 实时消息出口。
@@ -26,8 +28,29 @@ public class WebSocketService {
     }
 
     public void sendBoardUpdate(Long projectId, BoardSyncEvent event) {
-        realtimeBridge.broadcast("/topic/board/" + projectId, event);
-        log.debug("WebSocket board update sent to project {}: {}", projectId, event.getType());
+        // Subscribers read the committed snapshot. A rolled-back edit must never reach them.
+        if (TransactionSynchronizationManager.isSynchronizationActive()
+                && TransactionSynchronizationManager.isActualTransactionActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override public void afterCommit() { publishBoard(projectId, event); }
+            });
+        } else {
+            publishBoard(projectId, event);
+        }
+    }
+
+    public void issueChanged(Long projectId, Long issueId, String type) {
+        BoardSyncEvent event = BoardSyncEvent.updated(projectId, issueId);
+        event.setType(type);
+        sendBoardUpdate(projectId, event);
+    }
+
+    private void publishBoard(Long projectId, BoardSyncEvent event) {
+        try {
+            realtimeBridge.broadcast("/topic/board/" + projectId, event);
+        } catch (RuntimeException ex) {
+            log.warn("Board broadcast failed for project {}, issue {}", projectId, event.getIssueId(), ex);
+        }
     }
 
     /**

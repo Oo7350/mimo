@@ -41,6 +41,7 @@ export default defineConfig({
     proxy: {
       "/api": {
         target: "http://localhost:8080",
+        ws: true,
         changeOrigin: true,
         // SSE 需要禁用缓冲和压缩
         configure: (proxy) => {

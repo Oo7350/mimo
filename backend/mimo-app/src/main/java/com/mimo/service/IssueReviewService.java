@@ -88,6 +88,7 @@ public class IssueReviewService {
 
         writeActivity(issue, submitterId, "REVIEW_SUBMIT", "提交了任务验收 r" + roundNo);
         refreshDeliverySnapshot(issue);
+        webSocketService.issueChanged(issue.getProjectId(), issue.getId(), "REVIEW_UPDATED");
         notify(issue.getReporterId(), issue, "TASK_REVIEW_PENDING", "任务待验收",
                 issue.getIssueKey() + " 已提交验收，请及时处理");
         return toVO(review);
@@ -131,6 +132,7 @@ public class IssueReviewService {
 
         writeActivity(issue, reviewerId, "REVIEW_APPROVED", "通过了任务验收 r" + review.getRoundNo());
         refreshDeliverySnapshot(issue);
+        webSocketService.issueChanged(issue.getProjectId(), issue.getId(), "REVIEW_UPDATED");
         notify(review.getSubmitterId(), issue, "TASK_REVIEW_APPROVED", "任务验收通过",
                 issue.getIssueKey() + " 的验收已通过");
         return toVO(review);
@@ -151,6 +153,7 @@ public class IssueReviewService {
 
         writeActivity(issue, reviewerId, "REVIEW_REJECTED", "打回了任务验收 r" + review.getRoundNo());
         refreshDeliverySnapshot(issue);
+        webSocketService.issueChanged(issue.getProjectId(), issue.getId(), "REVIEW_UPDATED");
         notify(review.getSubmitterId(), issue, "TASK_REVIEW_REJECTED", "任务验收被打回",
                 issue.getIssueKey() + " 的验收被驳回：" + note);
         return toVO(review);

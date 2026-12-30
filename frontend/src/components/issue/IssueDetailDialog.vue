@@ -76,6 +76,13 @@
       </div>
     </el-alert>
 
+    <el-alert v-if="syncError" type="error" :closable="false">
+      协作更新读取失败，已保留当前内容。
+      <el-button link type="primary" @click="syncRemote('RECONNECTED')">重试同步</el-button>
+    </el-alert>
+    <el-alert v-else-if="remoteDraft && changedKeys.length" type="warning" :closable="false">
+      其他成员更新了工作项。已保留你正在编辑的字段，提交前请核对版本与变更。
+    </el-alert>
     <el-alert v-if="isEdit && detailFailed" type="error" :closable="false">
       工作项加载失败 <el-button type="primary" link @click="openDetail">重新加载</el-button>
     </el-alert>
@@ -385,7 +392,7 @@
 <script setup lang="ts">
 import { wasReported } from '@/api/request'
 
-import { ref, reactive, watch, computed, nextTick } from "vue"
+import { ref, reactive, watch, computed, nextTick, onUnmounted } from "vue"
 import { chooseCompletionColumn } from "@/utils/completion"
 import { useRouter } from "vue-router"
 import { createIssue, getIssueById, updateIssue, deleteIssue, claimIssue, addAcceptanceCriteria, updateAcceptanceCriteria, deleteAcceptanceCriteria } from "@/api/issue"
@@ -728,13 +735,58 @@ const titleInput = ref<{ focus: () => void }>()
 const expandedCreate = ref(false)
 const compactTask = computed(() => !isEdit.value && form.type === 'TASK' && !expandedCreate.value)
 const loadedStatus = ref("")
-let loaded: Record<string, any> = {}
-async function loadIssue() {
+const loaded = reactive<Record<string, any>>({})
+let issueRequest = 0
+const remoteDraft = ref(false)
+const syncError = ref(false)
+let syncTimer: ReturnType<typeof setTimeout> | undefined
+const pendingSync = new Set<string>()
+function clearSync() {
+  clearTimeout(syncTimer)
+  pendingSync.clear()
+  remoteDraft.value = syncError.value = false
+}
+onUnmounted(clearSync)
+function syncRemote(type: string) {
+  if (!props.visible || !isEdit.value || !props.issueId) return
+  if (type === 'ISSUE_DELETED') {
+    clearSync()
+    ElMessage.warning('此工作项已被移到回收站')
+    return
+  }
+  pendingSync.add(type)
+  clearTimeout(syncTimer)
+  syncTimer = setTimeout(async () => {
+    const session = detailSession
+    const all = pendingSync.has('RECONNECTED')
+    const issue = all || pendingSync.has('ISSUE_UPDATED') || pendingSync.has('ISSUE_MOVED')
+    const review = all || pendingSync.has('REVIEW_UPDATED')
+    const versions = issue || pendingSync.has('CHANGE_UPDATED')
+    pendingSync.clear()
+    try {
+      await Promise.all([
+        issue && loadIssue(true),
+        review && reviewPanelRef.value?.reload(),
+        versions && versionPanelRef.value?.sync(),
+      ])
+      if (session === detailSession && all) syncError.value = false
+    } catch {
+      if (session === detailSession) syncError.value = true
+    }
+  }, 120)
+}
+defineExpose({ syncRemote })
+
+async function loadIssue(preserveDraft = false) {
   if (!props.issueId) return
   const id = props.issueId
   const session = detailSession
+  const seq = ++issueRequest
   const res = await getIssueById(id)
-  if (session !== detailSession || id !== props.issueId) return
+  if (seq !== issueRequest || session !== detailSession || id !== props.issueId) return
+  // Capture edits after awaiting the network so keystrokes during refresh are included.
+  const keys = preserveDraft && form.id === id ? changedKeys.value : []
+  const draft = Object.fromEntries(keys.map(key => [key, form[key]]))
   const issue = res.data
   issueKey.value = issue.issueKey || ""
   Object.assign(form, {
@@ -767,7 +819,12 @@ async function loadIssue() {
     fixedVersion: issue.fixedVersion || "",
   })
   loadedStatus.value = issue.status
-  loaded = JSON.parse(JSON.stringify(buildPayload()))
+  const snapshot = JSON.parse(JSON.stringify(buildPayload()))
+  const changed = Object.keys(snapshot).some(key => JSON.stringify(snapshot[key]) !== JSON.stringify(loaded[key]))
+  Object.assign(loaded, snapshot)
+  Object.assign(form, draft)
+  remoteDraft.value = keys.length > 0 && (changed || remoteDraft.value)
+  if (preserveDraft) reviewPanelRef.value?.syncIssue(issue)
 }
 
 async function handleClaim() {
@@ -1011,6 +1068,7 @@ watch(() => props.visible, (v) => {
   createdId.value = undefined
   pendingFiles.value = []
   detailSession++
+  clearSync()
   if (v) {
     scheduleOpen.value = false
     attachments.value = []
