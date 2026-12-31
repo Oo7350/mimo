@@ -36,6 +36,7 @@ try {
   const fault=r=>r.fulfill({json:{code:500,message:'模拟连接失败'}})
   await page.route('**/api/notifications**',async r=>{
     const url=new URL(r.request().url()).pathname
+    if(url.endsWith('/risks')) return ok(r,[])
     if(url.endsWith('unread-count')) return ok(r,{count:notes.filter(n=>!n.isRead).length})
     if(url.endsWith('read-all')) {
       writes.push('all')

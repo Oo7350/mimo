@@ -1,5 +1,9 @@
 # Mimo 端到端用例（核心链路）
 
+## 交付风险提醒回归
+
+设置 MIMO_TEST_BASE 和 MIMO_STORY_PATH（如 /projects/24/board?issue=111），运行 `node e2e/delivery-reminders.mjs`。沿用交付风险回归的 Playwright、账号和截图配置。真实清单只读，提醒写请求全部由浏览器拦截。原消息、邮箱回归仍使用 `node e2e/inbox-notifications.mjs`。
+
 ## 项目交付风险回归
 
 设置 MIMO_TEST_BASE 为演示前端地址，MIMO_STORY_PATH 为 /projects/24/board?issue=111，运行 `node e2e/delivery-risks.mjs`。沿用全局搜索的账号、Playwright 和 SHOTS 配置。只读访问真实概览，有待验收记录时打开验收页签。模拟看板与迭代响应验证各项指标、前置链接、390 像素窄屏、加载失败重试与空数据。

@@ -7,6 +7,7 @@ import com.mimo.dto.NotificationDTO.*;
 import com.mimo.entity.Notification;
 import com.mimo.mapper.NotificationMapper;
 import com.mimo.service.NotificationService;
+import com.mimo.service.DeliveryReminderService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
@@ -25,9 +26,26 @@ public class NotificationController {
     private final NotificationService notificationService;
     private final NotificationMapper notificationMapper;
 
+    private final DeliveryReminderService reminders;
+
+    @GetMapping("/risks")
+    public Result<List<DeliveryReminderService.Entry>> risks(Authentication auth) {
+        return Result.success(reminders.list(getLongPrincipal(auth)));
+    }
+
+    @PostMapping("/risks/{id}/{kind}")
+    public Result<Boolean> remind(@PathVariable Long id, @PathVariable DeliveryReminderService.Kind kind,
+                                   @RequestParam Long recipientId, Authentication auth) {
+        return Result.success(reminders.remind(id, kind, getLongPrincipal(auth), recipientId));
+    }
+
     @PostMapping
     public Result<Void> create(@RequestBody Notification notification, Authentication auth) {
         Long userId = getLongPrincipal(auth);
+        if ("DELIVERY_TASK".equalsIgnoreCase(notification.getType())
+                || "TASK_REVIEW_NUDGE".equalsIgnoreCase(notification.getType())) {
+            throw new BusinessException(ResultCode.BAD_REQUEST, "请通过风险清单发送提醒");
+        }
         notification.setUserId(userId);
         if (notification.getIsRead() == null) {
             notification.setIsRead(0);

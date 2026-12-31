@@ -54,12 +54,16 @@
           </div>
           <div v-if="quiet" class="quiet-copy">本机已暂停审批弹窗，消息和未读数照常更新。</div>
           <nav class="notif-tabs" aria-label="消息视图">
-            <button type="button" v-for="tab in ['动态','待处理','逾期']" :key="tab"
-              :aria-pressed="section === tab" @click="section = tab">{{ tab }}</button>
+            <button type="button" v-for="tab in ['动态','待处理','逾期','风险']" :key="tab"
+              :aria-pressed="section === tab" @click="section = tab">
+              {{ tab }}<span v-if="tab === '风险' && riskCount" class="risk-total">{{ riskCount > 99 ? '99+' : riskCount }}</span>
+            </button>
           </nav>
-          <NotificationQueue v-if="section !== '动态'" :key="userStore.userInfo?.id"
+          <DeliveryQueue v-show="section === '风险'" :key="'risk-'+userStore.userInfo?.id"
+            :visible="section === '风险'" :revision="revision" @count="riskCount = $event" @open="openIssueNotice" />
+          <NotificationQueue v-if="section === '逾期' || section === '待处理'" :key="userStore.userInfo?.id"
             :overdue="section === '逾期'" :revision="revision" @open="openIssueNotice" />
-          <template v-else>
+          <template v-else-if="section === '动态'">
           <div class="notif-search">
             <el-input v-model="keyword" clearable placeholder="搜索已加载的消息" aria-label="搜索已加载的消息" />
             <el-button :aria-pressed="grouped" :type="grouped ? 'primary' : 'default'" @click="grouped = !grouped">按工作项合并</el-button>
@@ -207,6 +211,7 @@ import { usePermissionStore } from '@/store/permission'
 import { ElMessage, ElMessageBox, ElNotification } from 'element-plus'
 import { getMyProjects } from '@/api/project'
 import type { ProjectVO } from '@/types'
+import DeliveryQueue from './DeliveryQueue.vue'
 import NotificationQueue from './NotificationQueue.vue'
 import BreadcrumbNav from './BreadcrumbNav.vue'
 import AdminBadge from '@/components/common/AdminBadge.vue'
@@ -373,6 +378,7 @@ const activeMenu = computed(() => {
 
 const showNotifications = ref(false)
 
+const riskCount = ref(0)
 const section = ref('动态')
 const keyword = ref('')
 const grouped = ref(false)
@@ -428,7 +434,7 @@ function toggleSelection() {
 }
 watch(shownUnread, ids => { selected.value = selected.value.filter(id => ids.includes(id)) })
 watch(showNotifications, open => {
-  if (!open) selected.value = []
+  if (!open) { selected.value = []; riskCount.value = 0 }
 })
 watch(() => userStore.userInfo?.id, () => {
   showNotifications.value = false
@@ -961,7 +967,8 @@ watch(() => route.path, () => {
 .quiet-copy { background:var(--bg-subtle); padding:8px 16px; color:var(--text-secondary); font-size:12px; }
 .notif-tabs,.notif-search,.thread-toggle { display:flex; align-items:center; gap:8px; padding:0 14px; }
 .notif-tabs { border-bottom:1px solid var(--border-color); }
-.notif-tabs button { flex:1; padding:12px; border-bottom:2px solid transparent; font-weight:600; }
+.notif-tabs button { flex:1; padding:12px 0; white-space:nowrap; border-bottom:2px solid transparent; font-weight:600; }
+.risk-total { display:inline-block; margin-left:4px; padding:1px 5px; border-radius:8px; color:var(--el-color-warning-dark-2); background:var(--el-color-warning-light-9); font-size:11px }
 .notif-tabs button[aria-pressed=true] { color:var(--color-primary); border-color:currentColor; }
 .notif-search { padding-top:12px; }
 .thread-toggle { width:100%; justify-content:space-between; padding:11px 16px; background:var(--bg-page); }

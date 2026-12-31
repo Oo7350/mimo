@@ -19,3 +19,27 @@ export function markAllRead() {
 export function createNotification(data: { userId: number; type: string; title: string; content: string; relatedId?: number; relatedType?: string }) {
   return request.post("/notifications", data);
 }
+
+export interface ReminderItem {
+  id: number
+  kind: 'TASK' | 'REVIEW'
+  title: string
+  code: string
+  project: string
+  reason: string
+  recipientId: number | null
+  recipient: string | null
+  lastSent: string | null
+  canRemind: boolean
+  resolved: boolean
+}
+
+export function getDeliveryQueue() {
+  return request.get<ReminderItem[]>('/notifications/risks')
+}
+
+export function sendReminder(row: ReminderItem) {
+  return request.post<boolean>(`/notifications/risks/${row.id}/${row.kind}`, null, {
+    params: { recipientId: row.recipientId },
+  })
+}
