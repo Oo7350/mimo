@@ -1218,6 +1218,9 @@ function openIssue(issue: any) {
   showEditIssue.value = true
 }
 
+watch(() => route.query.create, flag => {
+  if (boardReady.value && flag === '1') showCreateIssue.value = true
+})
 function checkDeeplink() {
   if (route.query.create === '1') {
     showCreateIssue.value = true

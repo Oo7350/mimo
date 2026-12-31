@@ -1,5 +1,9 @@
 # Mimo 端到端用例（核心链路）
 
+## 全局搜索回归
+
+设置 MIMO_TEST_BASE 为演示前端地址，MIMO_STORY_PATH 为 /projects/24/board?issue=111，运行 `node e2e/command-palette.mjs`。需有 zhangsan、移动端改版项目与 DEMO4-11。沿用 Playwright 路径、管理员及 SHOTS 变量。脚本只打开创建表单，不提交。个人文档和延迟响应采用模拟数据，项目文档匹配依赖演示目录。
+
 ## 消息中心与跨会话同步
 
 沿用下方三账号测试的隔离前后端地址和 Playwright 配置，运行 `node e2e/notification-center.mjs`。脚本注册两个普通账号并保留测试项目，在桌面和手机尺寸分别登录同一开发人员，另开负责人的会话。使用真实接口验证建卡指派、评论、聚合搜索、已读与全部已读同步、逾期跳转、待验收变化。测试另创建一条仅发给当前测试账号的审批通知，对照两个浏览器的免打扰设置。

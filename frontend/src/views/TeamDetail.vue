@@ -399,7 +399,7 @@
 <script setup lang="ts">
 import { wasReported } from '@/api/request'
 
-import { ref, reactive, computed, nextTick, onMounted, onUnmounted } from "vue"
+import { ref, reactive, computed, watch, nextTick, onMounted, onUnmounted } from "vue"
 import { useRoute, useRouter } from "vue-router"
 import { getTeamById, getMembers, getTeamPresence, inviteMember, removeMember, getTeamRole, leaveTeam, transferOwner, setMemberAdmin, unsetMemberAdmin } from "@/api/team"
 import { getProjectsByTeam, createProject, deleteProject } from "@/api/project"
@@ -429,6 +429,12 @@ const teamFailed = ref(false)
 const memberBusy = ref(false)
 const memberQuery = ref('')
 const memberScope = ref('all')
+watch(() => route.query.member, name => {
+  if (typeof name !== 'string') return
+  memberQuery.value = name
+  memberScope.value = 'all'
+  nextTick(() => memberSection.value?.scrollIntoView({block:'nearest'}))
+}, { immediate:true })
 const visibleMembers = computed(() => {
   const term = memberQuery.value.trim().toLowerCase()
   return members.value.filter(m => {

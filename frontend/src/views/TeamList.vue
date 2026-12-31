@@ -100,7 +100,7 @@
 
 <script setup lang="ts">
 import { wasReported } from "@/api/request"
-import { ref, reactive, onMounted } from "vue"
+import { ref, reactive, watch, onMounted } from "vue"
 import { useUserStore } from "@/store/user"
 import { useRoute, useRouter } from "vue-router"
 import { createTeam, getMyTeams, deleteTeam } from "@/api/team"
@@ -181,15 +181,15 @@ async function handleDelete(team: TeamVO) {
   }
 }
 
-onMounted(() => {
-  if (continueProject.value || route.query.action === 'create') {
+watch(() => route.query.action, action => {
+  if (action === 'project' || action === 'create') {
     showCreateDialog.value = true
     const query = { ...route.query }
     delete query.action
     void router.replace({ query })
   }
-  void fetchTeams()
-})
+}, {immediate:true})
+onMounted(fetchTeams)
 </script>
 
 <style scoped lang="scss">

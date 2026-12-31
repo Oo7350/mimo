@@ -77,7 +77,7 @@
 </template>
 <script setup lang="ts">
 import {ref,computed,onMounted,watch,onBeforeUnmount} from 'vue'
-import {onBeforeRouteLeave} from 'vue-router'
+import {onBeforeRouteLeave,onBeforeRouteUpdate,useRoute,useRouter} from 'vue-router'
 import {ElMessage,ElMessageBox} from 'element-plus'
 import {Search,Plus,Collection,Document,ArrowRight} from '@element-plus/icons-vue'
 import {searchWiki} from '@/api/wiki'
@@ -202,7 +202,21 @@ async function canLeave(){
 }
 async function close(done:()=>void){if(await canLeave())done()}
 function unload(e:BeforeUnloadEvent){if(dirty.value){e.preventDefault();e.returnValue=true}}
+const route=useRoute(),router=useRouter()
 onBeforeRouteLeave(canLeave)
+onBeforeRouteUpdate((to,from)=>to.query.note!==from.query.note ? canLeave() : true)
+watch(()=>route.query.note,async value=>{
+  const id=Number(value)
+  if(!Number.isSafeInteger(id)||id<=0)return
+  await read(id)
+},{immediate:true})
+watch(visible,open=>{
+  if(!open && route.query.note) {
+    const query={...route.query}
+    delete query.note
+    void router.replace({query})
+  }
+})
 watch(section,()=>reading++)
 watch(trash,load)
 onMounted(()=>{load();loadProjects();window.addEventListener('beforeunload',unload)})
