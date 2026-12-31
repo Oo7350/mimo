@@ -366,7 +366,8 @@
       </el-form>
       <template #footer>
         <el-button :disabled="savingProject" @click="showCreateProject = false">取消</el-button>
-        <el-button type="primary" :loading="savingProject" :disabled="!team" @click="handleCreateProject">{{ needsApproval ? '提交申请' : '创建' }}</el-button>
+        <el-button v-if="!needsApproval" :disabled="savingProject || !team" @click="handleCreateProject(true)">创建并建卡</el-button>
+        <el-button type="primary" :loading="savingProject" :disabled="!team" @click="handleCreateProject()">{{ needsApproval ? '提交申请' : '创建' }}</el-button>
       </template>
     </el-dialog>
 
@@ -920,7 +921,8 @@ function suggestKey(name: string) {
   projectForm.key = base?.slice(0, 8).toUpperCase() || ''
 }
 
-async function handleCreateProject() {
+async function handleCreateProject(startCard = false) {
+  let createdProjectId: number | undefined
   if (savingProject.value || !team.value) return
   const name = projectForm.name.trim()
   const key = projectForm.key.trim().toUpperCase()
@@ -932,7 +934,8 @@ async function handleCreateProject() {
       if (!await requestApproval('PROJECT_CREATE', `创建项目: ${name}`, data)) return
     } else {
       try {
-        await createProject({ ...data, teamId })
+        const result = await createProject({ ...data, teamId })
+        createdProjectId = result.data?.id
       } catch (error: any) {
         // 权限变化后允许手动申请。服务异常时不能另发一份审批。
         if (error?.response?.status === 403 || error?.response?.data?.code === 403) approvalOnly.value = true
@@ -944,6 +947,10 @@ async function handleCreateProject() {
     projectForm.name = ""
     projectForm.key = ""
     keyEdited.value = false
+    if (startCard && createdProjectId) {
+      const failure = await router.push(`/projects/${createdProjectId}/board?create=1`)
+      if (!failure) return
+    }
     if (!needsApproval.value) await fetchData()
   } catch (error) {
     if (!wasReported(error)) ElMessage.error(showCreateProject.value ? '创建失败，请重试' : '项目列表刷新失败')

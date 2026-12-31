@@ -62,7 +62,7 @@
       报告列表加载失败 <el-button link @click="fetchReports">重新加载</el-button>
     </el-alert>
     <!-- 生成报告 Dialog -->
-    <el-dialog v-model="showGenerate" title="生成报告" width="400px">
+    <el-dialog v-model="showGenerate" title="生成报告" width="min(400px, 94vw)">
       <el-form label-position="top">
         <el-form-item label="类型">
           <el-select v-model="genType" style="width: 100%">
@@ -153,7 +153,7 @@ import { wasReported } from '@/api/request'
 
 import { ref, computed, onMounted, nextTick, onBeforeUnmount } from "vue";
 import { usePanelCharts } from "@/composables/usePanelCharts"
-import { useRoute } from "vue-router";
+import { useRoute, useRouter } from "vue-router";
 import { generateReport, getReports, submitReport, updateReport, getProjectStats } from "@/api/report";
 import { renderMarkdown } from "@/utils/markdown";
 import { ElMessage, ElMessageBox } from "element-plus";
@@ -163,6 +163,7 @@ import PageHeader from "@/components/common/PageHeader.vue";
 import ReportEvidenceDrawer from "@/components/report/ReportEvidenceDrawer.vue"
 const showEvidence = ref(false)
 const route = useRoute();
+const router = useRouter();
 const projectId = Number(route.params.id);
 const reports = ref<any[]>([]);
 const filterType = ref("");
@@ -298,7 +299,16 @@ async function exportPdfFromView() {
   }
 }
 
-onMounted(fetchReports);
+onMounted(() => {
+  void fetchReports()
+  if (route.query.draft !== '1') return
+  const now = new Date()
+  genDate.value = [now.getFullYear(), String(now.getMonth()+1).padStart(2,'0'), String(now.getDate()).padStart(2,'0')].join('-')
+  showGenerate.value = true
+  const query = { ...route.query }
+  delete query.draft
+  void router.replace({ query, hash:route.hash })
+})
 
 // Stats Tab
 const activeTab = ref("list");

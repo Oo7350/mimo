@@ -19,7 +19,7 @@
         <el-button @click="showCreateCalendarEvent = true">
           <el-icon><Calendar /></el-icon>新建日程
         </el-button>
-        <el-button id="create-task-btn" type="primary" @click="showCreateIssue = true">
+        <el-button id="create-task-btn" type="primary" @click="startIssue()">
           <el-icon><Plus /></el-icon>新建工作项
         </el-button>
         <el-dropdown @command="(cmd: string) => onExport(cmd as 'xlsx' | 'csv' | 'json')" style="margin-left: 8px">
@@ -101,7 +101,7 @@
                 <span>任务状态分布</span>
               </div>
               <div v-if="allIssues.length" ref="statusChartRef" class="ov-card__chart"></div>
-              <div v-else class="ov-card__empty">暂无工作项 <el-button link type="primary" @click="showCreateIssue = true">新建工作项</el-button></div>
+              <div v-else class="ov-card__empty">暂无工作项 <el-button link type="primary" @click="startIssue()">新建工作项</el-button></div>
             </div>
 
             <!-- 成员工作量 -->
@@ -261,6 +261,11 @@
                 </span>
               </template>
             </el-table-column>
+            <el-table-column label="分派" width="106" align="center">
+              <template #default="{ row }">
+                <el-button link type="primary" @click="startIssue(row.userId)">派发任务</el-button>
+              </template>
+            </el-table-column>
             <el-table-column label="加入时间" width="170">
               <template #default="{ row }">{{ row.joinedAt ? formatTime(row.joinedAt) : '—' }}</template>
             </el-table-column>
@@ -334,7 +339,8 @@
       :project-id="projectId"
       :team-id="teamId"
       :columns="columns"
-      @created="onIssueCreated"
+      :initial-assignee-id="assigneePreset"
+      @created="afterCreate"
     />
 
     <EventForm
@@ -447,6 +453,16 @@ const columns = ref<any[]>([])
 const loading = ref(true)
 const activeTab = ref("overview")
 const showCreateIssue = ref(false)
+const assigneePreset = ref<number>()
+function startIssue(userId?: number) {
+  assigneePreset.value = userId
+  showCreateIssue.value = true
+}
+function afterCreate() {
+  onIssueCreated()
+  if (activeTab.value === 'members') void loadProjectMembers()
+  else projectMembers.value = []
+}
 const showCreateCalendarEvent = ref(false)
 const projectTeams = ref<{ id: number; name: string }[]>([])
 

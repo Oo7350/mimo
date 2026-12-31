@@ -1,5 +1,9 @@
 # Mimo 端到端用例（核心链路）
 
+## 项目创建与交付衔接
+
+配置 MIMO_TEST_BASE、MIMO_STORY_PATH（如 /projects/24/board?issue=111）和 Playwright，运行 `node e2e/project-handoff.mjs`。选用有可规划迭代、成员且当前账号可直接建项目的演示团队。项目、建卡与附件写入由浏览器模拟，验证重试不重复建卡、连续创建及普通入口重置。另检查未保存状态与报告确认，不生成真实报告。配套执行 `node e2e/delivery-shortcuts.mjs` 覆盖迭代、验收和变更。
+
 ## 交付风险提醒回归
 
 设置 MIMO_TEST_BASE 和 MIMO_STORY_PATH（如 /projects/24/board?issue=111），运行 `node e2e/delivery-reminders.mjs`。沿用交付风险回归的 Playwright、账号和截图配置。真实清单只读，提醒写请求全部由浏览器拦截。原消息、邮箱回归仍使用 `node e2e/inbox-notifications.mjs`。

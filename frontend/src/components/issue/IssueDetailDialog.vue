@@ -44,6 +44,7 @@
           :loading="loading"
           @click="nextStep.primary.action()"
         >{{ nextStep.primary.label }}</el-button>
+        <el-button v-if="nextStep.tone === 'done'" size="small" :disabled="loading" @click="goReports(true)">起草报告</el-button>
         <el-button
           v-if="nextStep.secondary"
           size="small"
@@ -90,7 +91,10 @@
     <el-tabs v-else ref="tabsRef" v-model="activeTab" class="issue-dialog__tabs" :class="{ 'single-pane': !isEdit }">
       <!-- Tab 1: Type-specific form -->
       <el-tab-pane :label="tab1Label" name="basic">
-        <el-form @paste="pasteFiles" :inert="loading || !!createdId" :model="form" label-position="top">
+        <el-form :key="draftNumber" @paste="pasteFiles" :inert="loading || !!createdId" :model="form" label-position="top">
+          <div v-if="!isEdit && draftNumber" role="status" class="continue-note">
+            已创建 {{ draftNumber }} 条，沿用类型、指派人和迭代
+          </div>
           <!-- Type selector (only in create mode, or auto-set) -->
           <div v-if="!isEdit" class="issue-dialog__type-select">
             <el-radio-group v-model="form.type" size="default">
@@ -351,7 +355,7 @@
       <template v-if="createdId">
         <span role="status">已建卡 · {{ loading ? '上传中' : '上传中断' }}，剩余 {{ pendingFiles.length }} 个</span>
         <el-button :disabled="loading" @click="emit('update:visible', false)">跳过剩余附件</el-button>
-        <el-button type="primary" :loading="loading" @click="handleSave">重试上传</el-button>
+        <el-button type="primary" :loading="loading" @click="handleSave()">重试上传</el-button>
       </template>
       <template v-else>
       <el-button v-if="canDelete && activeTab === 'basic'" class="issue-delete" type="danger" text @click="handleDelete" :loading="loading">删除</el-button>
@@ -371,7 +375,9 @@
         返回未保存的修改
       </el-button>
       <el-button :disabled="loading" @click="$emit('update:visible', false)">{{ activeTab === 'basic' ? '取消' : '关闭' }}</el-button>
-      <el-button v-if="activeTab === 'basic' && (!isEdit || form.id)" type="primary" @click="handleSave" :loading="loading">
+      <el-button v-if="!isEdit && activeTab === 'basic'" :disabled="loading || polishing || analyzingPriority"
+        title="保留类型、指派人和迭代，清空其他内容" @click="handleSave(true)">创建并继续</el-button>
+      <el-button v-if="activeTab === 'basic' && (!isEdit || form.id)" type="primary" @click="handleSave()" :loading="loading">
         {{ changeOnly ? (versionPanelRef?.hasPending ? '查看待审申请' : '申请变更') : isEdit ? '保存' : '创建' }}
       </el-button>
       </template>
@@ -424,6 +430,7 @@ const props = defineProps<{
   teamId?: number
   columns: any[]
   targetSprint?: SprintVO
+  initialAssigneeId?: number
   initialType?: "TASK" | "STORY" | "BUG"
   initialTab?: "basic" | "reviews" | "governance" | "comments"
   issueId?: number
@@ -557,7 +564,7 @@ function goTeamMembers() {
 
 /** 四段链路节点：done=已经走过，active=现在就停在这一段 */
 const chain = computed(() => {
-  const status = form.status
+  const status = loadedStatus.value
   const reviewStatus = latestReview.value?.status ?? null
   const finished = status === "DONE"
   const reviewPassed = reviewStatus === "APPROVED" || finished
@@ -589,6 +596,14 @@ const nextStep = computed<{
   const review = latestReview.value
   const status = form.status
 
+  if (status !== loadedStatus.value) {
+    return {
+      tone: "warn",
+      title: "状态尚未保存",
+      desc: "保存后看板和交付进度才会更新。",
+      primary: { label: "保存修改", action: () => handleSave() },
+    }
+  }
   if (status === "DONE") {
     return {
       tone: "done",
@@ -672,9 +687,14 @@ async function submitReviewFromNext() {
   reviewPanelRef.value?.openSubmitDialog()
 }
 
-function goReports() {
-  emit("update:visible", false)
-  router.push(`/projects/${props.projectId}/reports`)
+function goReports(generate = false) {
+  if (changedKeys.value.length) {
+    activeTab.value = "basic"
+    ElMessage.warning("还有未保存的修改，请先保存再进入报告")
+    return
+  }
+  // 切换页面会卸载详情。提前关闭会触发看板清理查询参数，覆盖这次跳转。
+  void router.push({ path: `/projects/${props.projectId}/reports`, query: generate ? { draft: "1" } : {} })
 }
 
 const issueKey = ref("")
@@ -714,22 +734,27 @@ const canDelete = computed(() => {
   return Number(form.assigneeId) === me || Number(form.reporterId) === me
 })
 
-const form = reactive<any>({
-  title: "", type: "TASK", priority: "MEDIUM", status: "TODO",
-  columnId: null, assigneeId: null, reporterId: null, storyPoints: null,
-  dueDate: null, description: "", severity: null, stepsToRepro: null,
-  labels: [], sprintId: null,
-  // 甘特图 — v2.9.3
-  planStartDate: null,
-  planEndDate: null,
-  dependencies: "",   // 逗号分隔的 Issue ID 字符串, e.g. "1,5,8"
-  userRole: "", userGoal: "", businessValue: "",
-  acceptanceCriteria: [] as AcceptanceCriterion[], epic: "",
-  parentId: null,
-  bugStatus: null, environment: "",
-  expectedResult: "", actualResult: "",
-  foundVersion: "", fixedVersion: "",
-})
+function blankIssue() {
+  return {
+    id: null, title: "", type: "TASK", priority: "MEDIUM", status: "TODO",
+    columnId: null, assigneeId: null, reporterId: null, storyPoints: null,
+    dueDate: null, description: "", severity: null, stepsToRepro: null,
+    labels: [], sprintId: null,
+    // 甘特图 — v2.9.3
+    planStartDate: null,
+    planEndDate: null,
+    dependencies: "",   // 逗号分隔的 Issue ID 字符串, e.g. "1,5,8"
+    userRole: "", userGoal: "", businessValue: "",
+    acceptanceCriteria: [] as AcceptanceCriterion[], epic: "",
+    parentId: null,
+    bugStatus: null, environment: "",
+    expectedResult: "", actualResult: "",
+    foundVersion: "", fixedVersion: "",
+  }
+}
+const form = reactive<any>(blankIssue())
+const draftNumber = ref(0)
+const continueAfterUpload = ref(false)
 
 const titleInput = ref<{ focus: () => void }>()
 const expandedCreate = ref(false)
@@ -1086,17 +1111,11 @@ watch(() => props.visible, (v) => {
     fetchMembers()
     stories.value = []
     if (!isEdit.value) fetchStories()
-    Object.assign(form, {
-      id: null, title: "", type: props.initialType || "TASK", priority: "MEDIUM", status: "TODO",
-      columnId: null, assigneeId: null, reporterId: null, storyPoints: null,
-      dueDate: null, description: "", severity: null, stepsToRepro: null,
-      labels: [], sprintId: null,
-      planStartDate: null, planEndDate: null, dependencies: "",
-      userRole: "", userGoal: "", businessValue: "",
-      acceptanceCriteria: [], epic: "", parentId: null,
-      bugStatus: null, environment: "",
-      expectedResult: "", actualResult: "",
-      foundVersion: "", fixedVersion: "",
+    draftNumber.value = 0
+    continueAfterUpload.value = false
+    Object.assign(form, blankIssue(), {
+      type: props.initialType || "TASK",
+      assigneeId: isEdit.value ? null : props.initialAssigneeId ?? null,
     })
     if (isEdit.value) void openDetail()
     else if (props.targetSprint) form.sprintId = props.targetSprint.id
@@ -1262,7 +1281,7 @@ function restorePosition() {
   form.bugStatus = loaded.bugStatus
 }
 
-async function handleSave() {
+async function handleSave(another = false) {
   if (loading.value) return
   if (!form.title?.trim()) { ElMessage.warning("请输入标题"); return }
   if (changeOnly.value) return requestChange()
@@ -1273,6 +1292,7 @@ async function handleSave() {
       emit("updated")
     } else {
       if (!createdId.value) {
+        continueAfterUpload.value = another
         const result = await createIssue(buildPayload())
         createdId.value = result.data.id
         emit("created")
@@ -1281,6 +1301,21 @@ async function handleSave() {
         await uploadAttachment(createdId.value, pendingFiles.value[0])
         pendingFiles.value.shift()
       }
+    }
+    if (!isEdit.value && continueAfterUpload.value) {
+      const { type, assigneeId, sprintId } = form
+      Object.assign(form, blankIssue(), { type, assigneeId, sprintId })
+      createdId.value = undefined
+      continueAfterUpload.value = false
+      draftNumber.value++
+      scheduleOpen.value = false
+      polishedText.value = ""
+      aiPriority.value = null
+      if (type === 'STORY') void fetchStories()
+      loading.value = false
+      await nextTick()
+      titleInput.value?.focus()
+      return
     }
     ElMessage.success(isEdit.value ? "保存成功" : "创建成功")
     emit("update:visible", false)
@@ -1353,6 +1388,8 @@ async function handleGovernanceUpdated() {
   gap: 12px;
   flex-wrap: wrap;
 }
+
+.continue-note { color:var(--color-primary); font-size:13px; margin-bottom:10px }
 
 /* 「下一步」条 —— 四段链路 + 当前唯一该做的动作 */
 .next-step {
