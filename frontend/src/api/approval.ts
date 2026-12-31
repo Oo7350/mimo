@@ -53,3 +53,7 @@ export function withdrawApproval(id: number) {
 export function cleanupExpiredApprovals() {
   return request.post(`/approvals/cleanup-expired`)
 }
+
+export function retryExecution(id: number) {
+  return request.post<string>(`/approvals/${id}/retry-execution`)
+}

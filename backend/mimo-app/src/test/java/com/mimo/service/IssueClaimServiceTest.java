@@ -39,11 +39,11 @@ class IssueClaimServiceTest {
     @Test
     void adminClaimAssignsAndMovesToInProgressDirectly() {
         Issue issue = issue(null);
+        when(issueMapper.lockForTransition(1L)).thenReturn(issue);
         when(projectAccessService.requireIssue(1L, 9L)).thenReturn(issue);
         when(boardColumnMapper.selectList(any())).thenReturn(columns());
         when(boardColumnMapper.selectOne(any())).thenReturn(columns().get(0));
         when(userMapper.selectById(9L)).thenReturn(user(9L, "ROLE_ADMIN"));
-        when(issueMapper.selectById(1L)).thenReturn(issue);
 
         IssueClaimResult result = service().claim(1L, 9L);
 
@@ -55,14 +55,34 @@ class IssueClaimServiceTest {
     }
 
     @Test
-    void memberClaimCreatesApprovalInsteadOfAssigning() {
+    void reuseExactClaimDespiteWhitespace() {
         Issue issue = issue(null);
+        when(issueMapper.lockForTransition(1L)).thenReturn(issue);
         when(projectAccessService.requireIssue(1L, 9L)).thenReturn(issue);
         when(boardColumnMapper.selectList(any())).thenReturn(columns());
         when(userMapper.selectById(9L)).thenReturn(user(9L, "ROLE_MEMBER"));
         when(projectMapper.selectById(7L)).thenReturn(project(7L, 99L));
         when(teamMemberMapper.selectOne(any())).thenReturn(null);
-        when(approvalRequestMapper.selectOne(any())).thenReturn(null);
+        ApprovalRequest existing = new ApprovalRequest();
+        existing.setId(23L);
+        existing.setDataJson("{ \"issueId\": 1 }");
+        when(approvalRequestMapper.selectList(any())).thenReturn(List.of(existing));
+        assertThat(service().claim(1L, 9L).getApprovalRequestId()).isEqualTo(23L);
+        verify(approvalRequestMapper, never()).insert(any(ApprovalRequest.class));
+    }
+
+    @Test
+    void memberClaimCreatesApprovalInsteadOfAssigning() {
+        Issue issue = issue(null);
+        when(issueMapper.lockForTransition(1L)).thenReturn(issue);
+        when(projectAccessService.requireIssue(1L, 9L)).thenReturn(issue);
+        when(boardColumnMapper.selectList(any())).thenReturn(columns());
+        when(userMapper.selectById(9L)).thenReturn(user(9L, "ROLE_MEMBER"));
+        when(projectMapper.selectById(7L)).thenReturn(project(7L, 99L));
+        when(teamMemberMapper.selectOne(any())).thenReturn(null);
+        ApprovalRequest other = new ApprovalRequest();
+        other.setDataJson("{\"issueId\":10}");
+        when(approvalRequestMapper.selectList(any())).thenReturn(List.of(other));
 
         IssueClaimResult result = service().claim(1L, 9L);
 
@@ -76,6 +96,7 @@ class IssueClaimServiceTest {
     @Test
     void claimIsRejectedWhenTaskAlreadyAssignedToSomeoneElse() {
         Issue issue = issue(99L);
+        when(issueMapper.lockForTransition(1L)).thenReturn(issue);
         when(projectAccessService.requireIssue(1L, 9L)).thenReturn(issue);
         when(userMapper.selectById(99L)).thenReturn(user(99L, "ROLE_MEMBER"));
 
@@ -87,7 +108,7 @@ class IssueClaimServiceTest {
     @Test
     void applyClaimAssignsAndMovesWhenApproved() {
         Issue issue = issue(null);
-        when(issueMapper.selectById(1L)).thenReturn(issue);
+        when(issueMapper.lockForTransition(1L)).thenReturn(issue);
         when(boardColumnMapper.selectOne(any())).thenReturn(columns().get(0));
 
         service().applyClaim(1L, 9L, 20L, 99L);

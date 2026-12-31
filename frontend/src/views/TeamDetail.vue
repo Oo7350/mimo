@@ -141,13 +141,14 @@
               </router-link>
               <el-button
                 class="td-project-card__del"
-                :aria-label="'删除项目 ' + p.name"
+                :aria-label="(needsApproval ? '申请删除项目 ' : '删除项目 ') + p.name"
+                :disabled="deletingId !== null"
                 type="danger"
                 size="small"
                 text
                 :icon="Delete"
                 @click.stop="handleDeleteProject(p)"
-              >删除</el-button>
+              >{{ needsApproval ? '申请删除' : '删除' }}</el-button>
             </div>
           </div>
           <div v-else class="td-project-empty">
@@ -372,8 +373,15 @@
     </el-dialog>
 
     <!-- 审批请求 Dialog (仅管理员可见) -->
-    <el-dialog v-model="showApprovalDialog" title="待审批请求" width="600px">
-      <div v-if="pendingApprovals.length === 0" style="text-align: center; padding: 40px; color: var(--text-secondary)">
+    <el-dialog v-model="showApprovalDialog" title="待审批请求" width="min(600px, 94vw)" @open="fetchPendingApprovals">
+        <el-alert v-for="r in failures" :key="r.id" type="error" :closable="false" show-icon>
+          <template #title>申请 #{{ r.id }} 已通过，但执行失败</template>
+          {{ approvalImpact(r) }}
+          <el-button link type="primary" :disabled="actingId !== null" @click="handleDecision(r,true,true)">重新执行</el-button>
+        </el-alert>
+      <el-skeleton v-if="approvalBusy" :rows="3" animated />
+      <div v-else-if="approvalFailed" role="alert">待审批请求加载失败 <el-button link type="primary" @click="fetchPendingApprovals">重试</el-button></div>
+      <div v-else-if="pendingApprovals.length === 0" style="text-align: center; padding: 40px; color: var(--text-secondary)">
         暂无待审批请求
       </div>
       <div v-else class="approval-list">
@@ -381,15 +389,16 @@
           <div class="approval-item__header">
             <el-tag :type="getApprovalTypeColor(item.targetType)" size="small">{{ getApprovalTypeName(item.targetType) }}</el-tag>
             <span class="approval-item__title">{{ item.title }}</span>
-            <span class="approval-item__time">{{ item.createdAt }}</span>
+            <span class="approval-item__time">{{ formatTime(item.createdAt) }}</span>
           </div>
           <div class="approval-item__body">
             <span>申请人：{{ item.requesterUsername || '未知' }}</span>
             <span v-if="item.description" class="approval-item__desc">{{ item.description }}</span>
           </div>
+          <p :class="{ 'danger-impact':item.targetType === 'PROJECT_DELETE' }">{{ approvalImpact(item) }}</p>
           <div class="approval-item__actions">
-            <el-button size="small" type="success" @click="handleApprove(item)">通过</el-button>
-            <el-button size="small" type="danger" @click="handleReject(item)">拒绝</el-button>
+            <el-button size="small" :type="item.targetType === 'PROJECT_DELETE' ? 'danger' : 'primary'" :disabled="actingId !== null" @click="handleDecision(item,true)">{{ item.targetType === 'ISSUE_CLAIM' ? '同意认领' : item.targetType === 'PROJECT_DELETE' ? '审核删除' : '通过' }}</el-button>
+            <el-button size="small" plain :disabled="actingId !== null" @click="handleDecision(item,false)">拒绝</el-button>
           </div>
         </div>
       </div>
@@ -406,7 +415,8 @@ import { getTeamById, getMembers, getTeamPresence, inviteMember, removeMember, g
 import { getProjectsByTeam, createProject, deleteProject } from "@/api/project"
 import { searchUsers } from "@/api/user"
 import { sendChatMessage as apiSendChat, getChatHistory, recallMessage } from "@/api/chat"
-import { createApproval, getPendingApprovals, approveRequest, rejectRequest } from "@/api/approval"
+import { approvalImpact, useApprovalDecision } from "@/composables/useApprovalDecision"
+import { createApproval, getPendingApprovals } from "@/api/approval"
 import { useWebSocket } from "@/composables/useWebSocket"
 import { useUserStore } from "@/store/user"
 import { ElMessage, ElMessageBox } from "element-plus"
@@ -486,13 +496,26 @@ const isTeamOwner = computed(() => {
 const pendingApprovals = ref<any[]>([])
 const showApprovalDialog = ref(false)
 
-// 获取待审批列表
+const approvalBusy = ref(false)
+const approvalFailed = ref(false)
+const { actingId, failures, handleDecision } = useApprovalDecision(async () => {
+  await fetchPendingApprovals()
+  await fetchData()
+})
+
 async function fetchPendingApprovals() {
-  if (!isTeamAdmin.value) return
+  if (!isTeamAdmin.value || approvalBusy.value) return
+  approvalBusy.value = true
+  approvalFailed.value = false
   try {
     const res = await getPendingApprovals(teamId)
     pendingApprovals.value = res.data || []
-  } catch { /* ignore */ }
+  } catch {
+    pendingApprovals.value = []
+    approvalFailed.value = true
+  } finally {
+    approvalBusy.value = false
+  }
 }
 
 // 创建审批请求（非管理员操作项目时调用）
@@ -513,34 +536,10 @@ async function requestApproval(targetType: string, title: string, dataJson: any)
   }
 }
 
-// 审批通过
-async function handleApprove(approval: any) {
-  try {
-    await approveRequest(approval.id)
-    ElMessage.success(`已通过: ${approval.title}`)
-    await fetchPendingApprovals()
-  } catch { /* handled */ }
-}
-
-// 审批拒绝
-async function handleReject(approval: any) {
-  try {
-    const { value: reason } = await ElMessageBox.prompt('请输入拒绝原因', '拒绝审批', {
-      confirmButtonText: '确定拒绝',
-      cancelButtonText: '取消',
-      inputPlaceholder: '可选填',
-    })
-    await rejectRequest(approval.id, reason || '')
-    ElMessage.success(`已拒绝: ${approval.title}`)
-    await fetchPendingApprovals()
-  } catch (e: any) {
-    if (e !== 'cancel' && e !== 'close' && !wasReported(e)) throw e
-  }
-}
-
 // 审批类型名称映射
 function getApprovalTypeName(type: string): string {
   const map: Record<string, string> = {
+    'ISSUE_CLAIM': '认领任务',
     'PROJECT_CREATE': '创建项目',
     'PROJECT_UPDATE': '修改项目',
     'PROJECT_DELETE': '删除项目',
@@ -959,41 +958,34 @@ async function handleCreateProject(startCard = false) {
   }
 }
 
+const deletingId = ref<number | null>(null)
 async function handleDeleteProject(p: any) {
+  if (deletingId.value !== null) return
+  deletingId.value = p.id
+  const apply = needsApproval.value
   try {
-    await ElMessageBox.confirm(`确定删除项目「${p.name}」？此操作不可恢复。`, '确认删除', {
-      confirmButtonText: '确定删除',
-      cancelButtonText: '取消',
-      type: 'warning',
-    })
-
-    // 非管理员需要走审批流程
-    if (!isTeamAdmin.value) {
-      try {
-        await requestApproval('PROJECT_DELETE', `删除项目: ${p.name}`, { projectId: p.id })
-      } catch (e) {
-        console.error('创建审批请求失败:', e)
-        if (!wasReported(e)) ElMessage.error('提交审批请求失败，请稍后重试')
-        return
-      }
+    await ElMessageBox.confirm(
+      apply ? `申请删除「${p.name}」？管理员通过后，项目、工作项和迭代将移入回收站。`
+        : `删除「${p.name}」？项目、工作项和迭代将一并移入回收站。`,
+      apply ? '申请删除项目' : '确认删除项目', {
+        confirmButtonText: apply ? '提交申请' : '确认删除', cancelButtonText: '取消', type: 'warning',
+      })
+    if (apply) {
+      await requestApproval('PROJECT_DELETE', `删除项目: ${p.name}`, { projectId: p.id })
       return
     }
-
-    // 管理员直接删除（如果后端返回403/500则自动降级为审批）
     try {
       await deleteProject(p.id)
-      ElMessage.success('项目已删除')
-      await fetchData()
-    } catch (e: any) {
-      const status = e?.response?.status
-      if (status === 403 || status >= 500) {
-        await requestApproval('PROJECT_DELETE', `删除项目: ${p.name}`, { projectId: p.id })
-        return
-      }
-      throw e
+    } catch (error: any) {
+      if (error?.response?.status === 403 || error?.response?.data?.code === 403) approvalOnly.value = true
+      throw error
     }
-  } catch (e: any) {
-    if (e !== 'cancel' && e !== 'close' && !wasReported(e)) throw e
+    ElMessage.success('项目已移入回收站')
+    await fetchData()
+  } catch (error) {
+    if (error !== 'cancel' && error !== 'close' && !wasReported(error)) ElMessage.error('操作失败，请刷新后核对项目状态')
+  } finally {
+    deletingId.value = null
   }
 }
 
@@ -1273,16 +1265,13 @@ onUnmounted(() => {
   border-radius: 10px;
   border: 1px solid var(--border-color);
   transition: all 0.2s;
-  /* 删除按钮改成悬停时浮在右上角：它以前只是 opacity:0，但仍占着 ~60px 宽度，
-     把项目名挤到 46px（字号抬到 12px 后省略号更明显）。改成绝对定位后宽度全给名字。 */
-  position: relative;
+  flex-wrap: wrap;
 
   &:hover {
     border-color: rgba(16,185,129,0.35);
     box-shadow: 0 2px 12px rgba(16,185,129,0.08);
 
     .td-project-card__arrow { color: #10b981; transform: translateX(2px); }
-    .td-project-card__del { opacity: 1; pointer-events: auto; }
   }
 
   &__main {
@@ -1291,22 +1280,13 @@ onUnmounted(() => {
     gap: 8px;
     flex: 1;
     min-width: 0;
-    /* 给右上角悬停出现的删除按钮留出位置，避免盖住项目名尾部 */
-    padding-right: 26px;
+    flex-basis: 170px;
     cursor: pointer;
   }
 
   &__del {
-    opacity: 0;
-    transition: opacity 0.2s;
+    margin-left: auto;
     flex-shrink: 0;
-    /* 悬停才出现，所以浮在卡片右上角、不参与宽度分配；pointer-events 跟着回收，避免挡住点击 */
-    position: absolute;
-    top: 50%;
-    right: 6px;
-    transform: translateY(-50%);
-    pointer-events: none;
-    z-index: 2;
   }
 
   &__key {
@@ -1736,12 +1716,15 @@ onUnmounted(() => {
 }
 
 // ========== 审批列表 ==========
+.danger-impact { color:var(--el-color-danger); overflow-wrap:anywhere }
 .approval-list {
   max-height: 400px;
   overflow-y: auto;
 }
 
 .approval-item {
+  overflow-wrap:anywhere;
+  p { margin:8px 0 12px; line-height:1.6 }
   padding: 16px;
   border-bottom: 1px solid var(--border-color-light);
   
@@ -1753,7 +1736,9 @@ onUnmounted(() => {
     gap: 10px;
     margin-bottom: 8px;
     
+    flex-wrap: wrap;
     .approval-item__title {
+      min-width:110px;
       font-weight: 600;
       color: var(--text-primary);
       flex: 1;
@@ -1822,6 +1807,4 @@ onUnmounted(() => {
   .team-jumps { gap:6px }
 }
 .td-project-card__main { text-decoration:none }
-.td-project-card:focus-within .td-project-card__del { opacity:1; pointer-events:auto }
-@media(hover:none) { .td-project-card__del { opacity:1; pointer-events:auto } }
 </style>

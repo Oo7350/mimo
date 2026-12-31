@@ -74,12 +74,12 @@ class ApprovalServiceTest {
     @Test
     void approveShouldRecordFailureWhenExecutionFails() {
         ApprovalRequest req = request("PENDING");
-        when(approvalRequestMapper.selectById(1L)).thenReturn(req);
+        when(approvalRequestMapper.lockForDecision(1L)).thenReturn(req);
         when(userMapper.selectById(9L)).thenReturn(admin(9L));
         doThrow(new BusinessException(ResultCode.CONFLICT, "项目Key已存在"))
                 .when(approvalExecutionService).execute(any());
 
-        service().approve(1L, 9L);
+        assertThat(service().approve(1L, 9L)).isEqualTo("FAILED");
 
         // 审批本身确实通过了
         assertThat(req.getStatus()).isEqualTo("APPROVED");
@@ -95,10 +95,10 @@ class ApprovalServiceTest {
     @Test
     void approveShouldMarkSuccessWhenExecutionWorks() {
         ApprovalRequest req = request("PENDING");
-        when(approvalRequestMapper.selectById(1L)).thenReturn(req);
+        when(approvalRequestMapper.lockForDecision(1L)).thenReturn(req);
         when(userMapper.selectById(9L)).thenReturn(admin(9L));
 
-        service().approve(1L, 9L);
+        assertThat(service().approve(1L, 9L)).isEqualTo("SUCCESS");
 
         assertThat(req.getStatus()).isEqualTo("APPROVED");
         assertThat(req.getExecStatus()).isEqualTo("SUCCESS");
@@ -112,7 +112,7 @@ class ApprovalServiceTest {
         req.setExecStatus("FAILED");
         req.setExecError("数据库连接超时");
         req.setExecAttempts(1);
-        when(approvalRequestMapper.selectById(1L)).thenReturn(req);
+        when(approvalRequestMapper.lockForDecision(1L)).thenReturn(req);
         when(userMapper.selectById(9L)).thenReturn(admin(9L));
 
         String status = service().retryExecution(1L, 9L);
@@ -128,7 +128,7 @@ class ApprovalServiceTest {
         ApprovalRequest req = request("APPROVED");
         req.setExecStatus("FAILED");
         req.setExecAttempts(1);
-        when(approvalRequestMapper.selectById(1L)).thenReturn(req);
+        when(approvalRequestMapper.lockForDecision(1L)).thenReturn(req);
         when(userMapper.selectById(9L)).thenReturn(admin(9L));
         doThrow(new BusinessException(ResultCode.CONFLICT, "项目Key已存在"))
                 .when(approvalExecutionService).execute(any());
@@ -144,7 +144,7 @@ class ApprovalServiceTest {
     void retryShouldRejectAlreadySucceededApproval() {
         ApprovalRequest req = request("APPROVED");
         req.setExecStatus("SUCCESS");
-        when(approvalRequestMapper.selectById(1L)).thenReturn(req);
+        when(approvalRequestMapper.lockForDecision(1L)).thenReturn(req);
         when(userMapper.selectById(9L)).thenReturn(admin(9L));
 
         assertThatThrownBy(() -> service().retryExecution(1L, 9L))
@@ -156,7 +156,7 @@ class ApprovalServiceTest {
     void retryShouldRejectNonAdmin() {
         ApprovalRequest req = request("APPROVED");
         req.setExecStatus("FAILED");
-        when(approvalRequestMapper.selectById(1L)).thenReturn(req);
+        when(approvalRequestMapper.lockForDecision(1L)).thenReturn(req);
         User member = new User();
         member.setId(9L);
         member.setRole("ROLE_MEMBER");

@@ -38,6 +38,11 @@
           <el-button size="small" type="primary" plain @click="fetchPending">重试</el-button>
         </div>
 
+        <el-alert v-for="r in failures" :key="r.id" type="error" :closable="false" show-icon>
+          <template #title>申请 #{{ r.id }} 已通过，但执行失败</template>
+          {{ approvalImpact(r) }}
+          <el-button link type="primary" :disabled="actingId !== null" @click="handleDecision(r,true,true)">重新执行</el-button>
+        </el-alert>
         <div v-if="!pendingError && pendingList.length" class="approval-search">
           <el-input v-model="keyword" clearable placeholder="搜索编号、请求、申请人、团队或类型" aria-label="搜索待审批" />
           <el-select v-model="kind" clearable placeholder="全部类型" aria-label="按申请类型筛选">
@@ -72,13 +77,14 @@
                     <time :title="row.createdAt">{{ formatTime(row.createdAt) }}</time>
                   </div>
                   <strong>{{ row.title }}</strong>
+                  <div class="impact" :class="{ danger:row.targetType === 'PROJECT_DELETE' }">{{ approvalImpact(row) }}</div>
                   <div class="request-meta">{{ requester(row) }} · {{ teamLabel(row) }}<template v-if="row.projectName"> · {{ row.projectName }}</template></div>
                   <details v-if="row.description && row.description !== row.title">
                     <summary>申请说明</summary>{{ row.description }}
                   </details>
                 </div>
                 <div class="decision">
-                  <el-button type="primary" :disabled="actingId !== null" @click="handleDecision(row,true)">通过</el-button>
+                  <el-button :type="row.targetType === 'PROJECT_DELETE' ? 'danger' : 'primary'" :disabled="actingId !== null" @click="handleDecision(row,true)">{{ row.targetType === 'ISSUE_CLAIM' ? '同意认领' : row.targetType === 'PROJECT_DELETE' ? '审核删除' : '通过' }}</el-button>
                   <el-button type="danger" plain :disabled="actingId !== null" @click="handleDecision(row,false)">拒绝</el-button>
                 </div>
               </article>
@@ -146,14 +152,13 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { getPendingApprovals, getAllPendingApprovals, getMyApprovals, approveRequest, rejectRequest } from '@/api/approval'
-import { wasReported } from '@/api/request'
+import { getPendingApprovals, getAllPendingApprovals, getMyApprovals } from '@/api/approval'
+import { approvalImpact, useApprovalDecision } from '@/composables/useApprovalDecision'
 import { getMyTeams } from '@/api/team'
 import { useUserStore } from '@/store/user'
 import PageHeader from '@/components/common/PageHeader.vue'
 import EmptyGuide from '@/components/common/EmptyGuide.vue'
 import { Stamp, DocumentChecked } from '@element-plus/icons-vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
 import { formatRelativeTime } from '@/utils/constants'
 
 const route = useRoute()
@@ -169,7 +174,7 @@ const activeTab = ref('pending')
 const pendingLoading = ref(false)
 const myLoading = ref(false)
 const pendingList = ref<any[]>([])
-const actingId = ref<number | null>(null)
+const { actingId, failures, handleDecision } = useApprovalDecision(fetchPending)
 const keyword = ref('')
 const kind = ref('')
 const kinds = computed(() => [...new Set<string>(pendingList.value.map(row => row.targetType).filter(Boolean))])
@@ -178,7 +183,7 @@ const teamLabel = (row: any) => row.teamName || (row.teamId ? `团队 #${row.tea
 const filteredPending = computed(() => {
   const term = keyword.value.trim().toLowerCase()
   return pendingList.value.filter(row => (!kind.value || row.targetType === kind.value)
-    && (!term || [`#${row.id}`, row.title, requester(row), teamLabel(row), row.projectName, typeLabel(row.targetType)]
+    && (!term || [`#${row.id}`, row.title, requester(row), teamLabel(row), row.projectName, approvalImpact(row), typeLabel(row.targetType)]
       .some(value => value?.toLowerCase().includes(term))))
 })
 watch(kinds, keys => { if (!keys.includes(kind.value)) kind.value = '' })
@@ -323,33 +328,7 @@ function onTabChange(name: string | number) {
   else fetchMine()
 }
 
-async function handleDecision(row: any, approve: boolean) {
-  if (actingId.value !== null) return
-  actingId.value = row.id
-  try {
-    if (approve) {
-      await ElMessageBox.confirm(`申请 #${row.id} · ${requester(row)} · ${teamLabel(row)}
-${row.title}`, '确认通过申请', {
-        confirmButtonText: '通过', cancelButtonText: '取消',
-        type: row.targetType === 'PROJECT_DELETE' ? 'warning' : 'info',
-      })
-      await approveRequest(row.id)
-    } else {
-      const result = await ElMessageBox.prompt(`#${row.id} · ${requester(row)} · ${row.title} · 拒绝原因（可选）`, '拒绝审批', {
-        confirmButtonText: '确定', cancelButtonText: '取消',
-      })
-      await rejectRequest(row.id, result.value?.trim() || '管理员拒绝')
-    }
-    ElMessage.success(approve ? '已通过' : '已拒绝')
-    await fetchPending()
-  } catch (error: any) {
-    if (error === 'cancel' || error === 'close') return
-    if (!wasReported(error)) ElMessage.error(describeError(error))
-    if (error?.response?.status === 409 || error?.response?.data?.code === 409) await fetchPending()
-  } finally {
-    actingId.value = null
-  }
-}
+
 
 /**
  * 进页面先确认"我是谁"再决定取哪一份（v2.22.30）。
@@ -414,6 +393,9 @@ watch(isManager, (yes) => {
 .request-line strong { color:var(--text-primary); display:block; margin:4px 0; font-size:15px }
 .request-meta { display:flex; align-items:center; gap:8px; flex-wrap:wrap; color:var(--text-regular); font-size:12px }
 .request-line summary { cursor:pointer; color:var(--el-color-primary); width:fit-content }
+.approval-page :deep(.el-alert) { margin-bottom:12px }
+.impact { color:var(--color-primary); font-size:13px; overflow-wrap:anywhere; margin:5px 0 }
+.impact.danger { color:var(--el-color-danger) }
 .decision { display:flex; flex:none }
 .execution-error { color:var(--el-color-danger) }
 .approval-page__pager { flex-wrap:wrap; gap:6px }

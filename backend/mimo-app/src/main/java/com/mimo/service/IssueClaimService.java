@@ -45,7 +45,10 @@ public class IssueClaimService {
     /** 认领任务（管理员直通，普通成员走审批） */
     @Transactional
     public IssueClaimResult claim(Long issueId, Long userId) {
-        Issue issue = projectAccessService.requireIssue(issueId, userId);
+        // 首次快照读取前锁卡，避免并发认领各自创建一张待审批单。
+        Issue issue = issueMapper.lockForTransition(issueId);
+        if (issue == null) throw new BusinessException(ResultCode.ISSUE_NOT_FOUND);
+        projectAccessService.requireIssue(issueId, userId);
         if (issue.getAssigneeId() != null) {
             if (issue.getAssigneeId().equals(userId)) {
                 throw new BusinessException(ResultCode.BAD_REQUEST, "你已经认领了这个任务");
@@ -87,10 +90,19 @@ public class IssueClaimService {
     /** 审批通过后真正落地认领：指派 + 推进到进行中 */
     @Transactional
     public void applyClaim(Long issueId, Long userId, Long toColumnId, Long operatorId) {
-        Issue issue = issueMapper.selectById(issueId);
+        applyApprovedClaim(issueId, userId, toColumnId, operatorId, null);
+    }
+
+    @Transactional
+    public void applyApprovedClaim(Long issueId, Long userId, Long toColumnId, Long operatorId, Long expectedProject) {
+        Issue issue = issueMapper.lockForTransition(issueId);
         if (issue == null) {
             throw new BusinessException(ResultCode.ISSUE_NOT_FOUND);
         }
+        if (expectedProject != null && !expectedProject.equals(issue.getProjectId())) {
+            throw new BusinessException(ResultCode.CONFLICT, "工作项归属已改变");
+        }
+        projectAccessService.requireProject(issue.getProjectId(), userId);
         if (issue.getAssigneeId() != null && !issue.getAssigneeId().equals(userId)) {
             throw new BusinessException(ResultCode.CONFLICT, "任务已被他人认领，无法执行");
         }
@@ -148,12 +160,20 @@ public class IssueClaimService {
     }
 
     private ApprovalRequest findPendingClaim(Long issueId, Long userId) {
-        return approvalRequestMapper.selectOne(new LambdaQueryWrapper<ApprovalRequest>()
+        List<ApprovalRequest> pending = approvalRequestMapper.selectList(new LambdaQueryWrapper<ApprovalRequest>()
                 .eq(ApprovalRequest::getTargetType, "ISSUE_CLAIM")
                 .eq(ApprovalRequest::getRequesterId, userId)
-                .eq(ApprovalRequest::getStatus, "PENDING")
-                .like(ApprovalRequest::getDataJson, "\"issueId\":" + issueId)
-                .last("limit 1"));
+                .eq(ApprovalRequest::getStatus, "PENDING"));
+        for (ApprovalRequest row : pending) {
+            if (row.getDataJson() == null) continue;
+            try {
+                var data = objectMapper.readTree(row.getDataJson());
+                if (data != null && issueId.toString().equals(data.path("issueId").asText())) return row;
+            } catch (com.fasterxml.jackson.core.JsonProcessingException invalid) {
+                log.warn("认领申请数据格式异常，无法复用 approvalId={}", row.getId());
+            }
+        }
+        return null;
     }
 
     private String writeData(Issue issue, Long userId, Long toColumnId) {

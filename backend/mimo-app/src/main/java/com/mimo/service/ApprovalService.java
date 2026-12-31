@@ -58,6 +58,9 @@ public class ApprovalService {
         // 于是可以在**自己**的团队里提一条「删除项目 <别人团队项目的 id>」：审批人看到的是一条
         // 本团队的普通申请，点"通过"就真把别人团队的项目删了（含它的看板列与全部任务）。
         // 这是典型的混淆代理 —— 审批人没做错任何事，错在这张单子没人核对归属。
+        if ("ISSUE_CLAIM".equalsIgnoreCase(dto.getTargetType())) {
+            throw new BusinessException(ResultCode.BAD_REQUEST, "请从工作项发起认领");
+        }
         requireTargetBelongsToTeam(dto);
 
         ApprovalRequest request = new ApprovalRequest();
@@ -91,6 +94,7 @@ public class ApprovalService {
         } catch (Exception e) {
             throw new BusinessException(ResultCode.BAD_REQUEST, "审批数据格式不正确");
         }
+        if ("PROJECT_DELETE".equals(dto.getTargetType())) dto.setProjectId(projectId);
         Project project = projectMapper.selectById(projectId);
         if (project == null) throw new BusinessException(ResultCode.PROJECT_NOT_FOUND);
         if (!java.util.Objects.equals(project.getTeamId(), dto.getTeamId())) {
@@ -197,11 +201,11 @@ public class ApprovalService {
      * 审批通过
      */
     @Transactional
-    public void approve(Long requestId, Long approverId) {
-        ApprovalRequest request = approvalRequestMapper.selectById(requestId);
+    public String approve(Long requestId, Long approverId) {
+        ApprovalRequest request = approvalRequestMapper.lockForDecision(requestId);
         if (request == null) throw new BusinessException(ResultCode.NOT_FOUND, "审批请求不存在");
         if (!"PENDING".equals(request.getStatus())) {
-            throw new BusinessException(ResultCode.BAD_REQUEST, "该请求已被处理");
+            throw new BusinessException(ResultCode.CONFLICT, "该请求已被处理");
         }
 
         // 验证审批人是团队管理员或系统admin
@@ -214,11 +218,10 @@ public class ApprovalService {
         request.setApprovedAt(LocalDateTime.now());
         approvalRequestMapper.updateById(request);
 
-        // 通知申请人审批已通过
-        sendApprovalNotification(request, "APPROVED", null);
-
         // 执行实际操作：失败不再静默吞掉，执行结果记在 exec_status 上并可重试（KNOWN-006）
         runApprovedAction(request);
+        sendApprovalNotification(request, "APPROVED", null);
+        return request.getExecStatus();
     }
 
     /**
@@ -226,10 +229,10 @@ public class ApprovalService {
      */
     @Transactional
     public void reject(Long requestId, Long approverId, String reason) {
-        ApprovalRequest request = approvalRequestMapper.selectById(requestId);
+        ApprovalRequest request = approvalRequestMapper.lockForDecision(requestId);
         if (request == null) throw new BusinessException(ResultCode.NOT_FOUND, "审批请求不存在");
         if (!"PENDING".equals(request.getStatus())) {
-            throw new BusinessException(ResultCode.BAD_REQUEST, "该请求已被处理");
+            throw new BusinessException(ResultCode.CONFLICT, "该请求已被处理");
         }
 
         // 验证审批人是团队管理员或系统admin
@@ -252,7 +255,7 @@ public class ApprovalService {
      */
     @Transactional
     public void withdraw(Long requestId, Long requesterId) {
-        ApprovalRequest request = approvalRequestMapper.selectById(requestId);
+        ApprovalRequest request = approvalRequestMapper.lockForDecision(requestId);
         if (request == null) throw new BusinessException(ResultCode.NOT_FOUND, "审批请求不存在");
         
         // 验证是请求者本人
@@ -282,7 +285,9 @@ public class ApprovalService {
                         .lt(ApprovalRequest::getCreatedAt, expireTime));
         
         int count = 0;
-        for (ApprovalRequest request : expiredRequests) {
+        for (ApprovalRequest candidate : expiredRequests) {
+            ApprovalRequest request = approvalRequestMapper.lockForDecision(candidate.getId());
+            if (request == null || !"PENDING".equals(request.getStatus())) continue;
             request.setStatus("EXPIRED");
             request.setRejectReason("超时自动拒绝（" + expireDays + "天未处理）");
             approvalRequestMapper.updateById(request);
@@ -311,7 +316,7 @@ public class ApprovalService {
      */
     @Transactional
     public String retryExecution(Long requestId, Long operatorId) {
-        ApprovalRequest request = approvalRequestMapper.selectById(requestId);
+        ApprovalRequest request = approvalRequestMapper.lockForDecision(requestId);
         if (request == null) throw new BusinessException(ResultCode.NOT_FOUND, "审批请求不存在");
         if (!isAdmin(operatorId, request.getTeamId())) {
             throw new BusinessException(ResultCode.FORBIDDEN, "只有管理员可以重试执行");
@@ -423,6 +428,9 @@ public class ApprovalService {
             StringBuilder content = new StringBuilder();
             content.append("您的审批请求「").append(request.getTitle()).append("」");
             content.append(approved ? "已被管理员通过" : "被管理员拒绝");
+            if (approved && "FAILED".equals(request.getExecStatus())) {
+                content.append("，但操作未执行成功，请联系管理员核查");
+            }
             if (!approved && reason != null && !reason.isEmpty()) {
                 content.append("，原因：").append(reason);
             }

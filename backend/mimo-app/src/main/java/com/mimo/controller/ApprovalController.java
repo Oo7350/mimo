@@ -92,10 +92,10 @@ public class ApprovalController {
      * 审批通过(需管理员)
      */
     @PutMapping("/{id}/approve")
-    public Result<Void> approve(@PathVariable Long id, Authentication auth) {
+    public Result<String> approve(@PathVariable Long id, Authentication auth) {
         Long userId = getLongPrincipal(auth);
-        approvalService.approve(id, userId);
-        return Result.successMessage("审批通过");
+        String status = approvalService.approve(id, userId);
+        return Result.success("FAILED".equals(status) ? "审批通过，执行失败" : "审批通过", status);
     }
 
     /**

@@ -48,15 +48,12 @@ public class ApprovalExecutionService {
     public void execute(ApprovalRequest request) {
         String targetType = request.getTargetType();
         String dataJson = request.getDataJson();
-        if (targetType == null) {
-            log.warn("审批请求缺少 targetType，跳过执行: approvalId={}", request.getId());
-            return;
+        if (targetType == null) throw new BusinessException(ResultCode.BAD_REQUEST, "缺少审批类型");
+        if (dataJson == null && ("PROJECT_CREATE".equals(targetType) || "PROJECT_DELETE".equals(targetType)
+                || "ISSUE_CLAIM".equals(targetType))) {
+            throw new BusinessException(ResultCode.BAD_REQUEST, "缺少审批执行数据");
         }
-        if (dataJson == null) {
-            log.warn("审批请求缺少 dataJson，跳过执行: approvalId={}, targetType={}",
-                    request.getId(), targetType);
-            return;
-        }
+        if (dataJson == null) return;
 
         Map<String, Object> data;
         try {
@@ -84,7 +81,14 @@ public class ApprovalExecutionService {
         if (issueId == null || claimUserId == null) {
             throw new BusinessException(ResultCode.BAD_REQUEST, "认领数据缺少 issueId / userId");
         }
-        issueClaimService.applyClaim(issueId, claimUserId, toColumnId, request.getApproverId());
+        if (!claimUserId.equals(request.getRequesterId()) || request.getProjectId() == null) {
+            throw new BusinessException(ResultCode.CONFLICT, "认领申请人与执行数据不一致");
+        }
+        Project project = projectMapper.selectById(request.getProjectId());
+        if (project == null || !project.getTeamId().equals(request.getTeamId())) {
+            throw new BusinessException(ResultCode.CONFLICT, "认领项目与团队不一致");
+        }
+        issueClaimService.applyApprovedClaim(issueId, claimUserId, toColumnId, request.getApproverId(), project.getId());
     }
 
     private Long toLong(Object value) {

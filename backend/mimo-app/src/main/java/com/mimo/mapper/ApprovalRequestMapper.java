@@ -12,6 +12,9 @@ import java.util.Map;
 @Mapper
 public interface ApprovalRequestMapper extends BaseMapper<ApprovalRequest> {
 
+    @Select("SELECT * FROM approval_requests WHERE id = #{id} FOR UPDATE")
+    ApprovalRequest lockForDecision(@Param("id") Long id);
+
     /**
      * 「我的审批申请」按状态计数（v2.22.46 / BUG-250）。
      *

@@ -29,6 +29,7 @@ public class ApprovalRequest {
     /** 执行结果：SUCCESS / FAILED；NULL = 未跟踪（KNOWN-006） */
     private String execStatus;
     /** 最近一次执行失败原因（截断到 500 字） */
+    @com.baomidou.mybatisplus.annotation.TableField(updateStrategy = com.baomidou.mybatisplus.annotation.FieldStrategy.IGNORED)
     private String execError;
     /** 执行尝试次数（含首次） */
     private Integer execAttempts;
