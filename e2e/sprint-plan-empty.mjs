@@ -185,14 +185,14 @@ async function main() {
         await page.locator("[data-plan-empty]").waitFor({ state: "visible", timeout: 15000 });
         const text = await page.locator("[data-plan-empty]").innerText();
         record(
-          "界面空态写的是后端算出来的原因 + 下一步，并发药到「去项目看板建工作项」",
+          "界面空态写的是后端算出来的原因 + 下一步，并引导在本迭代建卡",
           /都已全部完成/.test(text) && /下一步：/.test(text) && /先建下一批工作项/.test(text),
           `界面文案=「${text.replace(/\s+/g, " ").slice(0, 90)}」`
         );
-        const buttonVisible = await page
-          .locator("[data-plan-empty] button", { hasText: "去项目看板建工作项" })
-          .isVisible();
-        record("空态给了可以直接点的出路按钮", buttonVisible, `按钮可见=${buttonVisible}`);
+        await page.locator("[data-plan-empty]").getByRole("button", { name: "在本迭代新建工作项" }).click()
+        const form = page.locator(".issue-dialog:visible").first()
+        await form.waitFor({ timeout: 8000 })
+        record("空态点击后打开新建工作项表单", await form.isVisible())
       } finally {
         await context.close();
       }

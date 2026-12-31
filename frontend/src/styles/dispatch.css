@@ -71,7 +71,7 @@ html[data-theme="dark"] #app .board__column-terminal { color:#99f6cf; background
 #app .dashboard .dash-hero__actions {width:100%; flex-wrap:wrap}
 #app .dashboard .dash-hero__actions .ripple-btn--primary {background:#ffae70;color:#35200c}
 #app .dashboard .dash-hero__actions .ripple-btn--default {background:#155351;color:#fff;border:1px solid #669c91}
-#app .dashboard .dash-stats { gap:0;background:var(--bg-card);border:1px solid var(--border-color);border-radius:0 0 14px 14px; margin-bottom:var(--surface-gap);padding:12px 0 }
+#app .dashboard .dash-stats { gap:8px;background:var(--bg-card);border:1px solid var(--border-color);border-radius:0 0 14px 14px; margin-bottom:var(--surface-gap);padding:12px 0 }
 #app .dashboard .dash-stat {border:0;background:none;border-radius:0;box-shadow:none;padding:4px 22px;grid-template-columns:auto minmax(0,1fr) auto}
 #app .dashboard .dash-stat:is(:hover,:focus-visible) {background:var(--bg-subtle)}
 #app .dashboard .dash-stat:is(:hover,:focus-visible) .dash-stat__arrow {color:var(--el-color-primary)}

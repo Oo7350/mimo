@@ -1486,6 +1486,7 @@ async function handleGovernanceUpdated() {
     border: 1px solid var(--border-color);
   }
   &__gantt-title {
+    min-height: var(--control-h-sm, 28px);
     display: flex;
     align-items: center;
     gap: 6px;

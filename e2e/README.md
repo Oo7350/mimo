@@ -4,6 +4,14 @@
 
 设置 MIMO_TEST_BASE、MIMO_STORY_PATH（如 /projects/24/board?issue=111）及 PLAYWRIGHT_MODULE，运行 `node e2e/board-batch.mjs`。演示项目需有成员、可选迭代和至少两列。脚本模拟三条任务和写请求，验证四种操作、跳过、局部失败及重试。SHOTS 可指定截图目录。
 
+迭代空态检查直接建卡弹窗。迭代删除检查先建卡再以 KEEP 结项。账号说明和看板筛选需展开后检查。
+
+### 批量操作真实写入
+
+仅在独立演示库运行。需有演示管理员、团队 1、默认看板模板，并确保前端代理指向该库。设置 `PLAYWRIGHT_MODULE` 和 `MIMO_ISOLATED_BATCH=1` 后执行 `node e2e/board-batch-live.mjs http://127.0.0.1:5173`。
+
+脚本创建临时项目和两张任务卡，经浏览器提交指派、优先级、移动和排期，逐项从接口回读。弹窗打开后用另一次请求给已完成卡先排期，确认批量操作保留先写入的迭代。解除冲突后检查只重试失败卡。结束时彻底清理本次创建的测试项目。
+
 ## 审批决策回归
 
 仅在独立 seed-demo 测试库设置 MIMO_ISOLATED_APPROVAL=1、MIMO_API（含 /api）及 PLAYWRIGHT_MODULE。执行 `node e2e/approval-decisions.mjs <独立前端地址>`，前端代理必须指向同一测试库。测试创建临时团队与项目，使用演示账号并发认领和审批，触发重复编号，核对历史权限、排除待处理项、刷新后查询、重试次数、手机布局和真实审批删除。直接删除异常用浏览器模拟。结束后清理临时项目和团队，测试库保留审计与回收站记录。

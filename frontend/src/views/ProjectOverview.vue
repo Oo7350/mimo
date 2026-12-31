@@ -1276,7 +1276,7 @@ onMounted(() => {
 }
 
 .ov-card { min-width:0 }
-.due-filter { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:8px }
+.due-filter { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:8px }
 .due-filter button { background:var(--bg-subtle); color:var(--text-regular); border:0; font-size:12px; padding:7px 9px; border-radius:8px; cursor:pointer }
 .due-filter button[aria-pressed=true] { color:white; background:var(--el-color-primary) }
 .ov-task { color:var(--text-primary); text-decoration:none }

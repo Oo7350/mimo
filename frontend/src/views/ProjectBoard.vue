@@ -1629,7 +1629,7 @@ onMounted(async () => {
 /* 共用的 chip 外形：preset / type / tab / 全员泳道 都套这一套 */
 .board__preset-btn,
 .board__type-btn,
-.board__tab,
+.board__kanban-tabs :deep(.board__tab),
 .board__admin-flow {
   display: inline-flex;
   align-items: center;
@@ -1664,7 +1664,7 @@ onMounted(async () => {
 }
 
 /* tab 用胶囊形 + 更宽的内边距，和筛选 chip 区分层级 */
-.board__tab {
+.board__kanban-tabs :deep(.board__tab) {
   height: var(--control-h);
   padding: 0 14px;
   border-radius: var(--radius-pill);

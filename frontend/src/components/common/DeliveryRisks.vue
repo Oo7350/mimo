@@ -132,7 +132,7 @@ const rows = computed(() => selected.value === 'late' ? overdue.value : selected
 .risks { margin-bottom:16px; container-type:inline-size; font-size:13px; color:var(--text-regular) }
 header,.row,button { display:flex; align-items:center; justify-content:space-between; gap:8px }
 header { font-size:15px; margin-bottom:10px }
-.metrics { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:6px }
+.metrics { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:8px }
 .metrics button { flex-wrap:wrap; font:inherit; cursor:pointer; color:inherit; padding:10px; background:var(--bg-subtle); border:1px solid transparent; border-radius:10px }
 .metrics button:is(:hover,[aria-pressed=true]) { border-color:var(--color-primary); background:var(--el-color-primary-light-9) }
 b { font-size:15px }

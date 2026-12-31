@@ -402,6 +402,8 @@ const SURFACES = [
     open: async (page) => {
       await page.goto(`${BASE}/projects/1/board`, { waitUntil: "domcontentloaded" });
       await page.waitForTimeout(1800);
+      const filters = page.getByRole("button", { name: /^筛选/ }).first();
+      if (await filters.getAttribute("aria-expanded") === "false") await filters.click();
       await page.locator(".board__filter-select").first().click();
       await page.locator(".el-select-dropdown:visible").first().waitFor({ timeout: 8000 });
       await page.waitForTimeout(500);

@@ -68,6 +68,8 @@ public class IssueDTO {
         private String priority;
         private Long assigneeId;
         private Long sprintId;
+        /** 批量加入迭代时仅允许从 Backlog 加入，普通编辑保持原有语义。 */
+        private Boolean onlyIfUnscheduled;
         private Long columnId;
         private LocalDate dueDate;
         private Integer storyPoints;

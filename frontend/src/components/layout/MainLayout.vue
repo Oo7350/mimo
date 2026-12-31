@@ -960,6 +960,7 @@ watch(() => route.path, () => {
   }
 }
 
+.notification-dropdown__header { gap:8px; flex-wrap:wrap; }
 .notification-dropdown__header small { margin-left:6px; color:var(--text-secondary); font-weight:400; }
 .quiet-mode,.notif-tabs button,.thread-toggle { cursor:pointer; border:0; background:none; color:var(--text-secondary); font:inherit; font-size:13px; }
 .quiet-mode { margin-left:auto; padding:6px; white-space:nowrap; }
@@ -974,7 +975,7 @@ watch(() => route.path, () => {
 .thread-toggle { width:100%; justify-content:space-between; padding:11px 16px; background:var(--bg-page); }
 .notif-item__time b { margin-left:8px; }
 .notif-filters, .notif-tools {
-  display:flex; align-items:center; flex-wrap:wrap; gap:6px; padding:8px 14px;
+  display:flex; align-items:center; flex-wrap:wrap; gap:8px; padding:8px 14px;
 }
 .notif-filters button {
   border:0; background:transparent; color:var(--text-secondary); font:inherit;

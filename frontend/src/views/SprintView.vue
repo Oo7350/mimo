@@ -1913,7 +1913,7 @@ onUnmounted(() => {
 .running__item { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; min-width: 0; }
 .running__item .el-button.is-link { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 
-.phase-filter { display:flex; flex-wrap:wrap; gap:6px; margin:0 0 16px }
+.phase-filter { display:flex; flex-wrap:wrap; gap:8px; margin:0 0 16px }
 .phase-filter button { display:flex; align-items:center; gap:8px; padding:8px 12px; background:var(--bg-card); color:var(--text-regular); font-size:13px; border:1px solid var(--border-color); border-radius:9px; cursor:pointer }
 .phase-filter button[aria-pressed=true] { background:var(--el-color-primary); color:white }
 .phase-progress { display:block; width:100%; height:5px; margin:10px 0 12px; border:0; accent-color:var(--el-color-primary) }

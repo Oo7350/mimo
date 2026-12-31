@@ -115,11 +115,7 @@ async function main() {
   const stillThere = await api(admin, 'GET', `/api/sprints/${sprintId}`)
   ok('1c 拒绝时迭代还在（一行没动）', stillThere.status === 200, `status=${stillThere.status}`)
 
-  // 完成它 → 变成一个干净的、可删的迭代
-  const done = await api(admin, 'PUT', `/api/sprints/${sprintId}/complete`)
-  ok('完成迭代（完成之后才允许删）', done.status === 200, `status=${done.status}`)
-
-  // 1d 里面还有工作项时，默认拒绝并说出真实数量
+  // 结项前建卡，明确保留在原迭代，验证删除时的保护和退回。
   const issue = await api(admin, 'POST', '/api/issues', {
     projectId,
     title: `zzsd${stamp} 挂进迭代的任务`,
@@ -130,6 +126,9 @@ async function main() {
   })
   ok('建一张挂在这个迭代里的工作项', issue.status === 200, `status=${issue.status} ${issue.text.slice(0, 120)}`)
   const issueId = issue.body?.data?.id
+
+  const done = await api(admin, 'PUT', `/api/sprints/${sprintId}/complete`, { moveTo: 'KEEP' })
+  ok('完成迭代（完成之后才允许删）', done.status === 200, `status=${done.status}`)
 
   const delBusy = await api(admin, 'DELETE', `/api/sprints/${sprintId}`)
   ok('1d 有工作项时删除被 409 挡住', delBusy.status === 409, `status=${delBusy.status}`)

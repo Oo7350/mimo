@@ -123,8 +123,10 @@ async function apply(i:IssueCard) {
         if(columnId==null) return {kind:'skip',text:'已取消关闭'} as Result
         await update({status:'DONE',columnId,bugStatus:'CLOSED'})
       } else await update({bugStatus:target.value,status:'IN_PROGRESS'})
+    } else if(action.value==='sprint') {
+      await update({sprintId:target.value,onlyIfUnscheduled:true})
     } else {
-      const key=action.value==='assign'?'assigneeId':action.value==='sprint'?'sprintId':'priority'
+      const key=action.value==='assign'?'assigneeId':'priority'
       await update({[key]:target.value})
     }
     return {kind:'ok',text:'已更新'} as Result

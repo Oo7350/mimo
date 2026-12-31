@@ -248,6 +248,11 @@ public class IssueService {
                                 String versionSource, String changeSummary) {
         Issue issue = issueMapper.lockForTransition(request.getId());
         if (issue == null) throw new BusinessException(ResultCode.ISSUE_NOT_FOUND);
+        // 在行锁内判断，避免批量弹窗打开后覆盖其他人刚保存的排期（含已完成卡）。
+        if (Boolean.TRUE.equals(request.getOnlyIfUnscheduled()) && request.getSprintId() != null
+                && issue.getSprintId() != null) {
+            throw new BusinessException(ResultCode.CONFLICT, "该工作项已有迭代，已保留原排期。请刷新看板核对");
+        }
         issueVersionService.ensureInitialSnapshot(issue, operatorId);
 
         boolean governedEdit = !allowGovernedChanges && hasGovernedChanges(request, issue);

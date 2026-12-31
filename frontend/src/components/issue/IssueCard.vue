@@ -217,7 +217,7 @@ const isDone = computed(() => {
   bottom: 4px;
   right: 8px;
   display: flex;
-  gap: 5px;
+  gap: 8px;
   z-index: 10;
 }
 

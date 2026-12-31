@@ -315,10 +315,13 @@ async function main() {
     }, admin.token)
     await page.goto(`${WEB}/admin/users`, { waitUntil: "load", timeout: 60000 })
     await page.waitForTimeout(2200)
+    const policy = page.locator("details.policy")
+    await policy.locator("summary").click()
+    const explanation = await policy.innerText()
     const body = await page.locator("body").innerText()
     ok("6a 打开「账号管理」页", body.includes("账号管理"), body.slice(0, 140).replace(/\n/g, " | "))
     ok("6b 页面上说明了停用与删除的区别",
-      body.includes("停用") && body.includes("删除") && body.includes("不可恢复"),
+      explanation.includes("停用后账号无法继续访问，可以恢复") && explanation.includes("删除不可撤销"),
       body.slice(0, 200).replace(/\n/g, " | "))
     ok("6c 已删除的账号不出现在列表里", !body.includes(nameA) && !body.includes(nameB),
       `A=${body.includes(nameA)} B=${body.includes(nameB)}`)

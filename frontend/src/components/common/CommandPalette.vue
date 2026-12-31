@@ -329,7 +329,7 @@ function executeSelected() {
 </script>
 
 <style scoped lang="scss">
-.cmd-scopes,.cmd-warning { display:flex; align-items:center; gap:4px; padding:10px 12px; flex-wrap:wrap; }
+.cmd-scopes,.cmd-warning { display:flex; align-items:center; gap:8px; padding:10px 12px; flex-wrap:wrap; }
 .cmd-warning { font-size:13px; color:var(--el-color-danger); }
 .cmd-scopes button { color:var(--text-secondary); background:none; font:inherit; font-size:13px; border:none; border-radius:8px; padding:6px 8px; cursor:pointer; }
 .cmd-scopes button[aria-pressed=true] { color:white; background:var(--color-primary); }
