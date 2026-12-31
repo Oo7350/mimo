@@ -12,6 +12,8 @@ import java.util.List;
  */
 public class UserAdminDTO {
 
+    public record OwnedTeam(Long id, String name) {}
+
     /** 账号列表/详情的一行 */
     @Data
     public static class UserAdminVO {
@@ -35,6 +37,8 @@ public class UserAdminDTO {
         private long openIssueCount;
         /** 他是几个团队的群主 / 几个项目的负责人 —— 不为 0 就删不掉，必须先转交 */
         private int ownedTeamCount;
+        /** 仅系统管理员可从账号目录跨团队代办转交。 */
+        private List<OwnedTeam> ownedTeams = List.of();
         private int ownedProjectCount;
         /** 当前操作者能不能管他（前端据此决定按钮显不显示，后端仍会再判一次） */
         private boolean manageable;

@@ -1,5 +1,13 @@
 # Mimo 端到端用例（核心链路）
 
+`run-all.mjs` 的后端地址按 `--api`、`MIMO_API`、默认 `http://localhost:8080/api` 的顺序选择，并传给子脚本。地址需要带 `/api`。前端代理应指向同一后端。要验证任务抽屉空列表刷新，可在独立演示库设置 `PROBE_FORCE_ANCHOR=1` 后执行 `probe-ui.mjs --gate`。
+
+## 群主交接真实回归
+
+仅在一次性演示库设置 `MIMO_ISOLATED_TEAM=1` 和 `MIMO_TEST_BASE`（前端地址，代理须指向测试库），执行 `node e2e/team-owner-live.mjs`。使用支持 `routeWebSocket` 的 Playwright，可通过 `PLAYWRIGHT_MODULE` 指定模块。需要演示管理员和开放注册。
+
+脚本创建三个普通账号和一个团队。系统管理员从账号目录代办交接，两个成员分别在桌面和手机宽度查看身份。检查通知归属、管理范围、退出入口、过期确认、断线重连、转回、停用后并发交接，以及现任群主的移除和角色保护。结束后删除临时团队和账号，测试库保留审计及逻辑删除记录。
+
 ## 看板批量操作回归
 
 设置 MIMO_TEST_BASE、MIMO_STORY_PATH（如 /projects/24/board?issue=111）及 PLAYWRIGHT_MODULE，运行 `node e2e/board-batch.mjs`。演示项目需有成员、可选迭代和至少两列。脚本模拟三条任务和写请求，验证四种操作、跳过、局部失败及重试。SHOTS 可指定截图目录。

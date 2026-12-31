@@ -26,6 +26,7 @@ export interface AdminUserVO {
   openIssueCount: number
   /** 他是几个团队的群主 / 几个项目的负责人 —— 不为 0 就删不掉，必须先转交 */
   ownedTeamCount: number
+  ownedTeams?: { id: number; name: string }[]
   ownedProjectCount: number
   manageable: boolean
 }

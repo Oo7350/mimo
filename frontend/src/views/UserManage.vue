@@ -52,6 +52,11 @@
               <div v-if="row.ownedTeamCount || row.ownedProjectCount" class="row-sub flag-danger">
                 负责 {{ row.ownedTeamCount }} 个团队、{{ row.ownedProjectCount }} 个项目，删除前需转交
               </div>
+              <div v-if="row.ownedTeams?.length" class="owned-teams">
+                <router-link v-for="team in row.ownedTeams" :key="team.id" :to="`/teams/${team.id}`">
+                  转交群主 · {{ team.name }}
+                </router-link>
+              </div>
             </div>
             <time class="row-sub"><span>创建于 </span>{{ formatTime(row.createdAt) }}</time>
             <div class="row-actions">
@@ -434,6 +439,8 @@ onMounted(load)
 .state::before { content:""; display:inline-block; width:6px; height:6px; background:currentColor; border-radius:50%; margin-right:4px; vertical-align:2px }
 .active { color:var(--el-color-primary) }
 .row-sub { color:var(--text-regular); font-size:12px }
+.owned-teams { display:flex; flex-wrap:wrap; gap:8px; min-width:0 }
+.owned-teams a { display:inline-flex; align-items:center; min-height:28px; color:var(--el-color-primary); overflow-wrap:anywhere }
 .row-actions { justify-content:flex-end; gap:6px }
 time span { display:none }
 .directory :deep(.el-pagination) { padding:0 14px 16px; flex-wrap:wrap; gap:6px }

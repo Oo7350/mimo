@@ -50,6 +50,7 @@ public class TeamService {
     private final ProjectService projectService;
     private final AccessControlService accessControlService;
     private final PresenceService presenceService;
+    private final WebSocketService webSocketService;
 
     public TeamVO create(CreateRequest request, Long ownerId) {
         if (teamMapper.exists(new LambdaQueryWrapper<Team>().eq(Team::getName, request.getName()))) {
@@ -70,10 +71,12 @@ public class TeamService {
         return toVO(team);
     }
 
-    public TeamVO getById(Long teamId) {
+    public TeamVO getById(Long teamId, Long viewerId) {
         Team team = teamMapper.selectById(teamId);
         if (team == null) throw new BusinessException(ResultCode.TEAM_NOT_FOUND);
-        return toVO(team);
+        TeamVO result = toVO(team);
+        result.setCanManageOwner(canActAsOwner(team, viewerId));
+        return result;
     }
 
     /**
@@ -81,8 +84,7 @@ public class TeamService {
      */
     @Transactional
     public TeamVO updateTeam(Long teamId, UpdateRequest request, Long operatorId) {
-        Team team = teamMapper.selectById(teamId);
-        if (team == null) throw new BusinessException(ResultCode.TEAM_NOT_FOUND);
+        Team team = lockTeam(teamId);
         if (!isTeamAdmin(teamId, operatorId)) {
             throw new BusinessException(ResultCode.NOT_TEAM_ADMIN);
         }
@@ -199,9 +201,12 @@ public class TeamService {
 
     @Transactional
     public void removeMember(Long teamId, Long userId, Long operatorId) {
-        // 检查操作者是否为管理员（系统admin 或 团队admin）
+        Team team = lockTeam(teamId);
         if (!isTeamAdmin(teamId, operatorId)) {
             throw new BusinessException(ResultCode.NOT_TEAM_ADMIN);
+        }
+        if (userId.equals(team.getOwnerId())) {
+            throw new BusinessException(ResultCode.CONFLICT, "请先转让群主，再移除原群主");
         }
         // 不能移除自己
         if (userId.equals(operatorId)) {
@@ -219,6 +224,13 @@ public class TeamService {
         }
     }
 
+    // 交接、成员退出与团队更新按同一行串行执行，避免用旧群主信息覆盖新结果。
+    private Team lockTeam(Long teamId) {
+        Team team = teamMapper.lockById(teamId);
+        if (team == null) throw new BusinessException(ResultCode.TEAM_NOT_FOUND);
+        return team;
+    }
+
     /**
      * 能不能以"群主身份"对这个团队动手（v2.22.38）。
      *
@@ -227,10 +239,10 @@ public class TeamService {
      * 而"删账号"这条新规则恰好要求"先转交团队"，两边的门一合，团队和账号就一起被钉死。
      * 系统管理员本来就是兜底角色（项目那边早就是"永远放行"），这里对齐。
      */
-    private boolean canActAsOwner(Long teamId, Long operatorId) {
+    private boolean canActAsOwner(Team team, Long operatorId) {
         if (operatorId == null) return false;
         if (accessControlService.isSystemAdmin(operatorId)) return true;
-        return isTeamOwner(teamId, operatorId);
+        return operatorId.equals(team.getOwnerId());
     }
 
     /**
@@ -238,9 +250,8 @@ public class TeamService {
      */
     @Transactional
     public void deleteTeam(Long teamId, Long operatorId) {
-        Team team = teamMapper.selectById(teamId);
-        if (team == null) throw new BusinessException(ResultCode.TEAM_NOT_FOUND);
-        if (!canActAsOwner(teamId, operatorId)) {
+        Team team = lockTeam(teamId);
+        if (!canActAsOwner(team, operatorId)) {
             throw new BusinessException(ResultCode.FORBIDDEN, "只有群主或系统管理员可以删除团队");
         }
         // 审计日志
@@ -297,13 +308,7 @@ public class TeamService {
                 .eq(TeamMember::getUserId, userId)) != null;
     }
 
-    /**
-     * 检查用户是否为团队群主
-     */
-    /** 转交群主后给当事人发一条通知（新群主 / 旧群主各一条，内容不同） */
-    private void notifyTeamOwnerChange(Long teamId, Long userId, String otherName) {
-        Team team = teamMapper.selectById(teamId);
-        if (team == null) return;
+    private void notifyTeamOwnerChange(Team team, Long userId, String otherName) {
         boolean isNew = team.getOwnerId() != null && team.getOwnerId().equals(userId);
         Notification n = new Notification();
         n.setUserId(userId);
@@ -314,7 +319,7 @@ public class TeamService {
         n.setContent(isNew
                 ? "群主身份已转交给你，你可以设置管理员、转交群主、删除团队。"
                 : "群主已经转交给「" + otherName + "」，你仍然是团队成员。");
-        n.setRelatedId(teamId);
+        n.setRelatedId(team.getId());
         n.setRelatedType("TEAM");
         n.setIsRead(0);
         notificationService.create(n);
@@ -331,7 +336,7 @@ public class TeamService {
     @Transactional
     public void leaveTeam(Long teamId, Long userId) {
         // 群主不能退出，只能转让或解散
-        if (isTeamOwner(teamId, userId)) {
+        if (userId.equals(lockTeam(teamId).getOwnerId())) {
             throw new BusinessException(ResultCode.FORBIDDEN, "群主不能退出团队，请先转让群主或解散团队");
         }
         
@@ -348,11 +353,19 @@ public class TeamService {
      * 转让群主（当前群主或系统管理员可用）
      */
     @Transactional
-    public void transferOwner(Long teamId, Long currentOwnerId, Long newOwnerId) {
-        if (!canActAsOwner(teamId, currentOwnerId)) {
+    public void transferOwner(Long teamId, Long operatorId, Long newOwnerId, Long expectedOwnerId) {
+        Team team = lockTeam(teamId);
+        Long previousId = team.getOwnerId();
+        if (!canActAsOwner(team, operatorId)) {
             throw new BusinessException(ResultCode.FORBIDDEN, "只有群主或系统管理员可以转让群主身份");
         }
         if (newOwnerId == null) throw new BusinessException(ResultCode.BAD_REQUEST, "要转交给谁？");
+        if (expectedOwnerId != null && !expectedOwnerId.equals(previousId)) {
+            throw new BusinessException(ResultCode.CONFLICT, "群主已变更，请核对当前群主后重试");
+        }
+        if (newOwnerId.equals(previousId)) {
+            throw new BusinessException(ResultCode.CONFLICT, "该成员已经是群主");
+        }
         User next = userMapper.selectById(newOwnerId);
         if (next == null) throw new BusinessException(ResultCode.USER_NOT_FOUND, "接手的人不存在（可能已被删除）");
         if (next.getStatus() != null && !"ACTIVE".equals(next.getStatus())) {
@@ -368,32 +381,29 @@ public class TeamService {
         }
         
         // 更新团队的ownerId
-        Team team = teamMapper.selectById(teamId);
         team.setOwnerId(newOwnerId);
         teamMapper.updateById(team);
         
         // 留痕 + 让两边都知道（v2.22.38）：以前转交群主是"悄悄发生"的 ——
         // 当事人只会在某次请求里突然失去权限，没有任何一句话解释。
-        User operator = userMapper.selectById(currentOwnerId);
+        User operator = userMapper.selectById(operatorId);
         ActivityLog log = new ActivityLog();
-        log.setUserId(currentOwnerId);
+        log.setUserId(operatorId);
         log.setUsername(operator != null ? operator.getUsername() : "系统");
         log.setTargetType("TEAM");
         log.setTargetId(teamId);
         log.setAction("TRANSFER_OWNER");
-        log.setDetail("把群主转交给「" + next.getUsername() + "」");
+        log.setDetail("原群主 ID " + previousId + "，转交给「" + next.getUsername() + "」");
         activityLogService.save(log);
-        notifyTeamOwnerChange(teamId, newOwnerId, next.getUsername());
-        if (!newOwnerId.equals(currentOwnerId)) {
-            notifyTeamOwnerChange(teamId, currentOwnerId, next.getUsername());
-        }
-
         // 新群主设为管理员（如果还不是的话）
         if (!"ROLE_ADMIN".equals(newOwnerMember.getRole())) {
             newOwnerMember.setRole("ROLE_ADMIN");
             teamMemberMapper.updateById(newOwnerMember);
             RequestScopedCache.invalidate(RequestScopedCache.Namespace.PERMISSION);
         }
+        notifyTeamOwnerChange(team, newOwnerId, next.getUsername());
+        if (previousId != null) notifyTeamOwnerChange(team, previousId, next.getUsername());
+        webSocketService.teamOwnerChanged(teamId);
     }
 
     /**
@@ -401,10 +411,14 @@ public class TeamService {
      */
     @Transactional
     public void setMemberRole(Long teamId, Long targetUserId, Long operatorId, String newRole) {
-        if (!canActAsOwner(teamId, operatorId)) {
+        Team team = lockTeam(teamId);
+        if (!canActAsOwner(team, operatorId)) {
             throw new BusinessException(ResultCode.FORBIDDEN, "只有群主或系统管理员可以设置管理员");
         }
         
+        if (targetUserId.equals(team.getOwnerId())) {
+            throw new BusinessException(ResultCode.CONFLICT, "请先转让群主，再修改原群主的角色");
+        }
         // 不能修改自己的角色
         if (targetUserId.equals(operatorId)) {
             throw new BusinessException(ResultCode.BAD_REQUEST, "不能修改自己的角色");

@@ -33,7 +33,7 @@ public class TeamController {
     @GetMapping("/{id}")
     public Result<TeamVO> getById(@PathVariable Long id, Authentication auth) {
         assertCanReadTeam(id, getLongPrincipal(auth));
-        return Result.success(teamService.getById(id));
+        return Result.success(teamService.getById(id, getLongPrincipal(auth)));
     }
 
     /**
@@ -104,12 +104,13 @@ public class TeamController {
     }
 
     /**
-     * 转让群主（仅当前群主可用）
+     * 转让群主（当前群主或系统管理员）
      */
     @PutMapping("/{teamId}/transfer-owner")
-    public Result<Void> transferOwner(@PathVariable Long teamId, @RequestParam Long newOwnerId, Authentication auth) {
+    public Result<Void> transferOwner(@PathVariable Long teamId, @RequestParam Long newOwnerId,
+                                      @RequestParam(required = false) Long expectedOwnerId, Authentication auth) {
         Long currentUserId = getLongPrincipal(auth);
-        teamService.transferOwner(teamId, currentUserId, newOwnerId);
+        teamService.transferOwner(teamId, currentUserId, newOwnerId, expectedOwnerId);
         return Result.successMessage("群主转让成功");
     }
 

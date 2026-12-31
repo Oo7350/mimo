@@ -32,6 +32,17 @@ public class WebSocketService {
         });
     }
 
+    // 只提示团队页重新读取权限，不在广播里携带成员资料。
+    public void teamOwnerChanged(Long teamId) {
+        afterCommit(() -> {
+            try {
+                realtimeBridge.broadcast("/topic/team-chat/" + teamId, java.util.Map.of("type", "TEAM_OWNER_CHANGED"));
+            } catch (RuntimeException ex) {
+                log.warn("Team refresh failed for team {}", teamId, ex);
+            }
+        });
+    }
+
     public void sendBoardUpdate(Long projectId, BoardSyncEvent event) {
         afterCommit(() -> publishBoard(projectId, event));
     }

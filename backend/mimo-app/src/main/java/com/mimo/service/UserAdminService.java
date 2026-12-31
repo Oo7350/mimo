@@ -8,6 +8,7 @@ import com.mimo.common.BusinessException;
 import com.mimo.common.ResultCode;
 import com.mimo.dto.UserAdminDTO.DeleteUserResult;
 import com.mimo.dto.UserAdminDTO.UserAdminVO;
+import com.mimo.dto.UserAdminDTO.OwnedTeam;
 import com.mimo.entity.Notification;
 import com.mimo.entity.Project;
 import com.mimo.entity.Team;
@@ -619,8 +620,16 @@ public class UserAdminService {
                 new LambdaQueryWrapper<ProjectMember>().eq(ProjectMember::getUserId, u.getId())).longValue());
         Long open = issueMapper.countOpenByAssigneeGlobal(u.getId());
         vo.setOpenIssueCount(open == null ? 0 : open);
-        vo.setOwnedTeamCount((int) teamMapper.selectCount(
-                new LambdaQueryWrapper<Team>().eq(Team::getOwnerId, u.getId())).longValue());
+        LambdaQueryWrapper<Team> owned = new LambdaQueryWrapper<Team>().eq(Team::getOwnerId, u.getId());
+        if (operatorIsSystemAdmin) {
+            List<OwnedTeam> teams = teamMapper.selectList(owned.select(Team::getId, Team::getName)
+                    .orderByAsc(Team::getId)).stream()
+                    .map(team -> new OwnedTeam(team.getId(), team.getName())).collect(Collectors.toList());
+            vo.setOwnedTeamCount(teams.size());
+            vo.setOwnedTeams(teams);
+        } else {
+            vo.setOwnedTeamCount(teamMapper.selectCount(owned).intValue());
+        }
         vo.setOwnedProjectCount((int) projectMapper.selectCount(
                 new LambdaQueryWrapper<Project>().eq(Project::getOwnerId, u.getId())).longValue());
 

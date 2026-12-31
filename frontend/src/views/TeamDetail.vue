@@ -37,7 +37,7 @@
             <el-icon><Plus /></el-icon> 邀请成员
           </el-button>
           <el-button 
-            v-if="!isTeamOwner" 
+            v-if="myTeamRole && !isTeamOwner"
             type="warning" 
             plain 
             round 
@@ -100,14 +100,14 @@
               >
                 {{ team?.ownerId === m.userId ? '群主' : (m.role === 'ROLE_ADMIN' ? '管理员' : '成员') }}
               </el-tag>
-              <el-dropdown v-if="(isTeamOwner || (isTeamAdmin && m.role !== 'ROLE_ADMIN')) && m.userId !== userStore.userInfo?.id && m.userId !== team?.ownerId"
+              <el-dropdown v-if="(canManageOwner || (isTeamAdmin && m.role !== 'ROLE_ADMIN')) && m.userId !== userStore.userInfo?.id && m.userId !== team?.ownerId"
                 trigger="click" @command="(action: string) => manageMember(m, action)">
                 <el-button size="small" :disabled="memberBusy" :aria-label="'管理 ' + m.username">管理</el-button>
                 <template #dropdown>
                   <el-dropdown-menu>
-                    <el-dropdown-item v-if="isTeamOwner" command="transfer">转让群主</el-dropdown-item>
-                    <el-dropdown-item v-if="isTeamOwner" command="admin">{{ m.role === 'ROLE_ADMIN' ? '取消管理员' : '设为管理员' }}</el-dropdown-item>
-                    <el-dropdown-item v-if="isTeamAdmin && m.role !== 'ROLE_ADMIN'" command="remove" :divided="!!isTeamOwner">移除</el-dropdown-item>
+                    <el-dropdown-item v-if="canManageOwner" command="transfer">转让群主</el-dropdown-item>
+                    <el-dropdown-item v-if="canManageOwner" command="admin">{{ m.role === 'ROLE_ADMIN' ? '取消管理员' : '设为管理员' }}</el-dropdown-item>
+                    <el-dropdown-item v-if="isTeamAdmin && m.role !== 'ROLE_ADMIN'" command="remove" :divided="!!canManageOwner">移除</el-dropdown-item>
                   </el-dropdown-menu>
                 </template>
               </el-dropdown>
@@ -487,7 +487,8 @@ const isTeamAdmin = computed(() => {
   return myTeamRole.value === 'ROLE_ADMIN'
 })
 
-// 是否为群主（团队创建者）
+// 系统管理员可代办交接，退出团队仍按实际群主身份判断。
+const canManageOwner = computed(() => team.value?.canManageOwner === true)
 const isTeamOwner = computed(() => {
   return team.value && team.value.ownerId === userStore.userInfo?.id
 })
@@ -582,24 +583,29 @@ async function handleLeaveTeam() {
 // 转让群主
 async function manageMember(member: any, action: string) {
   if (memberBusy.value || member.userId === userStore.userInfo?.id || member.userId === team.value?.ownerId) return
+  const expectedOwnerId = team.value?.ownerId
   const remove = action === 'remove'
-  if (remove ? (!isTeamAdmin.value || member.role === 'ROLE_ADMIN') : !isTeamOwner.value) return
+  if (remove ? (!isTeamAdmin.value || member.role === 'ROLE_ADMIN') : !canManageOwner.value) return
   const isAdmin = member.role === 'ROLE_ADMIN'
   const title = remove ? '移除成员' : action === 'transfer' ? '转让群主' : isAdmin ? '取消管理员' : '设为管理员'
   memberBusy.value = true
   try {
-    const note = action === 'transfer' ? '转让后你将变为普通管理员。' : ''
+    const note = action === 'transfer'
+      ? `团队「${team.value.name}」的现任群主是「${team.value.ownerName}」。交接后原群主保留原团队角色，接手人可设置管理员、转让群主或解散团队。`
+      : ''
     await ElMessageBox.confirm(`确认对「${member.username}」执行「${title}」？${note}`, title, {
       confirmButtonText: action === 'transfer' ? '确定转让' : '确认', cancelButtonText: '取消', type: 'warning',
     })
     if (remove) await removeMember(teamId, member.userId)
-    else if (action === 'transfer') await transferOwner(teamId, member.userId)
+    else if (action === 'transfer') await transferOwner(teamId, member.userId, expectedOwnerId)
     else if (action === 'admin') await (isAdmin ? unsetMemberAdmin : setMemberAdmin)(teamId, member.userId)
     else return
     ElMessage.success(`${title}成功`)
     await fetchData()
   } catch (error) {
-    if (error !== 'cancel' && error !== 'close' && !wasReported(error)) ElMessage.error('操作失败，请刷新后重试')
+    if (error === 'cancel' || error === 'close') return
+    if (!wasReported(error)) ElMessage.error('操作失败，请刷新后重试')
+    if (action === 'transfer') void refreshTeamAccess()
   } finally {
     memberBusy.value = false
   }
@@ -701,7 +707,14 @@ function insertEmoji(emoji: string) {
 
 // WebSocket 实时接收消息
 const ws = useWebSocket()
+watch(ws.connected, online => {
+  if (online && team.value) void refreshTeamAccess()
+})
 ws.subscribe(`/topic/team-chat/${teamId}`, (data: any) => {
+  if (data.type === "TEAM_OWNER_CHANGED") {
+    void refreshTeamAccess()
+    return
+  }
   if (data.type === "CHAT_MESSAGE" && data.message) {
     const msg: ChatMsg = data.message
     msg.isMine = msg.senderId === myUserId
@@ -880,17 +893,31 @@ async function searchUserOptions(query: string) {
   }
 }
 
+async function refreshTeamAccess() {
+  try {
+    await fetchData()
+    await fetchPendingApprovals()
+  } catch {
+    teamFailed.value = true
+  }
+}
+
+let fetchVersion = 0
 async function fetchData() {
+  const version = ++fetchVersion
   const [teamRes, membersRes, projectsRes, roleRes] = await Promise.all([
     getTeamById(teamId),
     getMembers(teamId),
     getProjectsByTeam(teamId),
     getTeamRole(teamId).catch(() => ({ data: null })), // 获取用户角色，失败则忽略
   ])
+  if (version !== fetchVersion) return
+  teamFailed.value = false
   team.value = teamRes.data
   members.value = membersRes.data || []
   projects.value = projectsRes.data || []
-  myTeamRole.value = roleRes.data // 当前用户在团队中的角色
+  if (roleRes.data === 'ROLE_ADMIN' && userStore.adminScope === 'NONE') void userStore.fetchUserInfo()
+  myTeamRole.value = roleRes.data
 }
 
 async function handleInvite() {

@@ -48,6 +48,7 @@ class TeamServiceTest {
     @Mock private ProjectMemberMapper projectMemberMapper;
     @Mock private ProjectService projectService;
     @Mock private RoleService roleService;
+    @Mock private WebSocketService webSocketService;
     @Mock private NotificationService notificationService;
 
     private final PresenceService presenceService = new PresenceService();
@@ -57,7 +58,7 @@ class TeamServiceTest {
                 activityLogService, notificationService, userLevelMapper, projectMapper, projectMemberMapper,
                 projectService,
                 new AccessControlService(roleService, userMapper, teamMemberMapper),
-                presenceService);
+                presenceService, webSocketService);
     }
 
     private User adminUser(long id) {
@@ -86,8 +87,52 @@ class TeamServiceTest {
     }
 
     @Test
+    void delegatedTransferNotifiesBothOwnersAndKeepsOperatorInAudit() {
+        Team team = teamOwnedBy(1L);
+        when(teamMapper.lockById(7L)).thenReturn(team);
+        when(userMapper.selectById(2L)).thenReturn(adminUser(2L));
+        when(userMapper.selectById(3L)).thenReturn(adminUser(3L));
+        TeamMember next = new TeamMember();
+        next.setRole("ROLE_MEMBER");
+        when(teamMemberMapper.selectOne(any())).thenReturn(next);
+
+        service().transferOwner(7L, 2L, 3L, 1L);
+
+        assertThat(team.getOwnerId()).isEqualTo(3L);
+        assertThat(next.getRole()).isEqualTo("ROLE_ADMIN");
+        verify(activityLogService).save(org.mockito.ArgumentMatchers.argThat(log -> log.getUserId().equals(2L)));
+        var notices = org.mockito.ArgumentCaptor.forClass(com.mimo.entity.Notification.class);
+        verify(notificationService, times(2)).create(notices.capture());
+        assertThat(notices.getAllValues()).extracting("userId").containsExactlyInAnyOrder(1L, 3L);
+        verify(webSocketService).teamOwnerChanged(7L);
+    }
+
+    @Test
+    void staleConfirmationAndDuplicateTransferHaveNoSideEffects() {
+        when(teamMapper.lockById(7L)).thenReturn(teamOwnedBy(1L));
+        when(userMapper.selectById(2L)).thenReturn(adminUser(2L));
+        assertThatThrownBy(() -> service().transferOwner(7L, 2L, 3L, 4L))
+                .isInstanceOf(BusinessException.class).hasMessageContaining("群主已变更");
+        assertThatThrownBy(() -> service().transferOwner(7L, 2L, 1L, null))
+                .isInstanceOf(BusinessException.class).hasMessageContaining("已经是群主");
+        verify(teamMapper, never()).updateById(any(Team.class));
+        org.mockito.Mockito.verifyNoInteractions(notificationService, activityLogService, webSocketService);
+    }
+
+    @Test
+    void ownerMustTransferBeforeRemovalOrDemotion() {
+        when(teamMapper.lockById(7L)).thenReturn(teamOwnedBy(1L));
+        when(userMapper.selectById(2L)).thenReturn(adminUser(2L));
+        assertThatThrownBy(() -> service().removeMember(7L, 1L, 2L))
+                .isInstanceOf(BusinessException.class).hasMessageContaining("先转让群主");
+        assertThatThrownBy(() -> service().setMemberRole(7L, 1L, 2L, "ROLE_MEMBER"))
+                .isInstanceOf(BusinessException.class).hasMessageContaining("先转让群主");
+        verify(teamMemberMapper, never()).delete(any());
+    }
+
+    @Test
     void deleteTeamShouldAlsoDeleteItsProjects() {
-        when(teamMapper.selectById(7L)).thenReturn(teamOwnedBy(1L));
+        when(teamMapper.lockById(7L)).thenReturn(teamOwnedBy(1L));
         User owner = new User();
         owner.setId(1L);
         owner.setUsername("owner");
@@ -106,7 +151,7 @@ class TeamServiceTest {
 
     @Test
     void deleteTeamWithoutProjectsShouldNotTouchProjectService() {
-        when(teamMapper.selectById(7L)).thenReturn(teamOwnedBy(1L));
+        when(teamMapper.lockById(7L)).thenReturn(teamOwnedBy(1L));
         when(userMapper.selectById(1L)).thenReturn(null);
         when(projectMapper.selectList(any())).thenReturn(List.of());
 
@@ -118,7 +163,7 @@ class TeamServiceTest {
 
     @Test
     void onlyOwnerOrSystemAdminCanDeleteTeam() {
-        when(teamMapper.selectById(7L)).thenReturn(teamOwnedBy(1L));
+        when(teamMapper.lockById(7L)).thenReturn(teamOwnedBy(1L));
 
         assertThatThrownBy(() -> service().deleteTeam(7L, 2L))
                 .isInstanceOf(BusinessException.class)
@@ -135,7 +180,7 @@ class TeamServiceTest {
      */
     @Test
     void systemAdminCanTakeOverTeamHeDoesNotOwn() {
-        when(teamMapper.selectById(7L)).thenReturn(teamOwnedBy(1L));
+        when(teamMapper.lockById(7L)).thenReturn(teamOwnedBy(1L));
         // 旧字段 ROLE_ADMIN 就能短路成"系统管理员"，不必再去查 RBAC 两张表
         when(userMapper.selectById(2L)).thenReturn(adminUser(2L));
         when(projectMapper.selectList(any())).thenReturn(List.of());
@@ -146,7 +191,7 @@ class TeamServiceTest {
 
     @Test
     void deleteTeamShouldRejectMissingTeam() {
-        when(teamMapper.selectById(404L)).thenReturn(null);
+        when(teamMapper.lockById(404L)).thenReturn(null);
 
         assertThatThrownBy(() -> service().deleteTeam(404L, 1L))
                 .isInstanceOf(BusinessException.class);

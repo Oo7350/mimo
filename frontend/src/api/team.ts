@@ -36,8 +36,8 @@ export function leaveTeam(teamId: number) {
   return request.post(`/teams/${teamId}/leave`)
 }
 
-export function transferOwner(teamId: number, newOwnerId: number) {
-  return request.put(`/teams/${teamId}/transfer-owner`, null, { params: { newOwnerId } })
+export function transferOwner(teamId: number, newOwnerId: number, expectedOwnerId: number) {
+  return request.put(`/teams/${teamId}/transfer-owner`, null, { params: { newOwnerId, expectedOwnerId } })
 }
 
 export function setMemberAdmin(teamId: number, userId: number) {

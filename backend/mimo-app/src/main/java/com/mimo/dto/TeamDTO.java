@@ -40,6 +40,7 @@ public class TeamDTO {
         private String description;
         private Long ownerId;
         private String ownerName;
+        private Boolean canManageOwner;
         private Integer memberCount;
         private LocalDateTime createdAt;
     }

@@ -330,14 +330,17 @@ const SURFACES = [
     scope: [".task-drawer"],
     open: async (page) => {
       await page.goto(`${BASE}/`, { waitUntil: "domcontentloaded" });
-      await page.waitForTimeout(1800);
-      // 「我的」模式下没有 .flow-task（那是全员任务流的卡片），要先切到「全员」。
-      // 这是探针自己的坑：第一版直接点 .flow-task，25 秒超时。
-      const scopeOpts = page.locator(".admin-scope__option");
-      if ((await scopeOpts.count()) > 1) {
-        await scopeOpts.nth(1).click();
-        await page.waitForTimeout(1600);
-      }
+      // 等实际请求完成再判断空态，避免在工作台还没加载时创建多余的卡。
+      const loadFlow = async (button) => {
+        const [response] = await Promise.all([
+          page.waitForResponse(r => new URL(r.url()).pathname === "/api/workbench/team"),
+          button.click(),
+        ]);
+        if (!response.ok()) throw new Error(`读取全员任务流失败 HTTP ${response.status()}`);
+        await response.finished();
+        await page.locator(".admin-scope__hint button:not(.is-loading)").waitFor();
+      };
+      await loadFlow(page.locator(".admin-scope__option").nth(1));
       // v2.22.30（BUG-215 同源）：空库里"没有负责人"的基线卡不会出现在任何成员列，
       // 全员流一张 .flow-task 都没有 → 抽屉打不开、探针把它记成 `浮层没量成`。
       // CI #116 就红在这里（e2e 套件全绿，只剩探针）。规矩是"探针自己造、自己删"。
@@ -346,12 +349,8 @@ const SURFACES = [
         if (seeded?.id) {
           seededIssueIds.push(seeded.id);
           console.log(`  全员流没卡，先造一张锚点卡：${seeded.key}（${seeded.owner} 负责，列 ${seeded.column}）—— 量完删掉`);
-          if ((await scopeOpts.count()) > 1) {
-            await scopeOpts.nth(0).click();
-            await page.waitForTimeout(700);
-            await scopeOpts.nth(1).click();
-            await page.waitForTimeout(1600);
-          }
+          // 切回「全员」会复用原来的空列表。通过页面的刷新按钮读取新建任务。
+          await loadFlow(page.locator(".admin-scope__hint").getByRole("button", { name: "刷新" }));
         } else {
           console.log(`  ⚠ 锚点卡没造出来：${JSON.stringify(seeded)}`);
         }

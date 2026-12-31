@@ -356,7 +356,14 @@ class UserAdminServiceTest {
         page.setTotal(1);
         when(userMapper.selectPage(any(), any())).thenReturn(page);
 
-        assertThat(service().list(null, null, 1, 20, OPERATOR).getRecords()).hasSize(1);
+        Team team = new Team();
+        team.setId(7L);
+        team.setName("测试组");
+        when(teamMapper.selectList(any())).thenReturn(List.of(team));
+        var rows = service().list(null, null, 1, 20, OPERATOR).getRecords();
+        assertThat(rows).hasSize(1);
+        assertThat(rows.get(0).getOwnedTeamCount()).isEqualTo(1);
+        assertThat(rows.get(0).getOwnedTeams().get(0).id()).isEqualTo(7L);
 
         when(accessControlService.isSystemAdmin(OPERATOR)).thenReturn(false);
         when(teamMemberMapper.selectList(any())).thenReturn(List.of());

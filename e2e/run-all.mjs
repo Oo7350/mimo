@@ -30,7 +30,7 @@ const opt = (name, fallback) => {
 };
 
 const BASE = opt("--base", "http://localhost:5173");
-const API = opt("--api", "http://localhost:8080/api");
+const API = opt("--api", process.env.MIMO_API || "http://localhost:8080/api").replace(/\/+$/, "");
 const only = opt("--only", "");
 const withProbes = flag("--probes");
 
@@ -155,7 +155,8 @@ function run(suite) {
     const started = Date.now();
     const child = spawn(process.execPath, [join(HERE, suite.file), suite.arg], {
       cwd: join(HERE, ".."),
-      env: process.env,
+      // 浏览器套件的位置参数是前端地址，造数和登录也必须指向本轮选择的后端。
+      env: { ...process.env, MIMO_API: API },
       // 输出要抓回来统计，所以这里必须 pipe —— 沙箱下若报 EPERM，说明不允许捕获子进程输出
       stdio: ["ignore", "pipe", "pipe"],
     });
