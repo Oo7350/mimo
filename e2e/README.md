@@ -1,5 +1,9 @@
 # Mimo 端到端用例（核心链路）
 
+## 看板批量操作回归
+
+设置 MIMO_TEST_BASE、MIMO_STORY_PATH（如 /projects/24/board?issue=111）及 PLAYWRIGHT_MODULE，运行 `node e2e/board-batch.mjs`。演示项目需有成员、可选迭代和至少两列。脚本模拟三条任务和写请求，验证四种操作、跳过、局部失败及重试。SHOTS 可指定截图目录。
+
 ## 审批决策回归
 
 仅在独立 seed-demo 测试库设置 MIMO_ISOLATED_APPROVAL=1、MIMO_API（含 /api）及 PLAYWRIGHT_MODULE。执行 `node e2e/approval-decisions.mjs <独立前端地址>`，前端代理必须指向同一测试库。测试创建临时团队与项目，使用演示账号并发认领和审批，触发重复编号，核对历史权限、排除待处理项、刷新后查询、重试次数、手机布局和真实审批删除。直接删除异常用浏览器模拟。结束后清理临时项目和团队，测试库保留审计与回收站记录。

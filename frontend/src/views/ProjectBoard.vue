@@ -116,6 +116,8 @@
           <el-icon><WarningFilled /></el-icon> 缺陷
           <span class="board__tab-count">{{ bugTotal }}</span>
         </button>
+        <BatchActions :project-id="projectId" :columns="columns" :bugs="!showTasks" :flow="BUG_STATUS_FLOW"
+          :items="(showTasks ? orderedColumns : bugColumns).flatMap(filteredIssues)" @refresh="fetchBoard" />
         <el-dropdown v-if="showTasks && orderedColumns.length > 1" trigger="click" @command="jumpColumn">
           <button type="button" class="board__tab">跳到列 <el-icon><ArrowDown /></el-icon></button>
           <template #dropdown>
@@ -529,6 +531,7 @@ import draggable from "vuedraggable"
 import { ElMessage, ElMessageBox } from "element-plus"
 import IssueDetailDialog from "@/components/issue/IssueDetailDialog.vue"
 import AiIssueCreator from "@/components/issue/AiIssueCreator.vue"
+import BatchActions from "@/components/issue/BatchActions.vue"
 import IssueCard from "@/components/issue/IssueCard.vue"
 import BugTableView from "@/components/issue/bug/BugTableView.vue"
 import StoryMap from "@/components/issue/story/StoryMap.vue"

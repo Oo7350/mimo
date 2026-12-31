@@ -3,6 +3,7 @@ import { ElMessage } from "element-plus";
 
 declare module "axios" {
   interface AxiosRequestConfig {
+    reportInline?: (message: string) => void;
     explainFailure?: (message: string) => Promise<string>;
   }
 }
@@ -14,6 +15,7 @@ export function wasReported(error: unknown): boolean {
 // 同一消息的并发失败由 Element Plus 显示次数，独立错误保留各自的内容。
 async function report(message: string, config?: AxiosRequestConfig) {
   const detail = config?.explainFailure ? await config.explainFailure(message) : message;
+  if (config?.reportInline) return config.reportInline(detail);
   ElMessage({ type: "error", message: detail, grouping: true, showClose: true,
     duration: detail === message ? 3000 : 6000 });
 }

@@ -3,8 +3,9 @@ import { ElMessageBox } from "element-plus"
 import { getCompletionOptions } from "@/api/board"
 
 // 由服务端过滤工作流、验收与缺陷状态。选择期间规则可能变化，保存时会再次校验。
-export async function chooseCompletionColumn(issueId: number): Promise<number | null> {
-  const { data } = await getCompletionOptions(issueId)
+export async function chooseCompletionColumn(issueId: number, reportInline?: (text:string)=>void): Promise<number | null> {
+  const { data } = await getCompletionOptions(issueId, reportInline)
+  if (!data.length) throw new Error("当前没有可用的完成列")
   if (data.length === 1) return data[0].id
 
   let selected = data[0].id

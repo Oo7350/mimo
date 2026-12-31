@@ -41,6 +41,6 @@ export function moveIssue(data: { issueId: number; targetColumnId: number; sortO
 
 export interface CompletionOption { id: number; name: string }
 
-export function getCompletionOptions(issueId: number) {
-  return request.get<never, { data: CompletionOption[] }>(`/board/issue/${issueId}/completion-options`);
+export function getCompletionOptions(issueId: number, reportInline?: (text:string)=>void) {
+  return request.get<never, { data: CompletionOption[] }>(`/board/issue/${issueId}/completion-options`, {reportInline});
 }

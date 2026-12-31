@@ -15,6 +15,7 @@ declare module 'vue' {
     AssigneeAvatar: typeof import('./components/common/AssigneeAvatar.vue')['default']
     Aurora: typeof import('./components/common/Aurora.vue')['default']
     AuthLayout: typeof import('./components/layout/AuthLayout.vue')['default']
+    BatchActions: typeof import('./components/issue/BatchActions.vue')['default']
     BreadcrumbNav: typeof import('./components/layout/BreadcrumbNav.vue')['default']
     BugCard: typeof import('./components/issue/bug/BugCard.vue')['default']
     BugDialog: typeof import('./components/issue/bug/BugDialog.vue')['default']
