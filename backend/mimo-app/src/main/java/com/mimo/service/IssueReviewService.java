@@ -213,6 +213,16 @@ public class IssueReviewService {
                 .last("LIMIT 1"));
     }
 
+    /** 仅返回本次看板内待验收的工作项编号，不暴露验收内容。 */
+    public List<Long> pendingIssueIds(List<Long> issueIds) {
+        if (issueIds.isEmpty()) return Collections.emptyList();
+        return issueReviewMapper.selectList(new LambdaQueryWrapper<IssueReview>()
+                .select(IssueReview::getIssueId)
+                .in(IssueReview::getIssueId, issueIds)
+                .eq(IssueReview::getStatus, "PENDING"))
+                .stream().map(IssueReview::getIssueId).distinct().toList();
+    }
+
     private boolean existsPending(Long issueId) {
         return issueReviewMapper.exists(new LambdaQueryWrapper<IssueReview>()
                 .eq(IssueReview::getIssueId, issueId)

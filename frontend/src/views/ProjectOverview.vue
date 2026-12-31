@@ -87,6 +87,10 @@
             </div>
           </div>
 
+          <DeliveryRisks :project-id="projectId" :issues="allIssues" :today="today"
+            :pending="pendingReviews" :sprint-id="activeSprint?.id"
+            :loading="burnLoading" :failed="burnFailed && !activeSprint" @refresh="onIssueCreated" />
+
           <div class="overview__grid">
             <!-- 任务状态分布 -->
             <div class="ov-card">
@@ -422,6 +426,7 @@ import { transferProjectOwner } from "@/api/user-admin"
 import { getSprints, getBurndown } from "@/api/sprint"
 import request from "@/api/request"
 import { avatarGradient } from "@/utils/color"
+import DeliveryRisks from "@/components/common/DeliveryRisks.vue"
 import SkeletonLoader from "@/components/common/SkeletonLoader.vue"
 import IssueDetailDialog from "@/components/issue/IssueDetailDialog.vue"
 import ProjectBoardView from "./ProjectBoard.vue"
@@ -450,6 +455,7 @@ const memberChartRef = ref<HTMLElement>()
 const progressChartRef = ref<HTMLElement>()  // 燃尽图 DOM 节点
 const { createChart, disposeCharts } = usePanelCharts()
 const overviewFailed = ref(false)
+const pendingReviews = ref<number[]>([])
 const burnFailed = ref(false)
 const burnLoading = ref(false)
 let loadSequence = 0
@@ -527,6 +533,7 @@ function progressColor(pct: number) {
 
 async function fetchActiveSprintBurndown() {
   const seq = loadSequence
+  activeSprint.value = null
   burnLoading.value = true
   burnFailed.value = false
   burndownData.value = null
@@ -606,6 +613,7 @@ async function fetchData() {
       request.get("/dashboard"),
     ])
     if (seq !== loadSequence) return
+    pendingReviews.value = boardRes.data?.pendingReviewIssueIds || []
     columns.value = boardRes.data?.columns || []
     projectName.value = projRes.data?.name || ""
     teamId.value = projRes.data?.teamId || 0

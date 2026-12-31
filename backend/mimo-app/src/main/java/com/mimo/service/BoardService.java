@@ -99,6 +99,7 @@ public class BoardService {
         BoardVO board = new BoardVO();
         board.setProjectId(projectId);
         board.setColumns(columnVOs);
+        board.setPendingReviewIssueIds(issueReviewService.pendingIssueIds(issueIds));
         return board;
     }
 
@@ -471,6 +472,7 @@ public class BoardService {
         vo.setInProgressSeconds(issue.getInProgressSeconds());
         vo.setSprintId(issue.getSprintId());
         vo.setDueDate(issue.getDueDate());
+        vo.setDependencies(issue.getDependencies());
         vo.setSortOrder(issue.getSortOrder());
         vo.setStoryPoints(issue.getStoryPoints());
         vo.setSeverity(issue.getSeverity());

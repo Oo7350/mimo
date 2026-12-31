@@ -1,5 +1,9 @@
 # Mimo 端到端用例（核心链路）
 
+## 项目交付风险回归
+
+设置 MIMO_TEST_BASE 为演示前端地址，MIMO_STORY_PATH 为 /projects/24/board?issue=111，运行 `node e2e/delivery-risks.mjs`。沿用全局搜索的账号、Playwright 和 SHOTS 配置。只读访问真实概览，有待验收记录时打开验收页签。模拟看板与迭代响应验证各项指标、前置链接、390 像素窄屏、加载失败重试与空数据。
+
 ## 全局搜索回归
 
 设置 MIMO_TEST_BASE 为演示前端地址，MIMO_STORY_PATH 为 /projects/24/board?issue=111，运行 `node e2e/command-palette.mjs`。需有 zhangsan、移动端改版项目与 DEMO4-11。沿用 Playwright 路径、管理员及 SHOTS 变量。脚本只打开创建表单，不提交。个人文档和延迟响应采用模拟数据，项目文档匹配依赖演示目录。

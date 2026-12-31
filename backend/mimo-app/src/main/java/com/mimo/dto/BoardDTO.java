@@ -65,6 +65,7 @@ public class BoardDTO {
 
     @Data
     public static class BoardVO {
+        private List<Long> pendingReviewIssueIds;
         private Long projectId;
         private String projectName;
         private List<ColumnVO> columns;

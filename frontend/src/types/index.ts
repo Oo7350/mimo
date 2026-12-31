@@ -42,6 +42,7 @@ export interface AcceptanceCriterion {
 }
 
 export interface IssueCard {
+  dependencies?: string
   id: number
   issueKey: string
   title: string
