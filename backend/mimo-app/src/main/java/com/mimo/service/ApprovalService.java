@@ -41,6 +41,30 @@ public class ApprovalService {
     private final NotificationService notificationService;
     private final AccessControlService accessControlService;
 
+    public IPage<ApprovalRequestVO> history(Long actor, int page, int size, String filter, Long id) {
+        LambdaQueryWrapper<ApprovalRequest> query = new LambdaQueryWrapper<>();
+        if (!accessControlService.isSystemAdmin(actor)) {
+            List<Long> teams = teamMemberMapper.selectList(new LambdaQueryWrapper<TeamMember>()
+                    .eq(TeamMember::getUserId, actor)).stream()
+                    .map(TeamMember::getTeamId).distinct().filter(t -> isAdmin(actor, t)).toList();
+            if (teams.isEmpty()) throw new BusinessException(ResultCode.FORBIDDEN, "仅管理员可查看审批历史");
+            query.in(ApprovalRequest::getTeamId, teams);
+        }
+        switch (filter) {
+            case "ALL" -> query.ne(ApprovalRequest::getStatus, "PENDING");
+            case "FAILED" -> query.eq(ApprovalRequest::getStatus, "APPROVED")
+                    .eq(ApprovalRequest::getExecStatus, "FAILED");
+            case "APPROVED", "REJECTED", "EXPIRED", "WITHDRAWN" -> query.eq(ApprovalRequest::getStatus, filter);
+            default -> throw new BusinessException(ResultCode.BAD_REQUEST, "未知历史筛选条件");
+        }
+        query.eq(id != null, ApprovalRequest::getId, id)
+                .orderByDesc(ApprovalRequest::getUpdatedAt, ApprovalRequest::getId);
+        IPage<ApprovalRequest> rows = approvalRequestMapper.selectPage(new Page<>(page, size), query);
+        Page<ApprovalRequestVO> out = new Page<>(page, size, rows.getTotal());
+        out.setRecords(toVOList(rows.getRecords()));
+        return out;
+    }
+
     /**
      * 创建审批请求
      */
@@ -388,6 +412,7 @@ public class ApprovalService {
         vo.setApprovedAt(entity.getApprovedAt());
         vo.setRejectReason(entity.getRejectReason());
         vo.setCreatedAt(entity.getCreatedAt());
+        vo.setUpdatedAt(entity.getUpdatedAt());
         // KNOWN-006：审批结果和执行结果分开暴露，前端能看出「通过了但没执行成功」
         vo.setExecStatus(entity.getExecStatus());
         vo.setExecError(entity.getExecError());

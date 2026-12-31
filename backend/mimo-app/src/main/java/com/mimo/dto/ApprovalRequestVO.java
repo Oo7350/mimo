@@ -22,6 +22,7 @@ public class ApprovalRequestVO {
     private LocalDateTime approvedAt;
     private String rejectReason;
     private LocalDateTime createdAt;
+    private LocalDateTime updatedAt;
 
     /** 执行结果：SUCCESS / FAILED；null = 未跟踪（历史数据） */
     private String execStatus;

@@ -2,7 +2,7 @@
 
 ## 审批决策回归
 
-仅在独立 seed-demo 测试库设置 MIMO_ISOLATED_APPROVAL=1、MIMO_API（含 /api）及 PLAYWRIGHT_MODULE。执行 `node e2e/approval-decisions.mjs <独立前端地址>`，前端代理必须指向同一测试库。测试创建临时团队与项目，使用演示账号并发认领和审批，触发重复编号、重试和真实审批删除。直接删除异常用浏览器模拟。结束后清理临时项目和团队，测试库保留审计与回收站记录。
+仅在独立 seed-demo 测试库设置 MIMO_ISOLATED_APPROVAL=1、MIMO_API（含 /api）及 PLAYWRIGHT_MODULE。执行 `node e2e/approval-decisions.mjs <独立前端地址>`，前端代理必须指向同一测试库。测试创建临时团队与项目，使用演示账号并发认领和审批，触发重复编号，核对历史权限、排除待处理项、刷新后查询、重试次数、手机布局和真实审批删除。直接删除异常用浏览器模拟。结束后清理临时项目和团队，测试库保留审计与回收站记录。
 
 ## 项目创建与交付衔接
 

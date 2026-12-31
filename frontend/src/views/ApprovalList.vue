@@ -93,6 +93,9 @@
         </el-table>
       </el-tab-pane>
 
+      <el-tab-pane v-if="isManager" label="审批历史" name="history">
+        <ApprovalHistory v-if="activeTab === 'history'" />
+      </el-tab-pane>
       <el-tab-pane label="我的申请" name="mine">
         <!-- 同理：这里读失败也不能显示成"你还没提过" -->
         <div v-if="myError" class="approval-page__error">
@@ -151,7 +154,8 @@
 
 <script setup lang="ts">
 import { ref, computed, onMounted, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
+import ApprovalHistory from './ApprovalHistory.vue'
 import { getPendingApprovals, getAllPendingApprovals, getMyApprovals } from '@/api/approval'
 import { approvalImpact, useApprovalDecision } from '@/composables/useApprovalDecision'
 import { getMyTeams } from '@/api/team'
@@ -162,6 +166,7 @@ import { Stamp, DocumentChecked } from '@element-plus/icons-vue'
 import { formatRelativeTime } from '@/utils/constants'
 
 const route = useRoute()
+const router = useRouter()
 const userStore = useUserStore()
 
 /** 审批人（系统管理员 / 团队管理员）才看「待审批」；普通成员只有「我的申请」 */
@@ -325,7 +330,16 @@ function onMySizeChange() {
 
 function onTabChange(name: string | number) {
   if (name === 'pending') fetchPending()
-  else fetchMine()
+  else if (name === 'mine') fetchMine()
+  if (name === 'history' || route.query.tab === 'history') {
+    const query = { ...route.query }
+    if (name === 'history') {
+      query.tab = 'history'
+      delete query.id
+      failures.value = []
+    } else delete query.tab
+    void router.replace({ query })
+  }
 }
 
 
@@ -340,7 +354,8 @@ function onTabChange(name: string | number) {
 onMounted(async () => {
   if (!userStore.userInfo) await userStore.fetchUserInfo()
   if (isManager.value) {
-    fetchPending()
+    if (route.query.tab === 'history') activeTab.value = 'history'
+    else fetchPending()
   } else {
     activeTab.value = 'mine'
   }

@@ -57,3 +57,29 @@ export function cleanupExpiredApprovals() {
 export function retryExecution(id: number) {
   return request.post<string>(`/approvals/${id}/retry-execution`)
 }
+
+export interface HistoryRow {
+  id:number
+  title:string
+  teamId:number
+  requesterId:number
+  requesterUsername?:string
+  teamName?:string
+  projectName?:string
+  targetType:string
+  dataJson?:string
+  status:string
+  execStatus?:string
+  execError?:string
+  execAttempts?:number
+  createdAt?:string
+  updatedAt?:string
+  approvedAt?:string
+  lastExecAt?:string
+  rejectReason?:string
+  approverUsername?:string
+}
+
+export function getApprovalHistory(params:{ page:number; filter:string; id?:number }) {
+  return request.get<{records:HistoryRow[];total:number}>('/approvals/history', { params })
+}

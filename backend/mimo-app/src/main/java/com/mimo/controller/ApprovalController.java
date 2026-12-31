@@ -38,6 +38,15 @@ public class ApprovalController {
     @Value("${approval.expire-days:7}")
     private int expireDays;
 
+    @GetMapping("/history")
+    public Result<IPage<ApprovalRequestVO>> history(
+            @RequestParam(defaultValue = "1") @Min(1) int page,
+            @RequestParam(defaultValue = "10") @Min(1) @Max(100) int size,
+            @RequestParam(defaultValue = "ALL") String filter,
+            @RequestParam(required = false) @Min(1) Long id, Authentication auth) {
+        return Result.success(approvalService.history(getLongPrincipal(auth), page, size, filter, id));
+    }
+
     @PostMapping
     @AuditLog(targetType = "'APPROVAL'", targetId = "#result.data.id", action = "'CREATE'", detail = "'提交审批申请: ' + #dto.requestType")
     public Result<ApprovalRequestVO> create(@Valid @RequestBody ApprovalRequestDTO dto, Authentication auth) {
