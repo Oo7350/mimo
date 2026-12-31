@@ -19,6 +19,8 @@ public class Notification {
     private Long relatedId;
     private String relatedType;
     private Integer isRead;
+    private LocalDateTime acknowledgedAt;
+    private Long reminderReviewId;
 
     @TableField(fill = FieldFill.INSERT)
     private LocalDateTime createdAt;

@@ -32,6 +32,12 @@
 
 设置 MIMO_TEST_BASE 和 MIMO_STORY_PATH（如 /projects/24/board?issue=111），运行 `node e2e/delivery-reminders.mjs`。沿用交付风险回归的 Playwright、账号和截图配置。真实清单只读，提醒写请求全部由浏览器拦截。原消息、邮箱回归仍使用 `node e2e/inbox-notifications.mjs`。
 
+### 交付风险真实回执
+
+在一次性演示库设置 `MIMO_ISOLATED_RISK=1` 和 `MIMO_TEST_BASE`，前端代理指向该库的服务。使用 seed-demo.sql 中的 admin、zhangsan、lisi 和团队 1，运行 `node e2e/delivery-ack-live.mjs`。可用 `PLAYWRIGHT_MODULE` 指定 Playwright。
+
+脚本创建独立项目，实际发送站内提醒。覆盖从消息直达、只读、取消、手机确认、负责人实时收到回执、重复与越权提交、解除记录、验收并发确认和打回重提后的旧消息。结束时清理临时项目。运行链路测试时不要同时执行会创建并删除临时卡的控件检查。
+
 ## 项目交付风险回归
 
 设置 MIMO_TEST_BASE 为演示前端地址，MIMO_STORY_PATH 为 /projects/24/board?issue=111，运行 `node e2e/delivery-risks.mjs`。沿用全局搜索的账号、Playwright 和 SHOTS 配置。只读访问真实概览，有待验收记录时打开验收页签。模拟看板与迭代响应验证各项指标、前置链接、390 像素窄屏、加载失败重试与空数据。

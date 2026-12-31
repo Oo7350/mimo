@@ -59,7 +59,7 @@
               {{ tab }}<span v-if="tab === '风险' && riskCount" class="risk-total">{{ riskCount > 99 ? '99+' : riskCount }}</span>
             </button>
           </nav>
-          <DeliveryQueue v-show="section === '风险'" :key="'risk-'+userStore.userInfo?.id"
+          <DeliveryQueue ref="deliveryQueue" v-show="section === '风险'" :key="'risk-'+userStore.userInfo?.id"
             :visible="section === '风险'" :revision="revision" @count="riskCount = $event" @open="openIssueNotice" />
           <NotificationQueue v-if="section === '逾期' || section === '待处理'" :key="userStore.userInfo?.id"
             :overdue="section === '逾期'" :revision="revision" @open="openIssueNotice" />
@@ -113,7 +113,10 @@
                 <div class="notif-item__time">{{ notificationGroup(n) }} · {{ formatRelativeTime(n.createdAt) }}
                   <b>{{ noticeAction(n) }} →</b></div>
               </div>
-              <el-button v-if="!n.isRead" link size="small" :disabled="marking" @click.stop="handleMarkRead(n.id)">标已读</el-button>
+              <div v-if="!n.isRead || isRiskReminder(n)" class="notif-actions">
+                <el-button v-if="isRiskReminder(n)" link type="primary" size="small" @click.stop="showReminder(n.id)">查看跟进</el-button>
+                <el-button v-if="!n.isRead" link size="small" :disabled="marking" @click.stop="handleMarkRead(n.id)">标已读</el-button>
+              </div>
             </div>
             </template>
             <div v-if="!visibleNotifications.length" class="notification-dropdown__empty">已加载的通知中没有匹配项</div>
@@ -380,6 +383,14 @@ const showNotifications = ref(false)
 
 const riskCount = ref(0)
 const section = ref('动态')
+const deliveryQueue = ref<InstanceType<typeof DeliveryQueue>>()
+function isRiskReminder(n: { type: string }) {
+  return n.type === 'DELIVERY_TASK' || n.type === 'TASK_REVIEW_NUDGE'
+}
+function showReminder(id: number) {
+  section.value = '风险'
+  deliveryQueue.value?.showReminder(id)
+}
 const keyword = ref('')
 const grouped = ref(false)
 const expanded = ref(new Set<string>())
@@ -988,6 +999,8 @@ watch(() => route.path, () => {
 .notif-tools .el-button { margin:0; }
 .notif-select input { width:16px; height:16px; accent-color:var(--color-primary); cursor:pointer; }
 .notif-more { width:100%; }
+.notif-actions { display:flex; flex-direction:column; justify-content:center; gap:8px; }
+.notif-actions .el-button { min-height:28px; margin:0; }
 .notif-item {
   overflow-wrap:anywhere;
   display: flex;

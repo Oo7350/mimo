@@ -102,4 +102,80 @@ class DeliveryReminderServiceTest {
         assertTrue(service.list(4L).get(0).resolved());
         assertTrue(service.list(8L).isEmpty());
     }
+
+    private Notification reminder() {
+        Notification n = new Notification();
+        n.setId(12L);
+        n.setRelatedId(1L);
+        n.setUserId(2L);
+        n.setType("DELIVERY_TASK");
+        n.setCreatedAt(LocalDateTime.now());
+        n.setIsRead(1);
+        when(notices.selectOne(any())).thenReturn(n);
+        return n;
+    }
+
+    @Test void explicitReplyEvenWhenAlreadyRead() {
+        Notification n = reminder();
+        assertTrue(service.acknowledge(1L, TASK, 2L, 12L));
+        verify(notices).updateById(argThat((Notification patch) ->
+                patch.getId().equals(12L) && patch.getAcknowledgedAt() != null));
+        verify(notifications).markRead(12L, 2L);
+        n.setAcknowledgedAt(LocalDateTime.now());
+        assertFalse(service.acknowledge(1L, TASK, 2L, 12L));
+        verify(notifications).create(argThat(reply -> reply.getUserId().equals(4L)
+                && reply.getRelatedId().equals(1L) && reply.getType().equals("DELIVERY_TASK_ACK")));
+    }
+
+    @Test void staleOrReassignedOrResolvedCannotReply() {
+        reminder();
+        assertThrows(BusinessException.class, () -> service.acknowledge(1L, TASK, 2L, 11L));
+        assertThrows(BusinessException.class, () -> service.acknowledge(1L, TASK, 4L, 12L));
+        i.setAssigneeId(7L);
+        assertThrows(BusinessException.class, () -> service.acknowledge(1L, TASK, 2L, 12L));
+        i.setAssigneeId(2L);
+        i.setStatus("DONE");
+        assertThrows(BusinessException.class, () -> service.acknowledge(1L, TASK, 2L, 12L));
+        verifyNoInteractions(notifications);
+    }
+
+    @Test void receiptStaysWithReviewRound() {
+        Notification n = reminder();
+        n.setType("TASK_REVIEW_NUDGE");
+        n.setReminderReviewId(5L);
+        IssueReview r = new IssueReview();
+        r.setId(6L);
+        r.setSubmitterId(9L);
+        r.setIssueId(1L);
+        when(reviews.selectList(any())).thenReturn(List.of(r));
+        assertThrows(BusinessException.class, () -> service.acknowledge(1L, REVIEW, 2L, 12L));
+        n.setReminderReviewId(6L);
+        assertTrue(service.acknowledge(1L, REVIEW, 2L, 12L));
+        verify(notifications).create(argThat(reply -> reply.getType().equals("TASK_REVIEW_ACK")));
+    }
+
+    @Test void latestReminderControlsQueueWithoutResolvingRisk() {
+        var p = new ProjectVO();
+        p.setId(3L);
+        p.setOwnerId(4L);
+        when(projects.listByUser(anyLong())).thenReturn(List.of(p));
+        when(issues.selectList(any())).thenReturn(List.of(i));
+        when(users.selectBatchIds(any())).thenReturn(List.of(user));
+        Notification older = reminder();
+        older.setAcknowledgedAt(LocalDateTime.now());
+        Notification latest = reminder();
+        latest.setId(13L);
+        when(notices.selectList(any())).thenReturn(List.of(latest, older));
+        var row = service.list(2L).get(0);
+        assertEquals(13L, row.reminderId());
+        assertTrue(row.canAcknowledge());
+        assertNull(row.acknowledgedAt());
+        assertFalse(service.list(4L).get(0).canAcknowledge());
+        latest.setAcknowledgedAt(LocalDateTime.now());
+        assertFalse(service.list(2L).get(0).canAcknowledge());
+        assertFalse(service.list(4L).get(0).resolved());
+        i.setStatus("DONE");
+        assertTrue(service.list(4L).get(0).resolved());
+        assertEquals(latest.getAcknowledgedAt(), service.list(4L).get(0).acknowledgedAt());
+    }
 }

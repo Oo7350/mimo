@@ -30,6 +30,10 @@ export interface ReminderItem {
   recipientId: number | null
   recipient: string | null
   lastSent: string | null
+  reminderId?: number | null
+  acknowledgedAt?: string | null
+  canAcknowledge: boolean
+  previousReview: boolean
   canRemind: boolean
   resolved: boolean
 }
@@ -41,5 +45,11 @@ export function getDeliveryQueue() {
 export function sendReminder(row: ReminderItem) {
   return request.post<boolean>(`/notifications/risks/${row.id}/${row.kind}`, null, {
     params: { recipientId: row.recipientId },
+  })
+}
+
+export function acknowledgeReminder(row: ReminderItem) {
+  return request.post<boolean>(`/notifications/risks/${row.id}/${row.kind}/acknowledge`, null, {
+    params: { reminderId: row.reminderId },
   })
 }

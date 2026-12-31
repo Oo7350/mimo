@@ -39,10 +39,21 @@ public class NotificationController {
         return Result.success(reminders.remind(id, kind, getLongPrincipal(auth), recipientId));
     }
 
+    @PostMapping("/risks/{id}/{kind}/acknowledge")
+    public Result<Boolean> acknowledge(@PathVariable Long id, @PathVariable DeliveryReminderService.Kind kind,
+                                       @RequestParam Long reminderId, Authentication auth) {
+        return Result.success(reminders.acknowledge(id, kind, getLongPrincipal(auth), reminderId));
+    }
+
     @PostMapping
     public Result<Void> create(@RequestBody Notification notification, Authentication auth) {
         Long userId = getLongPrincipal(auth);
-        if ("DELIVERY_TASK".equalsIgnoreCase(notification.getType())
+        notification.setAcknowledgedAt(null);
+        notification.setReminderReviewId(null);
+        if (notification.getType() != null) notification.setType(notification.getType().trim());
+        if ("DELIVERY_TASK_ACK".equalsIgnoreCase(notification.getType())
+                || "TASK_REVIEW_ACK".equalsIgnoreCase(notification.getType())
+                || "DELIVERY_TASK".equalsIgnoreCase(notification.getType())
                 || "TASK_REVIEW_NUDGE".equalsIgnoreCase(notification.getType())) {
             throw new BusinessException(ResultCode.BAD_REQUEST, "请通过风险清单发送提醒");
         }
