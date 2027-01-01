@@ -10,6 +10,11 @@ import com.mimo.common.BusinessException;
 import com.mimo.common.ResultCode;
 import com.mimo.dto.SprintHealthDTO.AiSummaryVO;
 import com.mimo.dto.SprintHealthDTO.SprintHealthVO;
+import com.mimo.dto.SprintHealthDTO.Forecast;
+import com.mimo.dto.SprintHealthDTO.OpenWork;
+import com.mimo.dto.SprintHealthDTO.Prerequisite;
+import com.mimo.entity.User;
+import com.mimo.mapper.UserMapper;
 import com.mimo.entity.Issue;
 import com.mimo.entity.IssueReview;
 import com.mimo.entity.Project;
@@ -28,7 +33,6 @@ import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -45,6 +49,7 @@ public class SprintHealthService {
     private final IssueMapper issueMapper;
     private final ProjectMapper projectMapper;
     private final IssueReviewMapper issueReviewMapper;
+    private final UserMapper userMapper;
     private final AiService aiService;
     private final ObjectMapper objectMapper;
 
@@ -53,9 +58,9 @@ public class SprintHealthService {
         if (sprint == null) throw new BusinessException(ResultCode.SPRINT_NOT_FOUND);
 
         List<Issue> sprintIssues = issueMapper.selectList(
-                new LambdaQueryWrapper<Issue>().eq(Issue::getSprintId, sprintId));
-        List<Issue> projectIssues = issueMapper.selectList(
-                new LambdaQueryWrapper<Issue>().eq(Issue::getProjectId, sprint.getProjectId()));
+                new LambdaQueryWrapper<Issue>().eq(Issue::getSprintId, sprintId)
+                        .eq(Issue::getProjectId, sprint.getProjectId())
+                        .orderByAsc(Issue::getId));
 
         LocalDate today = LocalDate.now();
         int totalDays = (int) Math.max(1, ChronoUnit.DAYS.between(
@@ -70,7 +75,9 @@ public class SprintHealthService {
                 .filter(this::isCompleted).toList());
         int totalIssues = sprintIssues.size();
         int completedIssues = (int) sprintIssues.stream().filter(this::isCompleted).count();
-        boolean useStoryPoints = totalStoryPoints > 0;
+        int unestimated = (int) sprintIssues.stream()
+                .filter(i -> i.getStoryPoints() == null || i.getStoryPoints() <= 0).count();
+        boolean useStoryPoints = totalIssues > 0 && unestimated == 0;
         int totalBasis = useStoryPoints ? totalStoryPoints : totalIssues;
         int completedBasis = useStoryPoints ? completedStoryPoints : completedIssues;
         int remainingBasis = Math.max(0, totalBasis - completedBasis);
@@ -81,10 +88,14 @@ public class SprintHealthService {
                 .filter(issue -> !isCompleted(issue))
                 .filter(issue -> issue.getDueDate() != null && issue.getDueDate().isBefore(today))
                 .count();
-        int blockedCount = countBlocked(sprintIssues, projectIssues);
+        List<OpenWork> items = openWork(sprint.getProjectId(), sprintIssues);
+        int blockedCount = (int) items.stream().filter(i -> !i.blockers().isEmpty()).count();
         int pendingReviewCount = countPendingReviews(sprintIssues);
-        int estimatedDelayDays = estimateDelayDays(sprint, today, elapsedDays, totalDays,
-                completedBasis, remainingBasis);
+        Forecast forecast = forecast(sprint, today, elapsedDays, remainingDays,
+                completedBasis, remainingBasis, unestimated, items);
+        LocalDate finish = "OVERDUE".equals(forecast.status()) ? today : forecast.projectedFinish();
+        int estimatedDelayDays = finish == null ? 0
+                : (int) Math.max(0, ChronoUnit.DAYS.between(sprint.getEndDate(), finish));
 
         int healthScore = calculateScore(progressGap, overdueCount, blockedCount,
                 pendingReviewCount, estimatedDelayDays, sprint, today, remainingBasis);
@@ -92,7 +103,7 @@ public class SprintHealthService {
                 blockedCount, estimatedDelayDays, sprint, today, remainingBasis);
         List<String> riskReasons = buildRiskReasons(sprint, today, progressGap,
                 overdueCount, blockedCount, pendingReviewCount, estimatedDelayDays,
-                remainingBasis, useStoryPoints);
+                unestimated);
         List<String> suggestions = buildSuggestions(healthLevel, progressGap, overdueCount,
                 blockedCount, pendingReviewCount, estimatedDelayDays, remainingDays,
                 remainingBasis);
@@ -122,6 +133,7 @@ public class SprintHealthService {
         vo.setOverdueCount(overdueCount);
         vo.setBlockedCount(blockedCount);
         vo.setPendingReviewCount(pendingReviewCount);
+        vo.setForecast(forecast);
         vo.setEstimatedDelayDays(estimatedDelayDays);
         vo.setHealthScore(healthScore);
         vo.setHealthLevel(healthLevel);
@@ -139,14 +151,16 @@ public class SprintHealthService {
         try {
             String metrics = String.format(
                     "Sprint=%s，健康度=%s，分数=%d，时间进度=%.1f%%，工作进度=%.1f%%，"
-                            + "总工作项=%d，已完成=%d，剩余故事点=%d，逾期=%d，阻塞=%d，"
-                            + "待验收=%d，预计延期=%d天，风险=%s",
+                            + "总工作项=%d，已完成=%d，进度口径=%s，逾期=%d，阻塞=%d，"
+                            + "待验收=%d，预测状态=%s，预计完成=%s，风险=%s",
                     health.getSprintName(), health.getHealthLevel(), health.getHealthScore(),
                     health.getTimeProgress(), health.getWorkProgress(),
                     health.getTotalIssues(), health.getCompletedIssues(),
-                    health.getRemainingStoryPoints(), health.getOverdueCount(),
+                    health.getTrackingBasis(), health.getOverdueCount(),
                     health.getBlockedCount(), health.getPendingReviewCount(),
-                    health.getEstimatedDelayDays(), String.join("；", health.getRiskReasons()));
+                    health.getForecast().status(), health.getForecast().projectedFinish() == null
+                            ? "无" : health.getForecast().projectedFinish(),
+                    String.join("；", health.getRiskReasons()));
             AiChatResponse response = aiService.chatWithQuota(userId, AiChatRequest.builder()
                     .systemMessage("你是资深 Scrum Master。只能依据给定指标做简短中文解读，"
                             + "不要虚构数据；给出 2-4 条可执行建议，总字数不超过 220 字。")
@@ -177,23 +191,34 @@ public class SprintHealthService {
                 ChronoUnit.DAYS.between(sprint.getStartDate(), today) + 1);
     }
 
-    private int estimateDelayDays(Sprint sprint, LocalDate today, int elapsedDays,
-                                  int totalDays, int completedBasis, int remainingBasis) {
-        if (remainingBasis <= 0 || sprint.getStatus() == null
-                || "PLANNING".equals(sprint.getStatus()) || elapsedDays <= 1) {
-            return 0;
+    private Forecast forecast(Sprint sprint, LocalDate today, int elapsed, int remainingDays,
+                              int done, int left, int unestimated, List<OpenWork> items) {
+        String status;
+        LocalDate finish = null;
+        Double pace = null;
+        Double required = null;
+        if ("COMPLETED".equals(sprint.getStatus())) {
+            status = "CLOSED";
+        } else if (!"ACTIVE".equals(sprint.getStatus()) || elapsed == 0) {
+            status = "PLANNING";
+        } else if (done + left == 0) {
+            status = "EMPTY";
+        } else if (left == 0) {
+            status = "COMPLETE";
+        } else if (today.isAfter(sprint.getEndDate())) {
+            status = "OVERDUE";
+        } else {
+            if (remainingDays > 0) required = left / (double) remainingDays;
+            if (elapsed < 2 || done == 0) {
+                status = "INSUFFICIENT";
+            } else {
+                status = "PROJECTED";
+                pace = done / (double) elapsed;
+                // 今天算入已过天数。直接用整数比向上取整，避免显示精度改变完成日。
+                finish = today.plusDays(((long) left * elapsed + done - 1) / done);
+            }
         }
-        if (today.isAfter(sprint.getEndDate())) {
-            return (int) Math.max(1,
-                    ChronoUnit.DAYS.between(sprint.getEndDate(), today));
-        }
-        if (completedBasis <= 0) {
-            return Math.max(1, totalDays - elapsedDays);
-        }
-        double pace = completedBasis * 1.0 / elapsedDays;
-        int requiredDays = (int) Math.ceil(remainingBasis / pace);
-        int projectedFinishDay = elapsedDays + requiredDays;
-        return Math.max(0, projectedFinishDay - totalDays);
+        return new Forecast(status, finish, pace, required, unestimated, items);
     }
 
     private int calculateScore(double progressGap, int overdueCount, int blockedCount,
@@ -204,7 +229,7 @@ public class SprintHealthService {
         score -= overdueCount * 8;
         score -= blockedCount * 5;
         score -= pendingReviewCount * 2;
-        score -= delayDays * 4;
+        score -= delayDays * 4.0;
         if (today.isAfter(sprint.getEndDate()) && remainingBasis > 0) {
             score -= 30;
         }
@@ -229,11 +254,10 @@ public class SprintHealthService {
     private List<String> buildRiskReasons(Sprint sprint, LocalDate today,
                                           double progressGap, int overdueCount,
                                           int blockedCount, int pendingReviewCount,
-                                          int delayDays, int remainingBasis,
-                                          boolean useStoryPoints) {
+                                          int delayDays, int unestimated) {
         List<String> reasons = new ArrayList<>();
-        if (!useStoryPoints && !"PLANNING".equals(sprint.getStatus())) {
-            reasons.add("Sprint 工作项未填写故事点，工作进度按任务数量计算");
+        if (unestimated > 0 && !"PLANNING".equals(sprint.getStatus())) {
+            reasons.add("故事点未全部填写为正数，进度按工作项数量计算");
         }
         if (today.isBefore(sprint.getStartDate())) {
             reasons.add("Sprint 尚未开始，当前仅显示计划状态");
@@ -251,11 +275,11 @@ public class SprintHealthService {
         if (pendingReviewCount > 0) {
             reasons.add(pendingReviewCount + " 个工作项等待验收");
         }
-        if (delayDays > 0) {
+        if (delayDays > 0 && !today.isAfter(sprint.getEndDate())) {
             reasons.add("按当前完成速度预计延期 " + delayDays + " 天");
         }
-        if (today.isAfter(sprint.getEndDate()) && remainingBasis > 0) {
-            reasons.add("Sprint 已超过结束日期，仍有剩余工作量");
+        if (today.isAfter(sprint.getEndDate()) && delayDays > 0) {
+            reasons.add("Sprint 已超过结束日期 " + delayDays + " 天，仍有剩余工作量");
         }
         if (reasons.isEmpty()) {
             reasons.add("时间进度与工作进度匹配，未发现逾期或阻塞");
@@ -292,18 +316,31 @@ public class SprintHealthService {
         return suggestions;
     }
 
-    private int countBlocked(List<Issue> sprintIssues, List<Issue> projectIssues) {
-        Map<Long, Issue> issueById = projectIssues.stream()
-                .collect(Collectors.toMap(Issue::getId, Function.identity(), (a, b) -> a));
-        int count = 0;
-        for (Issue issue : sprintIssues) {
-            boolean blocked = readDependencyIds(issue.getDependencies()).stream()
-                    .map(issueById::get)
-                    .filter(Objects::nonNull)
-                    .anyMatch(dependency -> !isCompleted(dependency));
-            if (blocked && !isCompleted(issue)) count++;
+    private List<OpenWork> openWork(Long projectId, List<Issue> issues) {
+        List<Issue> open = issues.stream().filter(i -> !isCompleted(i)).toList();
+        Set<Long> assignees = open.stream().map(Issue::getAssigneeId)
+                .filter(Objects::nonNull).collect(Collectors.toSet());
+        Map<Long, String> names = assignees.isEmpty() ? Map.of() : userMapper.selectBatchIds(assignees)
+                .stream().collect(Collectors.toMap(User::getId, User::getUsername));
+        Map<Long, List<Long>> dependencies = new HashMap<>();
+        for (Issue issue : open) {
+            dependencies.put(issue.getId(), readDependencyIds(issue.getDependencies()).stream()
+                    .filter(Objects::nonNull).filter(id -> !id.equals(issue.getId())).distinct().toList());
         }
-        return count;
+        Set<Long> ids = dependencies.values().stream().flatMap(List::stream).collect(Collectors.toSet());
+        Map<Long, Issue> upstream = ids.isEmpty() ? Map.of() : issueMapper.selectList(
+                new LambdaQueryWrapper<Issue>().eq(Issue::getProjectId, projectId).in(Issue::getId, ids)
+                        .select(Issue::getId, Issue::getIssueKey, Issue::getTitle,
+                                Issue::getStatus, Issue::getBugStatus))
+                .stream().filter(i -> !isCompleted(i)).collect(Collectors.toMap(Issue::getId, Function.identity()));
+        return open.stream().map(issue -> {
+            List<Prerequisite> blockers = dependencies.get(issue.getId()).stream().map(upstream::get)
+                    .filter(Objects::nonNull)
+                    .map(i -> new Prerequisite(i.getId(), i.getIssueKey(), i.getTitle())).toList();
+            Long owner = issue.getAssigneeId();
+            return new OpenWork(issue.getId(), issue.getIssueKey(), issue.getTitle(), owner,
+                    owner == null ? null : names.get(owner), issue.getDueDate(), blockers);
+        }).toList();
     }
 
     private int countPendingReviews(List<Issue> sprintIssues) {
@@ -317,7 +354,7 @@ public class SprintHealthService {
     private int sumStoryPoints(List<Issue> issues) {
         return issues.stream()
                 .map(Issue::getStoryPoints)
-                .filter(Objects::nonNull)
+                .filter(n -> n != null && n > 0)
                 .mapToInt(Integer::intValue)
                 .sum();
     }
@@ -331,7 +368,8 @@ public class SprintHealthService {
     private List<Long> readDependencyIds(String json) {
         if (json == null || json.isBlank()) return Collections.emptyList();
         try {
-            return objectMapper.readValue(json, new TypeReference<List<Long>>() {});
+            List<Long> ids = objectMapper.readValue(json, new TypeReference<List<Long>>() {});
+            return ids == null ? List.of() : ids;
         } catch (Exception ignored) {
             return Collections.emptyList();
         }

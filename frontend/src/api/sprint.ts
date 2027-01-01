@@ -15,6 +15,37 @@ export interface SprintVO {
 
 export type SprintHealthLevel = 'HEALTHY' | 'WATCH' | 'AT_RISK'
 
+export interface ForecastIssue {
+  id: number
+  issueKey: string
+  title: string
+}
+
+export interface ForecastItem extends ForecastIssue {
+  assigneeId?: number | null
+  assigneeName?: string | null
+  dueDate?: string | null
+  blockers: ForecastIssue[]
+}
+
+export interface SprintForecast {
+  status: 'PLANNING' | 'CLOSED' | 'EMPTY' | 'COMPLETE' | 'INSUFFICIENT' | 'PROJECTED' | 'OVERDUE'
+  projectedFinish?: string | null
+  dailyPace?: number | null
+  requiredPace?: number | null
+  unestimatedCount: number
+  items: ForecastItem[]
+}
+
+export function delayMetric(health: SprintHealthVO) {
+  const status = health.forecast?.status
+  const days = health.estimatedDelayDays + ' 天'
+  if (status === 'OVERDUE') return { label: '已超期', value: days }
+  if (!status || status === 'PROJECTED') return { label: '预计延期', value: days }
+  const labels = { PLANNING: '未开始', CLOSED: '已结束', EMPTY: '无工作项', COMPLETE: '已完成', INSUFFICIENT: '待估算' }
+  return { label: '交付预测', value: labels[status] }
+}
+
 export interface SprintHealthVO {
   sprintId: number
   sprintName: string
@@ -39,6 +70,7 @@ export interface SprintHealthVO {
   overdueCount: number
   blockedCount: number
   pendingReviewCount: number
+  forecast?: SprintForecast
   estimatedDelayDays: number
   healthScore: number
   healthLevel: SprintHealthLevel

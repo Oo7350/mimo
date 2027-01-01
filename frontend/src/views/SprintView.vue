@@ -235,13 +235,14 @@
 
             <div class="health-metrics">
               <div class="health-metric">
-                <span>剩余故事点</span>
-                <b>{{ healthData.remainingStoryPoints }}</b>
+                <span>{{ healthData.trackingBasis === 'STORY_POINTS' ? '剩余故事点' : '剩余工作项' }}</span>
+                <b>{{ healthData.trackingBasis === 'STORY_POINTS' ? healthData.remainingStoryPoints
+                  : healthData.totalIssues - healthData.completedIssues }}</b>
               </div>
               <div class="health-metric">
-                <span>预计延期</span>
+                <span>{{ delayMetric(healthData).label }}</span>
                 <b :class="{ 'health-metric__danger': healthData.estimatedDelayDays > 0 }">
-                  {{ healthData.estimatedDelayDays }} 天
+                  {{ delayMetric(healthData).value }}
                 </b>
               </div>
               <div class="health-metric">
@@ -261,6 +262,9 @@
                 <b>{{ healthData.pendingReviewCount }}</b>
               </div>
             </div>
+
+            <SprintForecast v-if="healthData.forecast" :key="healthData.sprintId"
+              :health="healthData" :forecast="healthData.forecast" />
 
             <el-collapse v-model="healthRiskOpen" class="health-collapse">
               <el-collapse-item name="risk">
@@ -573,12 +577,13 @@ import {
   startSprint, completeSprint, takeSnapshot, deleteSprint,
   getClosingPreview,
   type SprintClosingPreview, type SprintMoveTo,
-  getSprintHealth, getSprintHealthAiSummary,
+  delayMetric, getSprintHealth, getSprintHealthAiSummary,
   suggestSprintPlan, applySprintPlan,
   type SprintVO, type SprintHealthVO, type SprintHealthAiSummaryVO,
   type SprintPlanVO,
 } from '@/api/sprint'
 import { getSprintWorkloadSummary, type SprintWorkloadVO } from '@/api/worklog'
+import SprintForecast from '@/components/common/SprintForecast.vue'
 import SkeletonLoader from '@/components/common/SkeletonLoader.vue'
 import RippleButton from '@/components/common/RippleButton.vue'
 import BurndownChart from '@/components/common/BurndownChart.vue'
@@ -789,21 +794,26 @@ async function loadWorkload(sprintId: number) {
   } catch { if (selectedId.value === sprintId) workloadData.value = null }
 }
 
+let healthRequest = 0
 async function loadHealth(sprintId: number, silent = false) {
+  const current = ++healthRequest
+  const stillSelected = () => current === healthRequest && selectedId.value === sprintId
   if (!silent) healthLoading.value = true
   try {
     const res = await getSprintHealth(sprintId)
-    if (selectedId.value === sprintId) {
+    if (stillSelected()) {
+      summaryRequest++
+      aiLoading.value = false
       healthData.value = res.data
       aiSummary.value = null
     }
   } catch (e: any) {
-    if (!silent && selectedId.value === sprintId) {
+    if (!silent && stillSelected()) {
       healthData.value = null
       if (!wasReported(e)) ElMessage.warning(e?.response?.data?.message || e?.message || '健康度加载失败')
     }
   } finally {
-    if (!silent && selectedId.value === sprintId) healthLoading.value = false
+    if (current === healthRequest) healthLoading.value = false
   }
 }
 

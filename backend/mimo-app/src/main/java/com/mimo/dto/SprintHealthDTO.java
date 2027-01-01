@@ -8,6 +8,14 @@ import java.util.List;
 
 public class SprintHealthDTO {
 
+    public record Prerequisite(Long id, String issueKey, String title) {}
+
+    public record OpenWork(Long id, String issueKey, String title, Long assigneeId,
+                           String assigneeName, LocalDate dueDate, List<Prerequisite> blockers) {}
+
+    public record Forecast(String status, LocalDate projectedFinish, Double dailyPace,
+                           Double requiredPace, int unestimatedCount, List<OpenWork> items) {}
+
     @Data
     public static class SprintHealthVO {
         private Long sprintId;
@@ -34,6 +42,7 @@ public class SprintHealthDTO {
         private Integer blockedCount;
         private Integer pendingReviewCount;
         private Integer estimatedDelayDays;
+        private Forecast forecast;
         private Integer healthScore;
         private String healthLevel;
         private List<String> riskReasons;

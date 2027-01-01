@@ -46,7 +46,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { Refresh } from '@element-plus/icons-vue'
-import { getSprintHealth, type SprintHealthVO } from '@/api/sprint'
+import { delayMetric, getSprintHealth, type SprintHealthVO } from '@/api/sprint'
 import type { IssueCard } from '@/types'
 
 const props = defineProps<{
@@ -117,8 +117,8 @@ const groups = computed(() => {
     { key:'blocked', label:'受阻', value:blocked.value.size, warn:!!blocked.value.size },
     { key:'load', label:'高负载', value:members.value.length+' 人', warn:!!members.value.length },
     { key:'review', label:'待验收', value:reviews.value.length, warn:!!reviews.value.length },
-    { key:'sprint', label:'预计延期', warn:days > 0 || (!!h && h.healthLevel !== 'HEALTHY'),
-      value:props.failed || error.value ? '加载失败' : busy.value ? '…' : !h ? '无迭代' : days+' 天' },
+    { key:'sprint', label:h ? delayMetric(h).label : '预计延期', warn:days > 0 || (!!h && h.healthLevel !== 'HEALTHY'),
+      value:props.failed || error.value ? '加载失败' : busy.value ? '…' : !h ? '无迭代' : delayMetric(h).value },
   ]
 })
 const choice = ref('')
