@@ -11,7 +11,8 @@ public class SprintHealthDTO {
     public record Prerequisite(Long id, String issueKey, String title) {}
 
     public record OpenWork(Long id, String issueKey, String title, Long assigneeId,
-                           String assigneeName, LocalDate dueDate, List<Prerequisite> blockers) {}
+                           String assigneeName, LocalDate dueDate, String priority, Integer storyPoints,
+                           int version, List<Prerequisite> blockers) {}
 
     public record Forecast(String status, LocalDate projectedFinish, Double dailyPace,
                            Double requiredPace, int unestimatedCount, List<OpenWork> items) {}

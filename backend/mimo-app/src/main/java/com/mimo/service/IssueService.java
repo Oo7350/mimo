@@ -156,6 +156,18 @@ public class IssueService {
         return toVO(issue, ctx);
     }
 
+    private void notifyAdjustment(Issue issue, Long recipient, String detail) {
+        Notification n = new Notification();
+        n.setUserId(recipient);
+        n.setType("ASSIGNED");
+        n.setTitle("工作项安排变更");
+        n.setContent(issue.getIssueKey() + " " + detail);
+        n.setRelatedId(issue.getId());
+        n.setRelatedType("ISSUE");
+        n.setIsRead(0);
+        notificationService.create(n);
+    }
+
     private void notifyAssignment(Issue issue) {
         Notification n = new Notification();
         n.setUserId(issue.getAssigneeId());
@@ -171,6 +183,14 @@ public class IssueService {
     @Transactional
     public void update(UpdateRequest request, Long operatorId) {
         updateInternal(request, operatorId, false, "DIRECT_EDIT", "直接编辑");
+    }
+
+    @Transactional
+    public void reassignForSprint(Long id, Long assignee, Long operator, String reason) {
+        UpdateRequest update = new UpdateRequest();
+        update.setId(id);
+        update.setAssigneeId(assignee);
+        updateInternal(update, operator, false, "DIRECT_EDIT", "迭代改派：" + reason);
     }
 
     @Transactional
@@ -261,6 +281,7 @@ public class IssueService {
                     "该工作项已进入 Sprint，请提交变更申请后再修改需求字段");
         }
 
+        Long oldSprintId = issue.getSprintId();
         Long oldAssigneeId = issue.getAssigneeId();
         String oldStatus = issue.getStatus();
         String oldBugStatus = issue.getBugStatus();
@@ -356,6 +377,14 @@ public class IssueService {
             // Assignee changed
             if (newAssigneeId != null && !newAssigneeId.equals(oldAssigneeId)) {
                 notifyAssignment(issue);
+                if (oldAssigneeId != null && !oldAssigneeId.equals(operatorId)
+                        && !allowGovernedChanges) {
+                    notifyAdjustment(issue, oldAssigneeId, "已改派给其他成员");
+                }
+            }
+            if (allowGovernedChanges && !java.util.Objects.equals(oldSprintId, issue.getSprintId())
+                    && issue.getAssigneeId() != null && !issue.getAssigneeId().equals(operatorId)) {
+                notifyAdjustment(issue, issue.getAssigneeId(), "迭代变更已通过，请查看最新排期");
             }
 
             // Status changed by non-assignee

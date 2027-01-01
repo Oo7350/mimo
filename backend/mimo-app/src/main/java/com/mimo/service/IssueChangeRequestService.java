@@ -101,15 +101,21 @@ public class IssueChangeRequestService {
                     "以下字段不允许通过变更申请修改: " + String.join(", ", invalidFields));
         }
 
-        List<FieldDiff> diffs = issueVersionService.diffWithProposed(
-                issueVersionService.snapshot(issueId, request.getBaseVersion()), proposed);
+        var baseline = issueVersionService.snapshot(issueId, currentVersion);
+        if (proposed.containsKey("sprintId") && !Objects.equals(baseline.path("sprintId").asText(null),
+                Objects.toString(issue.getSprintId(), null))) {
+            currentVersion = issueVersionService.recordCurrent(issue, applicantId, "MIGRATION",
+                    "补记当前迭代归属").getVersionNo();
+            baseline = issueVersionService.snapshot(issueId, currentVersion);
+        }
+        List<FieldDiff> diffs = issueVersionService.diffWithProposed(baseline, proposed);
         if (diffs.isEmpty()) {
             throw new BusinessException(ResultCode.BAD_REQUEST, "提交内容与当前版本一致");
         }
 
         IssueChangeRequest entity = new IssueChangeRequest();
         entity.setIssueId(issueId);
-        entity.setBaseVersion(request.getBaseVersion());
+        entity.setBaseVersion(currentVersion);
         entity.setProposedChanges(writeJson(proposed));
         entity.setChangeReason(request.getChangeReason());
         entity.setStatus("PENDING");
@@ -291,6 +297,14 @@ public class IssueChangeRequestService {
         }
 
         Map<String, Object> proposed = readMap(request.getProposedChanges());
+        if (proposed.containsKey("sprintId")) {
+            // 迭代收尾可能批量移走卡片而不生成工作项版本，额外核对申请时的来源。
+            var base = issueVersionService.snapshot(issue.getId(), currentVersion);
+            if (base == null || !Objects.equals(base.path("sprintId").asText(null),
+                    Objects.toString(issue.getSprintId(), null))) {
+                throw new BusinessException(ResultCode.CONFLICT, "工作项排期已变化，请驳回后重新申请");
+            }
+        }
         issueService.applyApprovedChange(issue.getId(), proposed, reviewerId, request.getChangeReason());
 
         request.setStatus("APPROVED");

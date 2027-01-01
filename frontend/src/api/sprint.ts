@@ -22,10 +22,21 @@ export interface ForecastIssue {
 }
 
 export interface ForecastItem extends ForecastIssue {
+  version: number
+  priority: string
+  storyPoints?: number | null
   assigneeId?: number | null
   assigneeName?: string | null
   dueDate?: string | null
   blockers: ForecastIssue[]
+}
+
+export function adjustSprintItem(sprintId: number, item: ForecastItem, reason: string,
+  target: { assigneeId: number } | { targetSprintId: number }, reportInline: (message: string) => void) {
+  return request.post<{ status: 'PENDING' | 'APPLIED', requestId?: number }>(
+    '/sprints/' + sprintId + '/adjustments', {
+      issueId: item.id, version: item.version, previousAssigneeId: item.assigneeId ?? null, reason, ...target,
+    }, { reportInline })
 }
 
 export interface SprintForecast {

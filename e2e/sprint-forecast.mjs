@@ -13,9 +13,9 @@ try {
   page.on('pageerror', error => errors.push(error.message))
   page.setDefaultTimeout(15000)
   let token
-  async function api(method, path, data) {
+  async function api(method, path, data, actor = token) {
     const res = await page.request.fetch(base + '/api' + path, {
-      method, data, headers: token ? { Authorization: 'Bearer ' + token } : {},
+      method, data, headers: actor ? { Authorization: 'Bearer ' + actor } : {},
     })
     const body = await res.json()
     assert.ok(res.ok() && body.code === 200, method + ' ' + path + ' ' + body.message)
@@ -33,6 +33,10 @@ try {
   const stamp = Date.now().toString(36).slice(-6).toUpperCase()
   const team = await api('POST', '/teams', { name: '预测' + stamp })
   cleanup.push(() => api('DELETE', '/teams/' + team.id))
+  const adjust = process.argv.includes('--adjust')
+  if (adjust) {
+    for (const userId of [2, 3]) await api('POST', '/teams/invite', { teamId: team.id, userId })
+  }
   const project = await api('POST', '/projects', {
     name: '交付预测' + stamp, key: 'FC' + stamp, teamId: team.id, template: 'SCRUM',
   })
@@ -98,6 +102,105 @@ try {
   await blockers.getByText(/准备设计稿/).click()
   await page.locator('.issue-dialog:visible').waitFor()
   assert.equal(new URL(page.url()).searchParams.get('issue'), String(source.id))
+  if (adjust) {
+    const member = await api('POST', '/auth/login', { username: 'zhangsan', password: '123456' })
+    const third = await api('POST', '/auth/login', { username: 'lisi', password: '123456' })
+    const next = await api('POST', '/sprints', { projectId, name: '下期交付', startDate: day(6), endDate: day(14) })
+    const user = await browser.newPage({ viewport: { width: 390, height: 850 }, reducedMotion: 'reduce' })
+    user.setDefaultTimeout(10000)
+    user.on('pageerror', e => errors.push(e.message))
+    await user.addInitScript(t => {
+      localStorage.setItem('token', t)
+      for (const topic of ['welcome', 'board', 'collab']) sessionStorage.setItem('mimo_tour_session_' + topic, '1')
+    }, member.token)
+    await user.goto(url + '/sprints')
+    const dialog = user.locator('.adjust-dialog:visible')
+    const open = async (name, assign = false) => {
+      await user.getByText('预演迭代调整').click()
+      if (assign) await dialog.getByText('改派成员').click()
+      await dialog.locator('.el-select').click()
+      await user.locator('.el-select-dropdown__item:visible').filter({ hasText: name }).click()
+      await dialog.getByPlaceholder('填写调整原因').fill('分担本期工作')
+    }
+    const choose = title => dialog.locator('label').filter({ hasText: title }).locator('input[type=checkbox]').check()
+    const submit = async name => {
+      await dialog.getByText(name).click()
+      await user.getByText('确认执行', { exact: true }).click()
+      await dialog.getByRole('status').waitFor()
+    }
+    const close = async () => {
+      await dialog.getByText('完成', { exact: true }).click()
+      await dialog.waitFor({ state: 'hidden' })
+    }
+    const row = after.forecast.items.find(i => i.title === '验收演示')
+    const plan = { issueId: row.id, version: row.version, reason: '改期', targetSprintId: next.id }
+    const path = '/sprints/' + sprint.id + '/adjustments'
+    const approve = id => '/issue-change-requests/' + id + '/approve'
+    const rejected = async (method, route, data, expected) => {
+      const r = await page.request.fetch(base + '/api' + route, {
+        method, data, headers: { Authorization: 'Bearer ' + member.token },
+      })
+      assert.equal(r.status(), expected, await r.text())
+    }
+    assert.ok(row.version > 0)
+    await rejected('POST', path, { ...plan, assigneeId: 3 }, 400)
+    await rejected('POST', path, { ...plan, targetSprintId: sprint.id }, 409)
+    await open('下期交付')
+    await choose('验收演示')
+    assert.match(await dialog.innerText(), /延期 5 天 → 延期 2 天/)
+    assert.match(await dialog.innerText(), /截止日早于/)
+    assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1))
+    if (process.env.SHOTS) await dialog.screenshot({ path: process.env.SHOTS + '/adjust-390.png' })
+    await dialog.getByText('提交移期申请').click()
+    await user.getByText('返回预演').click()
+    const requests = () => api('GET', '/issues/' + row.id + '/change-requests')
+    assert.equal((await requests()).length, 0)
+    await submit('提交移期申请')
+    assert.match(await dialog.innerText(), /待审批 1 项/)
+    const request = (await requests())[0]
+    assert.equal((await health()).estimatedDelayDays, 5)
+    await dialog.getByText(/当前迭代还剩 3 项.*预计延期 5 天/).waitFor()
+    await rejected('POST', path, plan, 409)
+    await rejected('PUT', approve(request.id), { note: '自审' }, 403)
+    await api('PUT', approve(request.id), { note: '确认排期' })
+    assert.equal((await health()).estimatedDelayDays, 2)
+    assert.equal((await api('GET', '/issues/' + row.id)).sprintId, next.id)
+    await close()
+    console.log('预演、取消、重复申请、自审拦截、跨账号审批及实际延期回读通过')
+    await user.setViewportSize({ width: 1280, height: 900 })
+    await user.reload()
+    await open('lisi', true)
+    await choose('接入导航的窄屏版本')
+    await dialog.locator('.adjust-list input').first().check()
+    assert.match(await dialog.innerText(), /lisi · 0 → 2 项/)
+    const [a,b] = (await health()).forecast.items
+    await api('PUT', '/issues', { id: a.id, assigneeId: 2 })
+    await submit('确认改派')
+    assert.match(await dialog.innerText(), /已改派 1 项 · 待审批 0 项 · 失败 1 项/)
+    assert.equal((await api('GET', '/issues/' + a.id)).assigneeId, 2)
+    assert.equal((await api('GET', '/issues/' + b.id)).assigneeId, 3)
+    const history = await api('GET', '/issues/' + b.id + '/versions')
+    assert.ok(history.some(v => v.changeSummary?.includes('分担本期工作')))
+    const notified = async (actor, text) => {
+      const list = await api('GET', '/notifications', undefined, actor)
+      assert.ok((list.records || list).some(n => n.relatedId === b.id && n.content.includes(text)), text)
+    }
+    await notified(token, '已改派')
+    await notified(third.token, '你被分配')
+    await close()
+    const fresh = (await health()).forecast.items.find(i => i.id === b.id)
+    const last = await api('POST', path, { ...plan, issueId: b.id, version: fresh.version, previousAssigneeId: 3 }, member.token)
+    await api('PUT', '/sprints/' + sprint.id + '/complete', { moveTo: 'BACKLOG' })
+    const afterClose = await api('GET', '/issues/' + b.id + '/versions')
+    assert.equal(afterClose[0].versionNo, fresh.version)
+    const conflict = await page.request.put(base + '/api' + approve(last.requestId), {
+      data: { note: '已结项' }, headers: { Authorization: 'Bearer ' + token },
+    })
+    assert.equal(conflict.status(), 409, await conflict.text())
+    assert.match((await conflict.json()).message, /排期已变化/)
+    assert.equal((await api('GET', '/issues/' + b.id)).sprintId ?? null, null)
+    console.log('并发冲突、逐项结果、版本记录、双方通知、结项后审批保护通过')
+  }
   assert.deepEqual(errors, [])
   console.log('迭代预测通过 · 零完成、部分估点、日期、负载、跨迭代阻塞、桌面与窄屏、打开前置卡')
 } finally {

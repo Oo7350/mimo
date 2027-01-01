@@ -266,6 +266,9 @@
             <SprintForecast v-if="healthData.forecast" :key="healthData.sprintId"
               :health="healthData" :forecast="healthData.forecast" />
 
+            <SprintAdjustment v-if="healthData.forecast?.items.length && healthData.sprintStatus === 'ACTIVE'"
+              :key="healthData.sprintId" :health="healthData" :sprints="sprints" @refresh="loadHealth(healthData.sprintId, true)" />
+
             <el-collapse v-model="healthRiskOpen" class="health-collapse">
               <el-collapse-item name="risk">
                 <template #title>
@@ -583,6 +586,7 @@ import {
   type SprintPlanVO,
 } from '@/api/sprint'
 import { getSprintWorkloadSummary, type SprintWorkloadVO } from '@/api/worklog'
+import SprintAdjustment from '@/components/common/SprintAdjustment.vue'
 import SprintForecast from '@/components/common/SprintForecast.vue'
 import SkeletonLoader from '@/components/common/SkeletonLoader.vue'
 import RippleButton from '@/components/common/RippleButton.vue'

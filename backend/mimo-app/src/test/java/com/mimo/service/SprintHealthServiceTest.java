@@ -10,6 +10,7 @@ import com.mimo.mapper.UserMapper;
 import com.mimo.entity.Project;
 import com.mimo.entity.Sprint;
 import com.mimo.mapper.IssueMapper;
+import com.mimo.mapper.IssueVersionMapper;
 import com.mimo.mapper.IssueReviewMapper;
 import com.mimo.mapper.ProjectMapper;
 import com.mimo.mapper.SprintMapper;
@@ -41,6 +42,8 @@ class SprintHealthServiceTest {
     private AiService aiService;
     @Mock
     private UserMapper userMapper;
+    @Mock
+    private IssueVersionMapper versions;
 
     @Test
     void shouldReportHealthyWhenWorkTracksTime() {
@@ -197,7 +200,7 @@ class SprintHealthServiceTest {
 
     private SprintHealthService service() {
         return new SprintHealthService(sprintMapper, issueMapper, projectMapper,
-                issueReviewMapper, userMapper, aiService, new ObjectMapper());
+                issueReviewMapper, userMapper, aiService, new ObjectMapper(), versions);
     }
 
     private Sprint sprint(Long id, LocalDate start, LocalDate end, String status) {

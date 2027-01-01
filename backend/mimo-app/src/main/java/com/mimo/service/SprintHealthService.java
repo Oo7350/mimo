@@ -20,6 +20,9 @@ import com.mimo.entity.IssueReview;
 import com.mimo.entity.Project;
 import com.mimo.entity.Sprint;
 import com.mimo.mapper.IssueMapper;
+import com.mimo.mapper.IssueVersionMapper;
+import com.mimo.entity.IssueVersion;
+import org.springframework.transaction.annotation.Transactional;
 import com.mimo.mapper.IssueReviewMapper;
 import com.mimo.mapper.ProjectMapper;
 import com.mimo.mapper.SprintMapper;
@@ -53,6 +56,9 @@ public class SprintHealthService {
     private final AiService aiService;
     private final ObjectMapper objectMapper;
 
+    private final IssueVersionMapper versions;
+
+    @Transactional(readOnly = true)
     public SprintHealthVO getHealth(Long sprintId) {
         Sprint sprint = sprintMapper.selectById(sprintId);
         if (sprint == null) throw new BusinessException(ResultCode.SPRINT_NOT_FOUND);
@@ -88,7 +94,7 @@ public class SprintHealthService {
                 .filter(issue -> !isCompleted(issue))
                 .filter(issue -> issue.getDueDate() != null && issue.getDueDate().isBefore(today))
                 .count();
-        List<OpenWork> items = openWork(sprint.getProjectId(), sprintIssues);
+        List<OpenWork> items = openWork(sprintId, sprint.getProjectId(), sprintIssues);
         int blockedCount = (int) items.stream().filter(i -> !i.blockers().isEmpty()).count();
         int pendingReviewCount = countPendingReviews(sprintIssues);
         Forecast forecast = forecast(sprint, today, elapsedDays, remainingDays,
@@ -316,8 +322,11 @@ public class SprintHealthService {
         return suggestions;
     }
 
-    private List<OpenWork> openWork(Long projectId, List<Issue> issues) {
+    private List<OpenWork> openWork(Long sprintId, Long projectId, List<Issue> issues) {
         List<Issue> open = issues.stream().filter(i -> !isCompleted(i)).toList();
+        if (open.isEmpty()) return List.of();
+        Map<Long, Integer> latest = versions.sprintVersions(sprintId).stream()
+                .collect(Collectors.toMap(IssueVersion::getIssueId, IssueVersion::getVersionNo));
         Set<Long> assignees = open.stream().map(Issue::getAssigneeId)
                 .filter(Objects::nonNull).collect(Collectors.toSet());
         Map<Long, String> names = assignees.isEmpty() ? Map.of() : userMapper.selectBatchIds(assignees)
@@ -339,7 +348,8 @@ public class SprintHealthService {
                     .map(i -> new Prerequisite(i.getId(), i.getIssueKey(), i.getTitle())).toList();
             Long owner = issue.getAssigneeId();
             return new OpenWork(issue.getId(), issue.getIssueKey(), issue.getTitle(), owner,
-                    owner == null ? null : names.get(owner), issue.getDueDate(), blockers);
+                    owner == null ? null : names.get(owner), issue.getDueDate(), issue.getPriority(),
+                    issue.getStoryPoints(), latest.getOrDefault(issue.getId(), 0), blockers);
         }).toList();
     }
 
